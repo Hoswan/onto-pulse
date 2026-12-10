@@ -189,16 +189,19 @@ async def run_ontology_mining(
         )
 
     # Seed the Co-Curation session with an opening guided agenda message from Co-pilot
+    metrics_mined = int(bundle.stats.get("metrics_mined", 0))
     opening_lines = [
         f"本次后台多源本体挖掘已完成（共分析 {bundle.stats['tables_analyzed']} 张表、"
         f"{bundle.stats['orm_models_analyzed']} 个 ORM 模型、{bundle.stats['code_enums_analyzed']} 个枚举、"
-        f"{bundle.stats['sql_models_analyzed']} 个 SQL 模型与 {bundle.stats['doc_chunks_analyzed']} 段文档）。",
+        f"{bundle.stats['sql_models_analyzed']} 个 SQL 模型与 {bundle.stats['doc_chunks_analyzed']} 段文档"
+        + (f"，自动归纳出 **{metrics_mined}** 个一等公民指标口径" if metrics_mined else "")
+        + "）。",
         f"- **P0 关键冲突与歧义**：{p0_count} 项（建议优先逐一确认）",
-        f"- **P1 核心本体与规则**：{p1_count} 项（按业务域走查确认）",
+        f"- **P1 核心本体、指标与规则**：{p1_count} 项（按业务域走查确认）",
         f"- **P2 高置信度映射**：{p2_count} 项（抽检后支持一键批量通过）",
         "",
-        "你可以直接点击左侧任意节点或冲突项向我追问（例如“为什么这样定义？”、“查一下 status=9 的真实数据分布”），"
-        "也可以直接告诉我你的建模决定（例如“以代码为准”、“确认通过”、“把 P2 批量通过”）。",
+        "你可以直接点击左侧任意节点、指标或冲突项向我追问（例如“为什么这样定义？”、“查一下真实数据分布”），"
+        "也可以直接告诉我你的建模决定（例如“以文档为准”、“确认通过”、“把 P2 批量通过”）。",
     ]
     session.add(
         CurationMessage(

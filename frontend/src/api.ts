@@ -3,6 +3,7 @@ import type {
   ChangesetSummary,
   DataSource,
   EvalRun,
+  LivingGraphResponse,
   Namespace,
   OntologyInfo,
   W3CExport,
@@ -119,6 +120,9 @@ export const api = {
     }),
 
   listOntologies: (slug: string) => req<OntologyInfo[]>(`/namespaces/${slug}/ontologies`),
+  getLivingGraph: (slug: string) => req<LivingGraphResponse>(`/namespaces/${slug}/live-graph`),
+  pulseLivingGraph: (slug: string) =>
+    req<LivingGraphResponse>(`/namespaces/${slug}/live-graph/pulse`, { method: "POST" }),
   exportW3C: (slug: string, ontoSlug: string) =>
     req<W3CExport>(`/namespaces/${slug}/ontologies/${ontoSlug}/export/w3c`),
   importW3C: (

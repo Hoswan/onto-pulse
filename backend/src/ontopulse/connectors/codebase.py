@@ -571,6 +571,7 @@ class CodebaseConnector(BaseConnector):
                     "referenced_tables": sorted(tables),
                     "joins": joins,
                     "where_filters": where_clauses,
+                    "sql_text": sql_text[:4000],
                 },
             )
         )

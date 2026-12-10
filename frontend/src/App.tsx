@@ -11,6 +11,7 @@ import {
   PanelLeftOpen,
   Play,
   Plus,
+  Radio,
   RefreshCw,
   Search,
   Settings,
@@ -20,6 +21,7 @@ import { api } from "./api";
 import { AddSourceModal } from "./components/AddSourceModal";
 import { CopilotPanel } from "./components/CopilotPanel";
 import { GovernanceCenter, type GovernanceSection } from "./components/GovernanceCenter";
+import { LivingGraphView } from "./components/LivingGraphView";
 import { OntologyGraphCanvas } from "./components/OntologyGraphCanvas";
 import { PlaygroundPanel } from "./components/PlaygroundPanel";
 import type {
@@ -33,6 +35,7 @@ import type {
 } from "./types";
 
 type ActiveView =
+  | "live"
   | "review"
   | "ontologies"
   | "metrics"
@@ -43,6 +46,7 @@ type ActiveView =
   | "settings";
 
 const VIEW_META: Record<ActiveView, { group: string; label: string }> = {
+  live: { group: "本体建模", label: "活图谱" },
   review: { group: "本体建模", label: "变更评审" },
   ontologies: { group: "本体建模", label: "本体目录" },
   metrics: { group: "本体建模", label: "指标口径" },
@@ -56,7 +60,7 @@ const VIEW_META: Record<ActiveView, { group: string; label: string }> = {
 export function App() {
   const [namespaces, setNamespaces] = useState<Namespace[]>([]);
   const [activeNs, setActiveNs] = useState<string>("");
-  const [view, setView] = useState<ActiveView>("review");
+  const [view, setView] = useState<ActiveView>("live");
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
 
   const [sources, setSources] = useState<DataSource[]>([]);
@@ -223,10 +227,13 @@ export function App() {
     setBusy(true);
     try {
       const res = await api.publishChangeset(activeNs, activeCsId, true);
+      const metricsPub = Number(res.metrics_published || 0);
       setStatusBanner(
         `本体 v${String(res.published_version)} 已发布：${String(res.classes_published)} 个类、${String(
           res.relations_published
-        )} 条关系，W3C 校验${res.w3c_valid ? "通过" : "发现问题"}。`
+        )} 条关系` +
+          (metricsPub > 0 ? `、${metricsPub} 项一等公民指标` : "") +
+          `，W3C 校验${res.w3c_valid ? "通过" : "发现问题"}。`
       );
       await loadWorkspace(activeNs);
     } finally {
@@ -280,6 +287,13 @@ export function App() {
     {
       label: "本体建模",
       items: [
+        {
+          key: "live",
+          label: "活图谱",
+          icon: Radio,
+          badge: driftHasChanges ? "漂移" : undefined,
+          badgeAccent: driftHasChanges,
+        },
         {
           key: "review",
           label: "变更评审",
@@ -517,6 +531,23 @@ export function App() {
           </div>
         )}
 
+        {/* View 0: 活图谱 (Living Ontology Graph & Live Pulse Explorer) */}
+        {view === "live" && activeNs && (
+          <LivingGraphView
+            namespaceSlug={activeNs}
+            onJumpToReview={async (csId) => {
+              if (csId) {
+                setActiveCsId(csId);
+                await refreshChangeset(csId);
+              }
+              setView("review");
+            }}
+            onJumpToSources={() => setView("sources")}
+            onJumpToPlayground={() => setView("playground")}
+            onBanner={setStatusBanner}
+          />
+        )}
+
         {/* View 1: 变更评审 (Co-Curation Studio Workbench) */}
         {view === "review" && (
           <div className="studio-body">
@@ -572,7 +603,7 @@ export function App() {
                         bucket === "p0_conflict"
                           ? "P0 跨源冲突"
                           : bucket === "p1_core"
-                          ? "P1 核心实体与规则"
+                          ? "P1 核心本体与指标"
                           : "P2 常规映射";
                       return (
                         <div key={bucket} className="rail-group">
@@ -688,6 +719,19 @@ export function App() {
                             <strong>建模依据：</strong>
                             {selectedItem.decision_dossier?.rationale}
                           </div>
+
+                          {selectedItem.entity_kind === "metric" &&
+                            Boolean(selectedItem.payload_json.sql_expression) && (
+                              <div className="dossier-block">
+                                <strong>自动挖掘 SQL 口径：</strong>
+                                <pre
+                                  className="code-block"
+                                  style={{ marginTop: 4, fontSize: 11.5, padding: "8px 10px" }}
+                                >
+                                  {String(selectedItem.payload_json.sql_expression)}
+                                </pre>
+                              </div>
+                            )}
 
                           {(selectedItem.decision_dossier?.open_questions?.length ?? 0) > 0 && (
                             <div className="dossier-alert">

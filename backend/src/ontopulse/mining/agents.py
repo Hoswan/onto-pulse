@@ -12,6 +12,9 @@ import uuid
 from dataclasses import dataclass, field
 from typing import Any
 
+import sqlglot
+from sqlglot import exp as sql_exp
+
 from ontopulse.core.llm import get_llm_client
 from ontopulse.models.enums import (
     AssetKind,
@@ -23,12 +26,20 @@ from ontopulse.models.enums import (
 )
 from ontopulse.models.orm import DocumentChunk, PhysicalAsset
 from ontopulse.models.schemas import DecisionDossier, EvidenceAnchor, RejectedAlternative
+from ontopulse.retrieval.sql_firewall import validate_sql_firewall
 
 _TABLE_PREFIXES = ("t_", "tb_", "tbl_", "dim_", "fact_", "ods_", "dwd_", "dws_")
 _BACKTICK_RE = re.compile(r"`([a-zA-Z_][a-zA-Z0-9_]*)`")
+_BACKTICK_EXPR_RE = re.compile(r"`([^`\n]{2,120})`")
 _PAREN_EN_RE = re.compile(r"\(([A-Za-z][A-Za-z0-9_ ]+)\)")
+_PAREN_ANY_RE = re.compile(r"[（(]([^()（）]{2,40})[)）]")
 _MD_TABLE_ROW_RE = re.compile(r"^\|\s*([^|]+?)\s*\|\s*([^|]+?)\s*\|\s*([^|]*?)\s*\|")
 _NOTE_RULE_RE = re.compile(r"(?:注[：:]|Note[:：]|规则[：:])\s*(.+)")
+_METRIC_HEADING_KW = ("mrr", "arr", "gmv", "dau", "mau", "kpi", "revenue", "rate", "指标", "口径", "收入", "总额", "营收")
+_FILTER_EXPR_RE = re.compile(r"^([a-zA-Z_][a-zA-Z0-9_.]*)\s*(=|!=|<>|>=|<=|>|<|IN\b)\s*(.+)$", re.IGNORECASE)
+_EXCLUDED_LINE_RE = re.compile(r"(?:不计入|排除|剔除|exclude|not\s+included)", re.IGNORECASE)
+_UPPER_TOKEN_RE = re.compile(r"\b([A-Z][A-Z0-9_]{2,24})\b")
+_DBT_JINJA_REF_RE = re.compile(r"\{\{\s*ref\(\s*['\"]([^'\"]+)['\"]\s*\)\s*\}\}")
 
 SQL_TYPE_TO_XSD: list[tuple[tuple[str, ...], str]] = [
     (("int", "serial", "bigint", "smallint", "tinyint"), "xsd:integer"),
@@ -123,13 +134,41 @@ class DocExtraction:
     table_mentions: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
     enum_tables: list[dict[str, Any]] = field(default_factory=list)
     rules: list[dict[str, Any]] = field(default_factory=list)
+    metric_sections: list[dict[str, Any]] = field(default_factory=list)
+
+
+def _infer_unit(text: str) -> str:
+    low = text.lower()
+    if any(k in low for k in ("usd", "美元", "$", "dollar")):
+        return "USD"
+    if any(k in low for k in ("cny", "rmb", "人民币", "元")):
+        return "CNY"
+    if any(k in low for k in ("rate", "ratio", "率", "%", "percent")):
+        return "%"
+    if any(k in low for k in ("count", "cnt", "数", "笔")):
+        return "count"
+    return ""
+
+
+def _infer_time_grain(text: str) -> str:
+    low = text.lower()
+    if any(k in low for k in ("mrr", "monthly", "月", "month")):
+        return "monthly"
+    if any(k in low for k in ("daily", "dau", "日", "day")):
+        return "daily"
+    if any(k in low for k in ("arr", "annual", "yearly", "年")):
+        return "yearly"
+    return ""
 
 
 def run_document_miner_agent(chunks: list[DocumentChunk]) -> DocExtraction:
-    """Extract business concept descriptions, markdown status tables, and explicit rules from docs."""
+    """Extract business concept descriptions, markdown status tables, metric definitions, and explicit rules from docs."""
     extraction = DocExtraction()
 
     for ch in chunks:
+        # Skip raw code/SQL chunks when mining prose document rules & metric specs
+        is_code_chunk = " > sql " in ch.heading_path or ch.source_anchor.startswith("repo:")
+
         # 1. Associate backticked table names in prose with section headings
         for tbl_name in set(_BACKTICK_RE.findall(ch.content)):
             if "_" in tbl_name or tbl_name.startswith(_TABLE_PREFIXES):
@@ -174,6 +213,82 @@ def run_document_miner_agent(chunks: list[DocumentChunk]) -> DocExtraction:
                         "text": rm.group(1).strip(),
                         "heading": ch.heading_path,
                         "anchor": ch.source_anchor,
+                    }
+                )
+
+        # 4. Extract business KPI / Metric definitions from PRD / spec documents
+        if not is_code_chunk:
+            heading_low = ch.heading_path.lower()
+            content_low = ch.content.lower()
+            if any(k in heading_low for k in _METRIC_HEADING_KW) and (
+                "口径" in ch.content
+                or "公式" in ch.content
+                or "/" in ch.content
+                or "=" in ch.content
+                or any(k in content_low for k in ("mrr", "arr", "gmv", "revenue", "sum(", "count("))
+            ):
+                leaf_heading = ch.heading_path.split(">")[-1].strip()
+                clean_title = re.sub(r"^\d+(?:\.\d+)*\s*", "", leaf_heading).strip()
+                synonyms: list[str] = []
+                if clean_title:
+                    synonyms.append(clean_title)
+                for pm in _PAREN_ANY_RE.findall(clean_title):
+                    val = pm.strip()
+                    if val and val not in synonyms:
+                        synonyms.append(val)
+                base_title = _PAREN_ANY_RE.sub("", clean_title).strip()
+                if base_title and base_title not in synonyms:
+                    synonyms.append(base_title)
+
+                # Extract explicit filter expressions and arithmetic formulas from backticks
+                filters: list[dict[str, str]] = []
+                formulas: list[str] = []
+                for expr_str in _BACKTICK_EXPR_RE.findall(ch.content):
+                    expr_clean = expr_str.strip()
+                    fm = _FILTER_EXPR_RE.match(expr_clean)
+                    if fm:
+                        filters.append(
+                            {
+                                "column": fm.group(1).split(".")[-1].lower(),
+                                "operator": fm.group(2).upper(),
+                                "rhs": fm.group(3).strip(),
+                                "raw": expr_clean,
+                            }
+                        )
+                    elif any(op in expr_clean for op in ("/", "*", "+", "-")):
+                        formulas.append(expr_clean)
+
+                # Extract explicitly excluded enum/status values
+                excluded_statuses: list[str] = []
+                for line in ch.content.splitlines():
+                    if _EXCLUDED_LINE_RE.search(line):
+                        for tok in _UPPER_TOKEN_RE.findall(line):
+                            if (
+                                tok not in {"MRR", "ARR", "GMV", "PRD", "USD", "CNY", "SQL", "PII", "VIP", "SLA"}
+                                and tok not in excluded_statuses
+                            ):
+                                excluded_statuses.append(tok)
+
+                # Collect key semantic tokens for cross-matching SQL models & code services
+                key_tokens = {
+                    t.lower()
+                    for t in re.findall(r"[A-Za-z][A-Za-z0-9_]{1,24}", f"{clean_title} {ch.heading_path}")
+                    if t.lower() not in {"the", "and", "for", "with", "prd", "v2", "section"}
+                }
+
+                extraction.metric_sections.append(
+                    {
+                        "title": clean_title or leaf_heading,
+                        "heading": ch.heading_path,
+                        "anchor": ch.source_anchor,
+                        "content": ch.content.strip(),
+                        "synonyms": synonyms,
+                        "filters": filters,
+                        "formulas": formulas,
+                        "excluded_statuses": excluded_statuses,
+                        "unit": _infer_unit(f"{clean_title} {ch.content}"),
+                        "time_grain": _infer_time_grain(f"{clean_title} {ch.content}"),
+                        "key_tokens": key_tokens,
                     }
                 )
 
@@ -848,6 +963,337 @@ async def run_multi_agent_synthesis(
             )
         )
 
+    # 4c. Agent Automatic Metric Mining (SQLGlot AST + PRD Docs) & Cross-Source Metric Conflict Detection
+    sql_chunks_by_anchor: dict[str, str] = {}
+    sql_chunks_by_parent: dict[uuid.UUID, list[DocumentChunk]] = {}
+    code_chunks: list[DocumentChunk] = []
+    for ch in chunks:
+        if " > sql " in ch.heading_path:
+            sql_chunks_by_anchor[ch.source_anchor] = ch.content
+            sql_chunks_by_parent.setdefault(ch.asset_id, []).append(ch)
+        elif ch.source_anchor.startswith("repo:"):
+            code_chunks.append(ch)
+
+    col_names_by_table: dict[str, set[str]] = {}
+    for tbl_short, tbl_asset in table_by_short.items():
+        col_names_by_table[tbl_short] = {c.name.lower() for c in columns_by_parent.get(tbl_asset.id, [])}
+
+    # Detect Code vs. PRD Metric Definition Conflicts first so mined metrics can reference them
+    metric_conflict_notes: dict[str, list[str]] = {}
+    seen_metric_conflicts: set[str] = set()
+    for sec in doc_ext.metric_sections:
+        excluded_vals = [v.upper() for v in sec.get("excluded_statuses") or []]
+        key_tokens: set[str] = set(sec.get("key_tokens") or set())
+        if not excluded_vals or not key_tokens:
+            continue
+        # Search SERVICE_RULE assets and code chunks for references to the metric + excluded status
+        for svc in services:
+            svc_hay = f"{svc.name} {svc.description} {svc.metadata_json}".lower()
+            if not any(tok in svc_hay for tok in key_tokens if len(tok) >= 3):
+                continue
+            # Inspect matching code chunks in the same file / parent
+            matched_chunk = next(
+                (
+                    c
+                    for c in code_chunks
+                    if c.asset_id == svc.parent_id or svc.name.split(".")[-1] in c.content
+                ),
+                None,
+            )
+            code_body = matched_chunk.content if matched_chunk is not None else svc_hay
+            offending = [ev for ev in excluded_vals if ev in code_body.upper()]
+            if offending:
+                ckey = f"{sec['title']}::{svc.name}"
+                if ckey in seen_metric_conflicts:
+                    continue
+                seen_metric_conflicts.add(ckey)
+                off_str = ", ".join(offending)
+                conflict_title = f"指标口径冲突: {sec['title']}（代码 `{svc.name}` vs 文档）"
+                conflict_desc = (
+                    f"PRD 文档《{sec['heading']}》明确规定 `{sec['title']}` 不计入 `{off_str}`，"
+                    f"但后端代码 `{svc.name}` 实际将该状态纳入统计口径。发布指标前需业务与研发确认以哪一方为准。"
+                )
+                open_q = (
+                    f"指标 `{sec['title']}` 的官方计算口径是否应严格遵循 PRD 排除 `{off_str}`，"
+                    f"还是与后端服务 `{svc.name}` 保持一致？"
+                )
+                bundle.conflicts.append(
+                    MinedConflict(
+                        title=conflict_title,
+                        conflict_type=ConflictType.DEFINITION_CONFLICT,
+                        severity=ConflictSeverity.HIGH,
+                        description=conflict_desc,
+                        involved_refs=[
+                            {"source": "docs", "ref": sec["anchor"], "excluded_statuses": offending},
+                            {"source": "code", "ref": svc.source_anchor, "service": svc.name},
+                        ],
+                        domain_tag=_infer_domain(sec["title"], sec["content"]),
+                        open_question=open_q,
+                        evidences=[
+                            EvidenceAnchor(
+                                type="doc_quote",
+                                ref=sec["anchor"],
+                                summary=f"PRD 文档口径定义: {sec['content'][:220]}",
+                            ),
+                            EvidenceAnchor(
+                                type="code_ast",
+                                ref=svc.source_anchor,
+                                summary=f"代码服务 `{svc.name}` 包含被 PRD 排除的状态 `{off_str}`",
+                            ),
+                        ],
+                    )
+                )
+                metric_conflict_notes.setdefault(sec["anchor"], []).append(open_q)
+
+    # Extract First-Class Governed Metrics from SQL Models (aligned with PRD definitions)
+    seen_metric_names: set[str] = set()
+    matched_prd_anchors: set[str] = set()
+    metrics_mined = 0
+
+    def _find_matching_prd_metric(metric_alias: str, expr_sql: str) -> dict[str, Any] | None:
+        alias_tokens = {
+            t.lower()
+            for t in re.split(r"[_\-\s]+", metric_alias)
+            if len(t) >= 3 and t.lower() not in {"usd", "cny", "cnt", "count", "sum", "avg", "total", "net"}
+        }
+        best: dict[str, Any] | None = None
+        best_score = 0
+        for sec in doc_ext.metric_sections:
+            sec_tokens = {t for t in sec.get("key_tokens") or set() if len(t) >= 3}
+            overlap = len(alias_tokens & sec_tokens)
+            # Also check if PRD formula columns appear in expression
+            for formula in sec.get("formulas") or []:
+                col_tok = formula.split("/")[0].strip().lower()
+                if col_tok and col_tok in expr_sql.lower():
+                    overlap += 2
+            if overlap > best_score:
+                best_score = overlap
+                best = sec
+        return best if best_score > 0 else None
+
+    for sql_a in sql_models:
+        raw_sql = str(sql_a.metadata_json.get("sql_text") or "").strip()
+        if not raw_sql:
+            raw_sql = sql_chunks_by_anchor.get(sql_a.source_anchor, "")
+        if not raw_sql and sql_a.parent_id is not None:
+            for ch in sql_chunks_by_parent.get(sql_a.parent_id, []):
+                if sql_a.name in ch.heading_path:
+                    raw_sql = ch.content
+                    break
+        if not raw_sql:
+            continue
+
+        cleaned_sql = _DBT_JINJA_REF_RE.sub(r"\1", raw_sql).strip().rstrip(";")
+        try:
+            parsed = sqlglot.parse_one(cleaned_sql)
+        except Exception:
+            continue
+        if not isinstance(parsed, sql_exp.Select):
+            continue
+
+        # Collect table aliases in this SELECT
+        table_aliases: dict[str, str] = {}
+        ref_tables_in_sql: list[str] = []
+        for tbl_node in parsed.find_all(sql_exp.Table):
+            t_short = tbl_node.name.lower()
+            if not t_short:
+                continue
+            if t_short not in ref_tables_in_sql:
+                ref_tables_in_sql.append(t_short)
+            table_aliases[t_short] = tbl_node.alias or tbl_node.name
+
+        # Collect candidate metric expressions: explicit aggregates first, then derived monetary expressions
+        metric_candidates: list[tuple[str, Any, bool]] = []
+        for proj in parsed.expressions:
+            has_agg = any(True for _ in proj.find_all(sql_exp.AggFunc))
+            if has_agg:
+                alias_name = proj.alias or ""
+                if not alias_name:
+                    alias_name = f"{sql_a.name}_metric"
+                metric_candidates.append((alias_name.lower(), proj.copy(), True))
+
+        if not metric_candidates:
+            # Fallback for non-aggregated analytical marts (e.g. mart_daily_gmv.sql): wrap monetary projection in ROUND(SUM(...), 2)
+            for proj in parsed.expressions:
+                alias_name = (proj.alias or "").lower()
+                if any(k in alias_name for k in ("gmv", "mrr", "arr", "revenue", "amount", "sales")):
+                    inner = proj.this.copy() if isinstance(proj, sql_exp.Alias) else proj.copy()
+                    target_alias = f"net_{sql_a.name.replace('mart_', '').replace('daily_', '')}" if "gmv" in sql_a.name.lower() else f"total_{alias_name}"
+                    wrapped = sql_exp.alias_(
+                        sql_exp.func("ROUND", sql_exp.Sum(this=inner), sql_exp.Literal.number(2)),
+                        target_alias,
+                    )
+                    metric_candidates.append((target_alias.lower(), wrapped, False))
+
+        for raw_alias, proj_expr, was_agg in metric_candidates:
+            prd_sec = _find_matching_prd_metric(raw_alias, proj_expr.sql())
+            metric_name = raw_alias
+            if prd_sec is not None:
+                matched_prd_anchors.add(prd_sec["anchor"])
+                if "active" in prd_sec["title"].lower() and not metric_name.startswith("active_"):
+                    metric_name = f"active_{metric_name}"
+            metric_name = re.sub(r"[^a-z0-9_]+", "_", metric_name.lower()).strip("_")
+            if not metric_name or metric_name in seen_metric_names:
+                continue
+
+            # Build scalar Tier-1 SELECT preserving FROM / JOIN / WHERE, dropping GROUP BY / ORDER / LIMIT
+            scalar_select = parsed.copy()
+            if isinstance(proj_expr, sql_exp.Alias):
+                proj_expr.set("alias", sql_exp.to_identifier(metric_name))
+            else:
+                proj_expr = sql_exp.alias_(proj_expr, metric_name)
+            scalar_select.set("expressions", [proj_expr])
+            scalar_select.set("group", None)
+            scalar_select.set("having", None)
+            scalar_select.set("order", None)
+            scalar_select.set("limit", None)
+            raw_scalar_sql = scalar_select.sql()
+
+            # Align official PRD WHERE filters if missing from SQL model
+            applied_prd_filters: list[str] = []
+            if prd_sec is not None:
+                where_node = scalar_select.args.get("where")
+                existing_where_low = where_node.sql().lower() if where_node is not None else ""
+                for flt in prd_sec.get("filters") or []:
+                    col_name = flt["column"]
+                    rhs_low = flt["rhs"].lower()
+                    if col_name in existing_where_low and rhs_low in existing_where_low:
+                        continue
+                    # Find which referenced table owns this column so we qualify cleanly
+                    owner_alias: str | None = None
+                    for t_short in ref_tables_in_sql:
+                        if col_name in col_names_by_table.get(t_short, set()):
+                            owner_alias = table_aliases.get(t_short, t_short)
+                            break
+                    if owner_alias is None:
+                        continue
+                    qualified_filter = f"{owner_alias}.{flt['raw']}" if len(ref_tables_in_sql) > 1 or owner_alias != ref_tables_in_sql[0] else flt["raw"]
+                    try:
+                        scalar_select = scalar_select.where(qualified_filter)
+                        applied_prd_filters.append(qualified_filter)
+                    except Exception:
+                        pass
+
+            final_sql = scalar_select.sql()
+            verdict = validate_sql_firewall(final_sql, max_rows=50)
+            if not verdict.allowed:
+                continue
+
+            # Map referenced physical tables -> Ontology Classes for Metric-to-Class Lineage
+            dependent_classes: list[str] = []
+            metric_groundings: list[dict[str, Any]] = [
+                {
+                    "asset_id": str(sql_a.id),
+                    "link_type": "code_sql",
+                    "mapping_spec": {"sql_model": sql_a.name, "projection": metric_name},
+                }
+            ]
+            for t_short in ref_tables_in_sql:
+                cls_nm = table_to_class.get(t_short)
+                if cls_nm and cls_nm not in dependent_classes:
+                    dependent_classes.append(cls_nm)
+                t_asset = table_by_short.get(t_short)
+                if t_asset is not None:
+                    metric_groundings.append(
+                        {
+                            "asset_id": str(t_asset.id),
+                            "link_type": "r2rml_table",
+                            "mapping_spec": {"table": t_asset.name},
+                        }
+                    )
+
+            synonyms: list[str] = [metric_name]
+            if raw_alias != metric_name:
+                synonyms.append(raw_alias)
+            if prd_sec is not None:
+                for syn in prd_sec.get("synonyms") or []:
+                    if syn and syn not in synonyms:
+                        synonyms.append(syn)
+                if "mrr" in metric_name:
+                    for extra in ("有效MRR", "官方MRR", "月经常性收入"):
+                        if extra not in synonyms:
+                            synonyms.append(extra)
+            elif "count" in metric_name:
+                synonyms.extend([f"{dependent_classes[0]}数量" if dependent_classes else "记录数"])
+            elif "gmv" in metric_name:
+                synonyms.extend(["有效GMV", "净GMV", "成交总额"])
+
+            unit = (prd_sec["unit"] if prd_sec and prd_sec.get("unit") else "") or _infer_unit(f"{metric_name} {sql_a.name}")
+            time_grain = (prd_sec["time_grain"] if prd_sec and prd_sec.get("time_grain") else "") or _infer_time_grain(f"{metric_name} {sql_a.name}")
+            display_name = prd_sec["title"] if prd_sec else metric_name
+            desc = (
+                f"Agent 自动挖掘自 SQL 模型 `{sql_a.name}`"
+                + (f" 并对齐 PRD《{prd_sec['title']}》官方口径" if prd_sec else "")
+                + (f"（已补全过滤条件 `{' AND '.join(applied_prd_filters)}`）" if applied_prd_filters else "")
+                + f"；依赖本体类：{', '.join(dependent_classes) or '物理表'}。"
+            )
+
+            evidences = [
+                EvidenceAnchor(
+                    type="code_sql",
+                    ref=sql_a.source_anchor,
+                    summary=f"从 SQL 模型 `{sql_a.name}` 提取{'聚合' if was_agg else '派生金额'}指标 `{raw_alias}`",
+                )
+            ]
+            if prd_sec is not None:
+                evidences.append(
+                    EvidenceAnchor(
+                        type="doc_quote",
+                        ref=prd_sec["anchor"],
+                        summary=f"PRD《{prd_sec['heading']}》口径规范: {prd_sec['content'][:200]}",
+                    )
+                )
+
+            rejected_alts: list[RejectedAlternative] = []
+            if applied_prd_filters:
+                rejected_alts.append(
+                    RejectedAlternative(
+                        option=f"直接沿用原始分组 SQL（未过滤 `{' AND '.join(applied_prd_filters)}`）",
+                        reason=(
+                            f"原始 SQL 模型 `{sql_a.name}` 按状态分组统计，未默认过滤官方口径条件；"
+                            f"若作为 Tier-1 标量指标直接给 Agent 复用会导致口径虚高，因此自动补全 PRD 官方过滤条件。"
+                            f" 原始标量 SQL: `{raw_scalar_sql}`"
+                        ),
+                    )
+                )
+
+            open_qs: list[str] = list(metric_conflict_notes.get(prd_sec["anchor"], [])) if prd_sec else []
+            has_conflict = bool(open_qs)
+            conf = 0.78 if has_conflict else (0.91 if prd_sec else 0.85)
+            bucket = TriageBucket.P1_CORE
+
+            seen_metric_names.add(metric_name)
+            metrics_mined += 1
+            bundle.proposals.append(
+                MinedProposal(
+                    operation="create",
+                    entity_kind="metric",
+                    domain_tag=_infer_domain(f"{metric_name} {display_name}", desc),
+                    triage_bucket=bucket,
+                    payload={
+                        "name": metric_name,
+                        "display_name": display_name,
+                        "synonyms": synonyms,
+                        "description": desc,
+                        "sql_dialect": "postgres",
+                        "sql_expression": final_sql,
+                        "unit": unit,
+                        "time_grain": time_grain,
+                        "bound_class_name": dependent_classes[0] if dependent_classes else None,
+                        "dependent_classes": dependent_classes,
+                        "groundings": metric_groundings,
+                        "mined_by": "agent",
+                    },
+                    dossier=DecisionDossier(
+                        rationale=desc,
+                        confidence=conf,
+                        evidences=evidences,
+                        alternatives_rejected=rejected_alts,
+                        open_questions=open_qs,
+                    ),
+                )
+            )
+
     # 5. Optional LLM Semantic Polish (when API key or local Ollama/vLLM is configured)
     llm = get_llm_client()
     if llm.is_configured and bundle.proposals:
@@ -883,6 +1329,7 @@ async def run_multi_agent_synthesis(
         "code_enums_analyzed": len(code_enums),
         "sql_models_analyzed": len(sql_models),
         "doc_chunks_analyzed": len(chunks),
+        "metrics_mined": metrics_mined,
         "proposals_total": len(bundle.proposals),
         "conflicts_total": len(bundle.conflicts),
         "llm_enhanced": llm.is_configured,

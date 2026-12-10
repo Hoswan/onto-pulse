@@ -21,12 +21,14 @@ from ontopulse.models.orm import (
     BusinessRule,
     Changeset,
     ChangesetItem,
+    GovernedMetric,
     GroundingLink,
     Ontology,
     OntologyClass,
     OntologyProperty,
     OntologyRelation,
 )
+from ontopulse.retrieval.sql_firewall import validate_sql_firewall
 from ontopulse.w3c.codec import export_ontology_w3c, normalize_xsd_type
 
 
@@ -81,6 +83,7 @@ async def publish_changeset(
     classes_published = 0
     relations_published = 0
     rules_published = 0
+    metrics_published = 0
     groundings_published = 0
 
     # Pass 1: Upsert Classes, Properties & GroundingLinks
@@ -253,6 +256,75 @@ async def publish_changeset(
             it.entity_id = rule.id
             rules_published += 1
 
+        elif it.entity_kind == "metric":
+            sql_expr = str(p.get("sql_expression") or "").strip()
+            if not sql_expr:
+                continue
+            verdict = validate_sql_firewall(sql_expr, max_rows=50)
+            if not verdict.allowed:
+                continue
+            m_name = str(p["name"]).strip()
+            bound_cls = class_by_name.get(str(p.get("bound_class_name") or ""))
+            if bound_cls is None:
+                for dep_nm in p.get("dependent_classes") or []:
+                    bound_cls = class_by_name.get(str(dep_nm))
+                    if bound_cls is not None:
+                        break
+
+            metric = await session.scalar(
+                select(GovernedMetric).where(
+                    GovernedMetric.namespace_id == cs.namespace_id,
+                    GovernedMetric.name == m_name,
+                )
+            )
+            if metric is None:
+                metric = GovernedMetric(
+                    namespace_id=cs.namespace_id,
+                    ontology_id=onto.id,
+                    bound_class_id=bound_cls.id if bound_cls else None,
+                    name=m_name,
+                    synonyms=list(p.get("synonyms") or []),
+                    description=str(p.get("description") or ""),
+                    sql_dialect=str(p.get("sql_dialect") or "postgres"),
+                    sql_expression=sql_expr,
+                    unit=str(p.get("unit") or ""),
+                    time_grain=str(p.get("time_grain") or ""),
+                    status=LifecycleStatus.PUBLISHED,
+                )
+                session.add(metric)
+                await session.flush()
+            else:
+                metric.ontology_id = onto.id
+                metric.bound_class_id = bound_cls.id if bound_cls else metric.bound_class_id
+                metric.synonyms = list(p.get("synonyms") or metric.synonyms)
+                metric.description = str(p.get("description") or metric.description)
+                metric.sql_dialect = str(p.get("sql_dialect") or metric.sql_dialect)
+                metric.sql_expression = sql_expr
+                metric.unit = str(p.get("unit") or metric.unit)
+                metric.time_grain = str(p.get("time_grain") or metric.time_grain)
+                metric.status = LifecycleStatus.PUBLISHED
+
+            for g_spec in p.get("groundings") or []:
+                if not g_spec.get("asset_id"):
+                    continue
+                session.add(
+                    GroundingLink(
+                        namespace_id=cs.namespace_id,
+                        target_kind=GroundingTargetKind.METRIC,
+                        target_id=metric.id,
+                        asset_id=uuid.UUID(str(g_spec["asset_id"])),
+                        link_type=str(g_spec.get("link_type") or GroundingLinkType.CODE_SQL),
+                        confidence=float(it.decision_dossier.get("confidence", 0.88)),
+                        mapping_spec=dict(g_spec.get("mapping_spec") or {}),
+                        human_pinned=pinned,
+                        status=LifecycleStatus.PUBLISHED,
+                    )
+                )
+                groundings_published += 1
+
+            it.entity_id = metric.id
+            metrics_published += 1
+
     # Bump Ontology version & mark Published
     onto.version = (onto.version + 1) if onto.status == LifecycleStatus.PUBLISHED else onto.version
     onto.status = LifecycleStatus.PUBLISHED
@@ -271,6 +343,7 @@ async def publish_changeset(
         "classes_published": classes_published,
         "relations_published": relations_published,
         "rules_published": rules_published,
+        "metrics_published": metrics_published,
         "groundings_published": groundings_published,
         "w3c_valid": w3c_report.validation.valid,
         "w3c_issues": [i.model_dump() for i in w3c_report.validation.issues],

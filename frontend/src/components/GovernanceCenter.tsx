@@ -42,10 +42,11 @@ export function GovernanceCenter({
 
   // Metrics & Grants state
   const [metrics, setMetrics] = useState<Array<Record<string, unknown>>>([]);
+  const [showManualMetricForm, setShowManualMetricForm] = useState(false);
   const [mName, setMName] = useState("");
   const [mSynonyms, setMSynonyms] = useState("");
   const [mSql, setMSql] = useState("");
-  const [mUnit, setMUnit] = useState("CNY");
+  const [mUnit, setMUnit] = useState("USD");
 
   const [grants, setGrants] = useState<Array<Record<string, unknown>>>([]);
   const [gName, setGName] = useState("");
@@ -280,125 +281,160 @@ export function GovernanceCenter({
               <div>
                 <h1 className="page-title">指标口径</h1>
                 <p className="page-subtitle">
-                  预编译只读 SQL 治理指标（Tier 1），MCP 查询命中同义词时 0-LLM 毫秒级确定性直出
+                  一等公民治理指标（Tier 1），主要由 Agent 从 SQL 模型与 PRD 文档自动挖掘并经「变更评审」发布，MCP 命中同义词时 0-LLM 毫秒级直出
                 </p>
               </div>
-              <span className="tabular" style={{ fontSize: 13, color: "var(--ink-muted)" }}>
-                已发布 {metrics.length} 项
-              </span>
-            </div>
-
-            <div className="card">
-              <div className="card-header">
-                <h2 className="card-title">新增治理指标</h2>
-              </div>
-              <div style={{ display: "grid", gap: 12 }}>
-                <div style={{ display: "grid", gridTemplateColumns: "1.2fr 1.6fr 100px", gap: 12 }}>
-                  <div className="field">
-                    <label className="field-label">指标标识</label>
-                    <input
-                      className="input mono"
-                      placeholder="active_orders"
-                      value={mName}
-                      onChange={(e) => setMName(e.target.value)}
-                    />
-                  </div>
-                  <div className="field">
-                    <label className="field-label">业务同义词（逗号分隔）</label>
-                    <input
-                      className="input"
-                      placeholder="有效订单数, 净订单量"
-                      value={mSynonyms}
-                      onChange={(e) => setMSynonyms(e.target.value)}
-                    />
-                  </div>
-                  <div className="field">
-                    <label className="field-label">单位</label>
-                    <input
-                      className="input"
-                      placeholder="CNY"
-                      value={mUnit}
-                      onChange={(e) => setMUnit(e.target.value)}
-                    />
-                  </div>
-                </div>
-
-                <div className="field">
-                  <label className="field-label">只读 SQL 表达式（自动经过 AST 防火墙校验）</label>
-                  <textarea
-                    className="textarea mono"
-                    rows={2}
-                    placeholder="SELECT COUNT(*) AS active_orders FROM t_ord_main WHERE is_deleted = 0"
-                    value={mSql}
-                    onChange={(e) => setMSql(e.target.value)}
-                  />
-                </div>
-
-                <div>
-                  <button
-                    className="btn btn-primary"
-                    disabled={busy || !mName.trim() || !mSql.trim()}
-                    onClick={async () => {
-                      setBusy(true);
-                      try {
-                        await api.createMetric(namespaceSlug, {
-                          name: mName.trim(),
-                          synonyms: mSynonyms
-                            .split(",")
-                            .map((s) => s.trim())
-                            .filter(Boolean),
-                          description: `Governed metric ${mName.trim()}`,
-                          sql_expression: mSql.trim(),
-                          unit: mUnit,
-                        });
-                        setMName("");
-                        setMSynonyms("");
-                        setMSql("");
-                        await loadGovernance();
-                        onBanner("治理指标已通过 SQL AST 校验并发布。");
-                      } catch (e) {
-                        onBanner(`指标创建失败：${String(e)}`);
-                      } finally {
-                        setBusy(false);
-                      }
-                    }}
-                  >
-                    <Plus size={15} strokeWidth={1.5} /> 发布指标
-                  </button>
-                </div>
+              <div style={{ display: "flex", alignItems: "center", gap: 10, flexShrink: 0 }}>
+                <span
+                  className="tabular"
+                  style={{ fontSize: 13, color: "var(--ink-muted)", whiteSpace: "nowrap" }}
+                >
+                  已发布 {metrics.length} 项
+                </span>
+                <button
+                  className="btn btn-sm"
+                  style={{ whiteSpace: "nowrap" }}
+                  onClick={() => setShowManualMetricForm((v) => !v)}
+                >
+                  <Plus size={14} strokeWidth={1.5} />
+                  {showManualMetricForm ? "收起手动表单" : "手动补充指标"}
+                </button>
               </div>
             </div>
+
+            {showManualMetricForm && (
+              <div className="card">
+                <div className="card-header">
+                  <div>
+                    <h2 className="card-title">手动补充治理指标（兜底入口）</h2>
+                    <p className="card-desc">
+                      常规指标会随多源挖掘自动进入「变更评审」并挂接本体血缘；仅当存在未入库/未写进 SQL 的临时口径时在此手动补充
+                    </p>
+                  </div>
+                </div>
+                <div style={{ display: "grid", gap: 12 }}>
+                  <div style={{ display: "grid", gridTemplateColumns: "1.2fr 1.6fr 100px", gap: 12 }}>
+                    <div className="field">
+                      <label className="field-label">指标标识</label>
+                      <input
+                        className="input mono"
+                        placeholder="active_orders"
+                        value={mName}
+                        onChange={(e) => setMName(e.target.value)}
+                      />
+                    </div>
+                    <div className="field">
+                      <label className="field-label">业务同义词（逗号分隔）</label>
+                      <input
+                        className="input"
+                        placeholder="有效订单数, 净订单量"
+                        value={mSynonyms}
+                        onChange={(e) => setMSynonyms(e.target.value)}
+                      />
+                    </div>
+                    <div className="field">
+                      <label className="field-label">单位</label>
+                      <input
+                        className="input"
+                        placeholder="USD"
+                        value={mUnit}
+                        onChange={(e) => setMUnit(e.target.value)}
+                      />
+                    </div>
+                  </div>
+
+                  <div className="field">
+                    <label className="field-label">只读 SQL 表达式（自动经过 AST 防火墙校验）</label>
+                    <textarea
+                      className="textarea mono"
+                      rows={2}
+                      placeholder="SELECT COUNT(*) AS active_orders FROM t_ord_main WHERE is_deleted = 0"
+                      value={mSql}
+                      onChange={(e) => setMSql(e.target.value)}
+                    />
+                  </div>
+
+                  <div style={{ display: "flex", gap: 8 }}>
+                    <button
+                      className="btn btn-primary"
+                      disabled={busy || !mName.trim() || !mSql.trim()}
+                      onClick={async () => {
+                        setBusy(true);
+                        try {
+                          await api.createMetric(namespaceSlug, {
+                            name: mName.trim(),
+                            synonyms: mSynonyms
+                              .split(",")
+                              .map((s) => s.trim())
+                              .filter(Boolean),
+                            description: `手动补充治理指标 ${mName.trim()}`,
+                            sql_expression: mSql.trim(),
+                            unit: mUnit,
+                          });
+                          setMName("");
+                          setMSynonyms("");
+                          setMSql("");
+                          setShowManualMetricForm(false);
+                          await loadGovernance();
+                          onBanner("治理指标已通过 SQL AST 校验并发布。");
+                        } catch (e) {
+                          onBanner(`指标创建失败：${String(e)}`);
+                        } finally {
+                          setBusy(false);
+                        }
+                      }}
+                    >
+                      <Plus size={15} strokeWidth={1.5} /> 发布指标
+                    </button>
+                    <button className="btn" onClick={() => setShowManualMetricForm(false)}>
+                      取消
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
 
             <div className="card" style={{ padding: 0, overflow: "hidden" }}>
               {metrics.length === 0 ? (
-                <div style={{ padding: "32px 24px", textAlign: "center", color: "var(--ink-muted)" }}>
-                  暂无已发布的治理指标。
+                <div style={{ padding: "36px 24px", textAlign: "center", color: "var(--ink-muted)" }}>
+                  暂无已发布的治理指标。运行多源本体挖掘后，Agent 会自动从 SQL 与文档提取指标提案，审批发布后自动出现在此处与「活图谱」中。
                 </div>
               ) : (
                 <table className="table-clean">
                   <thead>
                     <tr>
-                      <th>名称</th>
+                      <th>名称与来源</th>
                       <th>同义词</th>
                       <th>只读 SQL</th>
                       <th style={{ width: 72 }}>单位</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {metrics.map((m) => (
-                      <tr key={String(m.id)}>
-                        <td className="mono" style={{ fontWeight: 500 }}>
-                          {String(m.name)}
-                        </td>
-                        <td style={{ color: "var(--ink-secondary)" }}>
-                          {((m.synonyms as string[]) || []).join("、") || "-"}
-                        </td>
-                        <td className="mono" style={{ fontSize: 12, color: "var(--ink-secondary)" }}>
-                          {String(m.sql_expression)}
-                        </td>
-                        <td className="mono">{String(m.unit || "-")}</td>
-                      </tr>
-                    ))}
+                    {metrics.map((m) => {
+                      const descStr = String(m.description || "");
+                      const isAgent = descStr.toLowerCase().includes("agent");
+                      return (
+                        <tr key={String(m.id)}>
+                          <td>
+                            <div className="mono" style={{ fontWeight: 500 }}>
+                              {String(m.name)}
+                            </div>
+                            <div style={{ marginTop: 4 }}>
+                              <span className={`tag ${isAgent ? "tag-accent" : ""}`}>
+                                {isAgent ? "Agent 自动挖掘" : "手动补充"}
+                              </span>
+                            </div>
+                          </td>
+                          <td style={{ color: "var(--ink-secondary)" }}>
+                            {((m.synonyms as string[]) || []).join("、") || "-"}
+                          </td>
+                          <td className="mono" style={{ fontSize: 12, color: "var(--ink-secondary)" }}>
+                            {String(m.sql_expression)}
+                          </td>
+                          <td className="mono">{String(m.unit || "-")}</td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               )}

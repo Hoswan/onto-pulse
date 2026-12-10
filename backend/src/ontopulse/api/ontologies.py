@@ -1,5 +1,7 @@
 """Ontology browsing, graph retrieval, and W3C OWL 2 / R2RML / SHACL export endpoints."""
 
+from typing import Any
+
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -15,9 +17,11 @@ from ontopulse.models.schemas import (
     OntologyRelationRead,
     W3CExportResponse,
 )
+from ontopulse.retrieval.live_graph import build_living_graph
 from ontopulse.w3c.codec import export_ontology_w3c
 
 router = APIRouter(prefix="/api/v1/namespaces/{slug}/ontologies", tags=["ontologies"])
+live_graph_router = APIRouter(prefix="/api/v1/namespaces/{slug}/live-graph", tags=["living-graph"])
 
 
 async def _get_ontology_or_404(
@@ -90,3 +94,23 @@ async def export_w3c(
 ) -> W3CExportResponse:
     onto = await _get_ontology_or_404(session, slug, ontology_slug)
     return await export_ontology_w3c(session, onto.id)
+
+
+@live_graph_router.get("")
+async def get_living_graph(
+    slug: str,
+    session: AsyncSession = Depends(get_db_session),
+) -> dict[str, Any]:
+    """Return the published Living Ontology Graph with Metric->Class lineage, drift radar, usage heat, and timeline."""
+    ns = await get_namespace_or_404(session, slug)
+    return await build_living_graph(session, ns.id, run_pulse=False)
+
+
+@live_graph_router.post("/pulse")
+async def pulse_living_graph(
+    slug: str,
+    session: AsyncSession = Depends(get_db_session),
+) -> dict[str, Any]:
+    """Execute Keep-Data-In-Place read-only federated probes to populate live metric values and class row counts."""
+    ns = await get_namespace_or_404(session, slug)
+    return await build_living_graph(session, ns.id, run_pulse=True)

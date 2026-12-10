@@ -63,6 +63,7 @@ def create_app() -> FastAPI:
     app.include_router(namespaces.router)
     app.include_router(sources.router)
     app.include_router(ontologies.router)
+    app.include_router(ontologies.live_graph_router)
     app.include_router(mining.router)
     app.include_router(curation.router)
     app.include_router(retrieval.router)

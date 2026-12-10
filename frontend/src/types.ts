@@ -61,7 +61,7 @@ export interface ChangesetSummary {
 export interface ChangesetItem {
   id: string;
   operation: string;
-  entity_kind: "class" | "relation" | "rule" | "conflict";
+  entity_kind: "class" | "relation" | "rule" | "metric" | "conflict";
   domain_tag: string;
   triage_bucket: "p0_conflict" | "p1_core" | "p2_batch";
   decision_status: "pending" | "approved" | "amended" | "rejected";
@@ -162,4 +162,145 @@ export interface EvalRun {
     assertions: Array<{ type: string; passed: boolean; detail: string }>;
   }>;
   created_at: string;
+}
+
+export interface LivingClassNode {
+  id: string;
+  class_id: string;
+  ontology_slug: string;
+  ontology_version: number;
+  name: string;
+  display_name: string;
+  description: string;
+  domain_tag: string;
+  synonyms: string[];
+  is_mapped: boolean;
+  human_pinned: boolean;
+  properties: Array<{
+    name: string;
+    xsd_type: string;
+    description: string;
+    enum_values: Record<string, unknown>;
+    is_required: boolean;
+    is_pii: boolean;
+  }>;
+  rules: Array<{
+    name: string;
+    rule_type: string;
+    description: string;
+    expression: string;
+  }>;
+  groundings: Array<{
+    link_type: string;
+    asset_name: string;
+    source_anchor: string;
+    source_kind: string;
+    source_name: string;
+  }>;
+  source_kinds: string[];
+  primary_table: string | null;
+  row_count: number | null;
+  live_count_latency_ms: number | null;
+  last_synced_at: string | null;
+  auto_sync_interval_minutes: number | null;
+  drift_status: "healthy" | "pending_review" | "drifted";
+  usage_hits: number;
+  correction_count: number;
+  last_used_at: string | null;
+  dependent_metrics: Array<{
+    metric_id: string;
+    node_id: string;
+    name: string;
+    unit: string;
+    live_value: unknown;
+  }>;
+}
+
+export interface LivingMetricNode {
+  id: string;
+  metric_id: string;
+  name: string;
+  display_name: string;
+  synonyms: string[];
+  description: string;
+  sql_dialect: string;
+  sql_expression: string;
+  unit: string;
+  time_grain: string;
+  dependent_classes: string[];
+  dependent_class_ids: string[];
+  groundings: Array<{
+    link_type: string;
+    asset_name: string;
+    source_anchor: string;
+    source_kind: string;
+  }>;
+  source_kinds: string[];
+  drift_status: "healthy" | "pending_review" | "drifted";
+  usage_hits: number;
+  last_used_at: string | null;
+  mined_by: "agent" | "manual";
+  live_value: unknown;
+  live_rows: Array<Record<string, unknown>>;
+  latency_ms: number | null;
+  execution_mode: string | null;
+  live_error: string | null;
+  pulsed_at: string | null;
+}
+
+export interface LivingEdge {
+  id: string;
+  kind: "relation" | "measures";
+  source: string;
+  target: string;
+  label: string;
+  cardinality: string;
+  join_hint: string;
+  description?: string;
+}
+
+export interface EvolutionEvent {
+  id: string;
+  kind: "release" | "evolution_proposal" | "draft_review" | "auto_sync" | "trace_feedback";
+  timestamp: string;
+  title: string;
+  detail: string;
+  status: string;
+  changeset_id?: string;
+  source_id?: string;
+}
+
+export interface LivingGraphResponse {
+  pulsed: boolean;
+  pulsed_at: string | null;
+  ontologies: Array<{
+    slug: string;
+    name: string;
+    version: number;
+    kind: string;
+    updated_at: string;
+  }>;
+  stats: {
+    published_classes: number;
+    published_metrics: number;
+    published_relations: number;
+    lineage_edges: number;
+    drifted_nodes: number;
+    pending_evolution_changesets: number;
+    pending_changesets: number;
+    total_agent_hits: number;
+    active_auto_sync_sources: number;
+  };
+  drift_summary: {
+    has_drift: boolean;
+    broken_groundings_count: number;
+    ungrounded_new_assets_count: number;
+    changed_sources_count: number;
+    recommended_action: string;
+    pending_changeset_id: string | null;
+  };
+  classes: LivingClassNode[];
+  metrics: LivingMetricNode[];
+  edges: LivingEdge[];
+  timeline: EvolutionEvent[];
 }

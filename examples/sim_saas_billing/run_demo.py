@@ -147,33 +147,32 @@ def main() -> None:
             )
         print(f"已确认全部 {len(items)} 条提案 (human_pinned=True)。")
 
-        banner("Step 5. CDLC 正式发布 + W3C OWL 2 / R2RML / SHACL 导出")
+        banner("Step 5. CDLC 正式发布（本体类 + 关系 + Agent 自动挖掘指标）+ W3C 导出")
         pub = must_ok(
             client.post(
                 f"{BASE}/api/v1/namespaces/{slug}/changesets/{cs_id}/publish",
-                json={"author": "enterprise-architect", "release_note": "CloudPulse SaaS 本体 v1 首发"},
+                json={"auto_approve_p2": True, "approve_all_pending": True},
             ),
             "publish changeset",
         )
         print(f"发布成功: {json.dumps(pub, ensure_ascii=False)}")
 
-        banner("Step 6. 治理中心：Tier-1 指标 & 列级脱敏 Grant Profile")
-        must_ok(
-            client.post(
-                f"{BASE}/api/v1/namespaces/{slug}/metrics",
-                json={
-                    "name": "active_mrr_usd",
-                    "synonyms": ["有效MRR", "官方MRR", "active mrr", "月经常性收入"],
-                    "description": "财务官方口径：仅统计 status = 'ACTIVE' 且 is_deleted = 0 的订阅合同 MRR（美元）",
-                    "sql_dialect": "postgres",
-                    "sql_expression": "SELECT ROUND(SUM(mrr_cents) / 100.0, 2) AS active_mrr_usd FROM t_sub_contract WHERE status = 'ACTIVE' AND is_deleted = 0",
-                    "unit": "USD",
-                    "time_grain": "monthly",
-                    "publish": True,
-                },
-            ),
-            "create metric",
+        banner("Step 6. 活图谱脉冲探查 (Keep Data In Place) & 列级脱敏 Grant Profile")
+        pulse = must_ok(
+            client.post(f"{BASE}/api/v1/namespaces/{slug}/live-graph/pulse"),
+            "living graph pulse",
         )
+        live_metrics_summary = [
+            f"{m['name']}={m['live_value']} {m['unit']} (依赖 {m['dependent_classes']})"
+            for m in pulse.get("metrics", [])
+        ]
+        print(
+            f"活图谱实时脉冲: classes={pulse['stats']['published_classes']}, "
+            f"metrics={pulse['stats']['published_metrics']}, lineage_edges={pulse['stats']['lineage_edges']}"
+        )
+        for lm in live_metrics_summary:
+            print(f"  - [Agent 自动挖掘指标实时值] {lm}")
+
         grant = must_ok(
             client.post(
                 f"{BASE}/api/v1/namespaces/{slug}/grants",
@@ -191,7 +190,7 @@ def main() -> None:
         grant_key = grant["api_key"]
         print(f"Grant API Key: {grant_key[:14]}... (allowlist={grant['table_allowlist']}, denylist={grant['column_denylist']})")
 
-        banner("Step 7. MCP 3-Tier 检索 + Keep-Data-In-Place PG 下推 + AST 防火墙拦截")
+        banner("Step 7. MCP 3-Tier 检索（直接复用 Agent 自动挖掘指标）+ PG 下推 + AST 防火墙拦截")
         s_res = mcp_call(client, "onto_search", {"namespace_slug": slug, "query": "Subscription"}, 10)
         print(f"[7a] onto_search: hits={s_res.get('count')} entities={[e['name'] for e in s_res.get('entities', [])]}")
 
