@@ -1,0 +1,574 @@
+"""SQLAlchemy 2.0 ORM models for onto-pulse 4-layer transactional backbone."""
+
+import uuid
+from datetime import datetime
+from typing import Any
+
+from pgvector.sqlalchemy import Vector
+from sqlalchemy import (
+    Boolean,
+    Computed,
+    DateTime,
+    Float,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+    func,
+)
+from sqlalchemy.dialects.postgresql import JSONB, TSVECTOR, UUID
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from ontopulse.core.config import get_settings
+from ontopulse.core.database import Base
+from ontopulse.models.enums import (
+    AssetKind,
+    ChangesetOrigin,
+    ChangesetStatus,
+    ConflictResolutionStatus,
+    ConflictSeverity,
+    ConflictType,
+    DataSourceKind,
+    DecisionStatus,
+    GroundingLinkType,
+    GroundingTargetKind,
+    JobStatus,
+    JobType,
+    LifecycleStatus,
+    OntologyKind,
+    RelationCardinality,
+    RuleType,
+    SyncStatus,
+    TriageBucket,
+)
+
+EMBEDDING_DIM = get_settings().embedding_dim
+
+
+def _utcnow() -> datetime:
+    return datetime.utcnow()
+
+
+# ---------------------------------------------------------------------------
+# Tenant / Namespace
+# ---------------------------------------------------------------------------
+
+
+class Namespace(Base):
+    """Logical isolation boundary for data sources, ontologies, and governance."""
+
+    __tablename__ = "namespaces"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    slug: Mapped[str] = mapped_column(String(64), unique=True, nullable=False, index=True)
+    name: Mapped[str] = mapped_column(String(128), nullable=False)
+    description: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    language: Mapped[str] = mapped_column(String(16), default="zh", nullable=False)
+    settings_json: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
+    )
+
+    data_sources: Mapped[list["DataSource"]] = relationship(
+        back_populates="namespace", cascade="all, delete-orphan"
+    )
+    ontologies: Mapped[list["Ontology"]] = relationship(
+        back_populates="namespace", cascade="all, delete-orphan"
+    )
+
+
+# ---------------------------------------------------------------------------
+# Layer 1: Physical Asset Layer (Deterministic Facts)
+# ---------------------------------------------------------------------------
+
+
+class DataSource(Base):
+    """Zero-copy registered external data source connection."""
+
+    __tablename__ = "data_sources"
+    __table_args__ = (UniqueConstraint("namespace_id", "name", name="uq_datasource_ns_name"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    namespace_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("namespaces.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    name: Mapped[str] = mapped_column(String(128), nullable=False)
+    kind: Mapped[str] = mapped_column(String(32), default=DataSourceKind.POSTGRES, nullable=False)
+    description: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    # Fernet-encrypted JSON config (host, credentials, path, etc.)
+    encrypted_config: Mapped[str] = mapped_column(Text, nullable=False)
+    # Safe non-secret scope filter (include/exclude schemas, tables, globs, dirs)
+    scope_filter_json: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict, nullable=False)
+    sync_status: Mapped[str] = mapped_column(String(32), default=SyncStatus.IDLE, nullable=False)
+    last_sync_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    last_synced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    content_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
+    )
+
+    namespace: Mapped["Namespace"] = relationship(back_populates="data_sources")
+    assets: Mapped[list["PhysicalAsset"]] = relationship(
+        back_populates="data_source", cascade="all, delete-orphan"
+    )
+
+
+class PhysicalAsset(Base):
+    """Deterministic physical asset node (table, column, doc, ORM model, enum, SQL)."""
+
+    __tablename__ = "physical_assets"
+    __table_args__ = (
+        UniqueConstraint("data_source_id", "qualified_name", name="uq_asset_source_qname"),
+        Index("ix_assets_ns_kind", "namespace_id", "kind"),
+        Index("ix_assets_parent", "parent_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    namespace_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("namespaces.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    data_source_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("data_sources.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    parent_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("physical_assets.id", ondelete="CASCADE"), nullable=True
+    )
+    kind: Mapped[str] = mapped_column(String(32), default=AssetKind.TABLE, nullable=False)
+    name: Mapped[str] = mapped_column(String(256), nullable=False)
+    qualified_name: Mapped[str] = mapped_column(String(512), nullable=False)
+    # Exact human-verifiable evidence pointer (e.g. pg:erp.orders.status, repo@sha:path#L10-L20)
+    source_anchor: Mapped[str] = mapped_column(String(512), nullable=False)
+    description: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    metadata_json: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict, nullable=False)
+    stats_json: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict, nullable=False)
+    content_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
+    )
+
+    data_source: Mapped["DataSource"] = relationship(back_populates="assets")
+    chunks: Mapped[list["DocumentChunk"]] = relationship(
+        back_populates="asset", cascade="all, delete-orphan"
+    )
+
+
+class DocumentChunk(Base):
+    """Structure-aware text chunk for hybrid vector + BM25/FTS retrieval."""
+
+    __tablename__ = "document_chunks"
+    __table_args__ = (
+        Index("ix_chunks_ns_asset", "namespace_id", "asset_id"),
+        Index("ix_chunks_tsv_gin", "tsv", postgresql_using="gin"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    namespace_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("namespaces.id", ondelete="CASCADE"), nullable=False
+    )
+    asset_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("physical_assets.id", ondelete="CASCADE"), nullable=False
+    )
+    chunk_index: Mapped[int] = mapped_column(Integer, nullable=False)
+    heading_path: Mapped[str] = mapped_column(String(512), default="", nullable=False)
+    page_number: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    source_anchor: Mapped[str] = mapped_column(String(512), nullable=False)
+    content: Mapped[str] = mapped_column(Text, nullable=False)
+    content_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    embedding: Mapped[list[float] | None] = mapped_column(Vector(EMBEDDING_DIM), nullable=True)
+    tsv: Mapped[str | None] = mapped_column(
+        TSVECTOR,
+        Computed("to_tsvector('simple', coalesce(heading_path, '') || ' ' || content)", persisted=True),
+        nullable=True,
+    )
+    acl_tags: Mapped[list[str]] = mapped_column(JSONB, default=list, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+    asset: Mapped["PhysicalAsset"] = relationship(back_populates="chunks")
+
+
+# ---------------------------------------------------------------------------
+# Layer 2: Semantic Ontology Layer
+# ---------------------------------------------------------------------------
+
+
+class Ontology(Base):
+    """Named ontology container (built-in, AI-induced, or BYOO)."""
+
+    __tablename__ = "ontologies"
+    __table_args__ = (UniqueConstraint("namespace_id", "slug", name="uq_ontology_ns_slug"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    namespace_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("namespaces.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    slug: Mapped[str] = mapped_column(String(128), nullable=False)
+    name: Mapped[str] = mapped_column(String(256), nullable=False)
+    base_iri: Mapped[str] = mapped_column(
+        String(512), default="https://ontopulse.dev/ontology/", nullable=False
+    )
+    description: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    kind: Mapped[str] = mapped_column(String(32), default=OntologyKind.INDUCED, nullable=False)
+    status: Mapped[str] = mapped_column(String(32), default=LifecycleStatus.DRAFT, nullable=False)
+    version: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
+    )
+
+    namespace: Mapped["Namespace"] = relationship(back_populates="ontologies")
+    classes: Mapped[list["OntologyClass"]] = relationship(
+        back_populates="ontology", cascade="all, delete-orphan"
+    )
+    relations: Mapped[list["OntologyRelation"]] = relationship(
+        back_populates="ontology", cascade="all, delete-orphan"
+    )
+    rules: Mapped[list["BusinessRule"]] = relationship(
+        back_populates="ontology", cascade="all, delete-orphan"
+    )
+
+
+class OntologyClass(Base):
+    """Conceptual business class in an ontology (maps to owl:Class)."""
+
+    __tablename__ = "ontology_classes"
+    __table_args__ = (
+        UniqueConstraint("ontology_id", "iri", name="uq_class_ontology_iri"),
+        Index("ix_classes_ns_status", "namespace_id", "status"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    namespace_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("namespaces.id", ondelete="CASCADE"), nullable=False
+    )
+    ontology_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("ontologies.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    parent_class_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("ontology_classes.id", ondelete="SET NULL"), nullable=True
+    )
+    iri: Mapped[str] = mapped_column(String(512), nullable=False)
+    name: Mapped[str] = mapped_column(String(128), nullable=False)
+    display_name: Mapped[str] = mapped_column(String(256), default="", nullable=False)
+    description: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    domain_tag: Mapped[str] = mapped_column(String(128), default="general", nullable=False)
+    synonyms: Mapped[list[str]] = mapped_column(JSONB, default=list, nullable=False)
+    # Server-derived trust boundary: true iff backed by at least one published R2RML table mapping
+    is_mapped: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    human_pinned: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    status: Mapped[str] = mapped_column(String(32), default=LifecycleStatus.DRAFT, nullable=False)
+    embedding: Mapped[list[float] | None] = mapped_column(Vector(EMBEDDING_DIM), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
+    )
+
+    ontology: Mapped["Ontology"] = relationship(back_populates="classes")
+    properties: Mapped[list["OntologyProperty"]] = relationship(
+        back_populates="ontology_class", cascade="all, delete-orphan"
+    )
+
+
+class OntologyProperty(Base):
+    """Data property on an ontology class (maps to owl:DatatypeProperty)."""
+
+    __tablename__ = "ontology_properties"
+    __table_args__ = (UniqueConstraint("class_id", "name", name="uq_prop_class_name"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    class_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("ontology_classes.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    iri: Mapped[str] = mapped_column(String(512), nullable=False)
+    name: Mapped[str] = mapped_column(String(128), nullable=False)
+    xsd_type: Mapped[str] = mapped_column(String(64), default="xsd:string", nullable=False)
+    description: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    # Optional enum map: {"0": {"label": "PENDING", "meaning": "待支付"}, ...}
+    enum_values: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict, nullable=False)
+    is_required: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    is_pii: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    human_pinned: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+    ontology_class: Mapped["OntologyClass"] = relationship(back_populates="properties")
+
+
+class OntologyRelation(Base):
+    """Directed semantic relationship between two ontology classes (maps to owl:ObjectProperty)."""
+
+    __tablename__ = "ontology_relations"
+    __table_args__ = (
+        Index("ix_rel_ns_src", "namespace_id", "source_class_id", "name"),
+        Index("ix_rel_ns_dst", "namespace_id", "target_class_id", "name"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    namespace_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("namespaces.id", ondelete="CASCADE"), nullable=False
+    )
+    ontology_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("ontologies.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    iri: Mapped[str] = mapped_column(String(512), nullable=False)
+    name: Mapped[str] = mapped_column(String(128), nullable=False)
+    source_class_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("ontology_classes.id", ondelete="CASCADE"), nullable=False
+    )
+    target_class_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("ontology_classes.id", ondelete="CASCADE"), nullable=False
+    )
+    cardinality: Mapped[str] = mapped_column(
+        String(16), default=RelationCardinality.ONE_TO_MANY, nullable=False
+    )
+    inverse_name: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    description: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    join_hint: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    human_pinned: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    status: Mapped[str] = mapped_column(String(32), default=LifecycleStatus.DRAFT, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+    ontology: Mapped["Ontology"] = relationship(back_populates="relations")
+
+
+class BusinessRule(Base):
+    """Explicit business constraint, state transition rule, or default filter."""
+
+    __tablename__ = "business_rules"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    namespace_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("namespaces.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    ontology_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("ontologies.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    target_class_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("ontology_classes.id", ondelete="SET NULL"), nullable=True
+    )
+    name: Mapped[str] = mapped_column(String(256), nullable=False)
+    rule_type: Mapped[str] = mapped_column(String(32), default=RuleType.CONSTRAINT, nullable=False)
+    description: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    expression: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    shacl_turtle: Mapped[str | None] = mapped_column(Text, nullable=True)
+    human_pinned: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    status: Mapped[str] = mapped_column(String(32), default=LifecycleStatus.DRAFT, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+    ontology: Mapped["Ontology"] = relationship(back_populates="rules")
+
+
+class GovernedMetric(Base):
+    """Pre-compiled deterministic KPI definition for Tier-1 zero-LLM query resolution."""
+
+    __tablename__ = "governed_metrics"
+    __table_args__ = (UniqueConstraint("namespace_id", "name", name="uq_metric_ns_name"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    namespace_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("namespaces.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    ontology_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("ontologies.id", ondelete="SET NULL"), nullable=True
+    )
+    bound_class_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("ontology_classes.id", ondelete="SET NULL"), nullable=True
+    )
+    data_source_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("data_sources.id", ondelete="SET NULL"), nullable=True
+    )
+    name: Mapped[str] = mapped_column(String(128), nullable=False)
+    synonyms: Mapped[list[str]] = mapped_column(JSONB, default=list, nullable=False)
+    description: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    sql_dialect: Mapped[str] = mapped_column(String(32), default="duckdb", nullable=False)
+    sql_expression: Mapped[str] = mapped_column(Text, nullable=False)
+    unit: Mapped[str] = mapped_column(String(64), default="", nullable=False)
+    time_grain: Mapped[str] = mapped_column(String(32), default="", nullable=False)
+    status: Mapped[str] = mapped_column(String(32), default=LifecycleStatus.DRAFT, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+
+# ---------------------------------------------------------------------------
+# Layer 3: Grounding & Cross-Source Conflicts
+# ---------------------------------------------------------------------------
+
+
+class GroundingLink(Base):
+    """Links semantic ontology elements to concrete physical assets (DB/Code/Doc)."""
+
+    __tablename__ = "grounding_links"
+    __table_args__ = (
+        Index("ix_grounding_target", "namespace_id", "target_kind", "target_id"),
+        Index("ix_grounding_asset", "namespace_id", "asset_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    namespace_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("namespaces.id", ondelete="CASCADE"), nullable=False
+    )
+    target_kind: Mapped[str] = mapped_column(
+        String(32), default=GroundingTargetKind.CLASS, nullable=False
+    )
+    target_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    asset_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("physical_assets.id", ondelete="CASCADE"), nullable=False
+    )
+    link_type: Mapped[str] = mapped_column(
+        String(32), default=GroundingLinkType.R2RML_TABLE, nullable=False
+    )
+    confidence: Mapped[float] = mapped_column(Float, default=1.0, nullable=False)
+    # e.g. {"table": "orders", "primary_key": "id", "column": "status", "filter": "is_deleted = 0"}
+    mapping_spec: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict, nullable=False)
+    human_pinned: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    status: Mapped[str] = mapped_column(String(32), default=LifecycleStatus.DRAFT, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+
+class CrossSourceConflict(Base):
+    """First-class record of contradictions discovered across DB, Code, and Docs."""
+
+    __tablename__ = "cross_source_conflicts"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    namespace_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("namespaces.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    changeset_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("changesets.id", ondelete="CASCADE"), nullable=True, index=True
+    )
+    title: Mapped[str] = mapped_column(String(256), nullable=False)
+    conflict_type: Mapped[str] = mapped_column(
+        String(64), default=ConflictType.DEFINITION_CONFLICT, nullable=False
+    )
+    severity: Mapped[str] = mapped_column(String(16), default=ConflictSeverity.HIGH, nullable=False)
+    description: Mapped[str] = mapped_column(Text, nullable=False)
+    involved_refs: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, default=list, nullable=False)
+    resolution_status: Mapped[str] = mapped_column(
+        String(32), default=ConflictResolutionStatus.OPEN, nullable=False
+    )
+    resolution_note: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+
+# ---------------------------------------------------------------------------
+# Layer 4: CDLC Changesets, Decision Dossiers & Durable Jobs
+# ---------------------------------------------------------------------------
+
+
+class Changeset(Base):
+    """Atomic governed unit of change evaluated and published through CDLC."""
+
+    __tablename__ = "changesets"
+    __table_args__ = (Index("ix_changesets_ns_status", "namespace_id", "status"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    namespace_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("namespaces.id", ondelete="CASCADE"), nullable=False
+    )
+    ontology_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("ontologies.id", ondelete="SET NULL"), nullable=True
+    )
+    title: Mapped[str] = mapped_column(String(256), nullable=False)
+    origin: Mapped[str] = mapped_column(String(32), default=ChangesetOrigin.MINING, nullable=False)
+    status: Mapped[str] = mapped_column(String(32), default=ChangesetStatus.DRAFT, nullable=False)
+    summary_json: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict, nullable=False)
+    published_version: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    items: Mapped[list["ChangesetItem"]] = relationship(
+        back_populates="changeset", cascade="all, delete-orphan"
+    )
+
+
+class ChangesetItem(Base):
+    """Single proposed ontology/grounding mutation backed by a structured DecisionDossier."""
+
+    __tablename__ = "changeset_items"
+    __table_args__ = (Index("ix_cs_items_bucket", "changeset_id", "triage_bucket", "decision_status"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    changeset_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("changesets.id", ondelete="CASCADE"), nullable=False
+    )
+    operation: Mapped[str] = mapped_column(String(16), default="create", nullable=False)
+    entity_kind: Mapped[str] = mapped_column(String(32), nullable=False)
+    entity_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
+    domain_tag: Mapped[str] = mapped_column(String(128), default="general", nullable=False)
+    triage_bucket: Mapped[str] = mapped_column(
+        String(32), default=TriageBucket.P1_CORE, nullable=False
+    )
+    decision_status: Mapped[str] = mapped_column(
+        String(32), default=DecisionStatus.PENDING, nullable=False
+    )
+    payload_json: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict, nullable=False)
+    diff_json: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict, nullable=False)
+    # Full structured rationale, evidences[], alternatives_rejected[], open_questions[], human_rationale
+    decision_dossier: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
+    )
+
+    changeset: Mapped["Changeset"] = relationship(back_populates="items")
+
+
+class BackgroundJob(Base):
+    """PostgreSQL SKIP LOCKED durable asynchronous job queue (zero Redis/broker required)."""
+
+    __tablename__ = "background_jobs"
+    __table_args__ = (Index("ix_jobs_status_created", "status", "created_at"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    namespace_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("namespaces.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    job_type: Mapped[str] = mapped_column(String(32), default=JobType.SOURCE_SCAN, nullable=False)
+    status: Mapped[str] = mapped_column(String(32), default=JobStatus.QUEUED, nullable=False)
+    progress_stage: Mapped[str] = mapped_column(String(64), default="queued", nullable=False)
+    progress_pct: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    payload_json: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict, nullable=False)
+    result_json: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict, nullable=False)
+    error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
+    locked_by: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    locked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    attempts: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    max_attempts: Mapped[int] = mapped_column(Integer, default=3, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
+    )

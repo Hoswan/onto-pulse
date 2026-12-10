@@ -1,0 +1,63 @@
+services:
+  postgres:
+    image: pgvector/pgvector:pg17
+    container_name: ontopulse-postgres
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-ontopulse}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-ontopulse}
+      POSTGRES_DB: ${POSTGRES_DB:-ontopulse}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - ontopulse_pgdata:/var/lib/postgresql/data
+      - ./docker/init-postgres.sql:/docker-entrypoint-initdb.d/init-postgres.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-ontopulse} -d ${POSTGRES_DB:-ontopulse}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  api:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: ontopulse-api
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      ONTOPULSE_DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-ontopulse}:${POSTGRES_PASSWORD:-ontopulse}@postgres:5432/${POSTGRES_DB:-ontopulse}
+      ONTOPULSE_DATABASE_SYNC_URL: postgresql+psycopg://${POSTGRES_USER:-ontopulse}:${POSTGRES_PASSWORD:-ontopulse}@postgres:5432/${POSTGRES_DB:-ontopulse}
+      ONTOPULSE_SECRET_KEY: ${ONTOPULSE_SECRET_KEY:-dev-secret-key-change-in-production-32chars}
+      ONTOPULSE_LLM_BASE_URL: ${ONTOPULSE_LLM_BASE_URL:-https://api.openai.com/v1}
+      ONTOPULSE_LLM_API_KEY: ${ONTOPULSE_LLM_API_KEY:-}
+      ONTOPULSE_LLM_MODEL: ${ONTOPULSE_LLM_MODEL:-gpt-4o}
+    ports:
+      - "${API_PORT:-8000}:8000"
+    volumes:
+      - ./examples:/workspace/examples:ro
+    restart: unless-stopped
+
+  worker:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: ontopulse-worker
+    command: ["uv", "run", "ontopulse-worker"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      ONTOPULSE_DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-ontopulse}:${POSTGRES_PASSWORD:-ontopulse}@postgres:5432/${POSTGRES_DB:-ontopulse}
+      ONTOPULSE_DATABASE_SYNC_URL: postgresql+psycopg://${POSTGRES_USER:-ontopulse}:${POSTGRES_PASSWORD:-ontopulse}@postgres:5432/${POSTGRES_DB:-ontopulse}
+      ONTOPULSE_SECRET_KEY: ${ONTOPULSE_SECRET_KEY:-dev-secret-key-change-in-production-32chars}
+      ONTOPULSE_LLM_BASE_URL: ${ONTOPULSE_LLM_BASE_URL:-https://api.openai.com/v1}
+      ONTOPULSE_LLM_API_KEY: ${ONTOPULSE_LLM_API_KEY:-}
+      ONTOPULSE_LLM_MODEL: ${ONTOPULSE_LLM_MODEL:-gpt-4o}
+    volumes:
+      - ./examples:/workspace/examples:ro
+    restart: unless-stopped
+
+volumes:
+  ontopulse_pgdata:

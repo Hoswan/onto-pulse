@@ -1,0 +1,4 @@
+id,customer_name,tier,region
+101,Acme Corp,enterprise,cn-east
+102,Globex Ltd,smb,cn-north
+103,Initech Inc,enterprise,cn-south

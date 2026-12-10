@@ -1,0 +1,55 @@
+"""Application configuration backed by pydantic-settings."""
+
+from functools import lru_cache
+from typing import Literal
+
+from pydantic import Field
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    """Runtime settings loaded from environment variables or .env file."""
+
+    model_config = SettingsConfigDict(
+        env_prefix="ONTOPULSE_",
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+    env: Literal["development", "test", "production"] = "development"
+    log_level: str = "INFO"
+
+    # PostgreSQL 17 + pgvector
+    database_url: str = "postgresql+asyncpg://ontopulse:ontopulse@localhost:5432/ontopulse"
+    database_sync_url: str = "postgresql+psycopg://ontopulse:ontopulse@localhost:5432/ontopulse"
+    db_pool_size: int = 10
+    db_max_overflow: int = 20
+    db_echo: bool = False
+
+    # Security & credential encryption
+    secret_key: str = "dev-secret-key-change-in-production-32chars"
+    encryption_key: str = ""
+
+    # LLM / Embedding configuration (model-agnostic OpenAI-compatible)
+    llm_base_url: str = "https://api.openai.com/v1"
+    llm_api_key: str = ""
+    llm_model: str = "gpt-4o"
+    embedding_model: str = "text-embedding-3-small"
+    embedding_dim: int = 1536
+
+    # Connector & safety limits
+    query_timeout_seconds: int = Field(default=15, ge=1, le=300)
+    max_sample_rows: int = Field(default=5000, ge=10, le=100000)
+    max_top_k_values: int = Field(default=20, ge=1, le=100)
+    max_file_size_mb: int = Field(default=50, ge=1, le=500)
+
+    # Worker settings
+    worker_poll_interval: float = Field(default=1.0, ge=0.1, le=60.0)
+    worker_concurrency: int = Field(default=4, ge=1, le=32)
+
+
+@lru_cache(maxsize=1)
+def get_settings() -> Settings:
+    """Return cached singleton settings."""
+    return Settings()

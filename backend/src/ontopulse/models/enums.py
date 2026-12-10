@@ -1,0 +1,149 @@
+"""Strongly-typed enumerations for onto-pulse 4-layer ontology model."""
+
+from enum import StrEnum
+
+
+class DataSourceKind(StrEnum):
+    POSTGRES = "postgres"
+    MYSQL = "mysql"
+    SQLITE = "sqlite"
+    DUCKDB = "duckdb"
+    DOCUMENTS = "documents"
+    CODEBASE = "codebase"
+
+
+class SyncStatus(StrEnum):
+    IDLE = "idle"
+    SYNCING = "syncing"
+    READY = "ready"
+    ERROR = "error"
+
+
+class AssetKind(StrEnum):
+    # Structured DB / DuckDB
+    DATABASE = "database"
+    SCHEMA = "schema"
+    TABLE = "table"
+    VIEW = "view"
+    COLUMN = "column"
+    IMPLICIT_FK = "implicit_fk"
+    # Documents
+    DOCUMENT = "document"
+    DOC_SECTION = "doc_section"
+    # Codebase
+    CODE_REPO = "code_repo"
+    CODE_FILE = "code_file"
+    ORM_MODEL = "orm_model"
+    CODE_ENUM = "code_enum"
+    SQL_MODEL = "sql_model"
+    SERVICE_RULE = "service_rule"
+    API_CONTRACT = "api_contract"
+
+
+class OntologyKind(StrEnum):
+    BUILTIN = "builtin"
+    INDUCED = "induced"
+    BYOO = "byoo"
+
+
+class LifecycleStatus(StrEnum):
+    DRAFT = "draft"
+    PUBLISHED = "published"
+    SUPPRESSED = "suppressed"
+    ARCHIVED = "archived"
+
+
+class RelationCardinality(StrEnum):
+    ONE_TO_ONE = "1:1"
+    ONE_TO_MANY = "1:N"
+    MANY_TO_ONE = "N:1"
+    MANY_TO_MANY = "N:M"
+
+
+class RuleType(StrEnum):
+    CONSTRAINT = "constraint"
+    STATE_TRANSITION = "state_transition"
+    FILTER = "filter"
+    CALCULATION = "calculation"
+
+
+class GroundingTargetKind(StrEnum):
+    CLASS = "class"
+    PROPERTY = "property"
+    RELATION = "relation"
+    RULE = "rule"
+    METRIC = "metric"
+
+
+class GroundingLinkType(StrEnum):
+    R2RML_TABLE = "r2rml_table"
+    R2RML_COLUMN = "r2rml_column"
+    CODE_ORM = "code_orm"
+    CODE_ENUM = "code_enum"
+    CODE_SQL = "code_sql"
+    DOC_DEFINITION = "doc_definition"
+    IMPLICIT_FK = "implicit_fk"
+
+
+class ConflictType(StrEnum):
+    ENUM_MISMATCH = "enum_mismatch"
+    DEFINITION_CONFLICT = "definition_conflict"
+    SCHEMA_CODE_DRIFT = "schema_code_drift"
+    IMPLICIT_JOIN_DIRTY_DATA = "implicit_join_dirty_data"
+    NAMING_COLLISION = "naming_collision"
+
+
+class ConflictSeverity(StrEnum):
+    HIGH = "high"
+    MEDIUM = "medium"
+    LOW = "low"
+
+
+class ConflictResolutionStatus(StrEnum):
+    OPEN = "open"
+    RESOLVED = "resolved"
+    DISMISSED = "dismissed"
+
+
+class ChangesetOrigin(StrEnum):
+    MINING = "mining"
+    MANUAL = "manual"
+    TRACE_FEEDBACK = "trace_feedback"
+    BYOO_IMPORT = "byoo_import"
+    DRIFT_REINDUCE = "drift_reinduce"
+
+
+class ChangesetStatus(StrEnum):
+    DRAFT = "draft"
+    IN_REVIEW = "in_review"
+    PUBLISHED = "published"
+    SUPPRESSED = "suppressed"
+    FAILED = "failed"
+
+
+class TriageBucket(StrEnum):
+    P0_CONFLICT = "p0_conflict"
+    P1_CORE = "p1_core"
+    P2_BATCH = "p2_batch"
+
+
+class DecisionStatus(StrEnum):
+    PENDING = "pending"
+    APPROVED = "approved"
+    AMENDED = "amended"
+    REJECTED = "rejected"
+
+
+class JobType(StrEnum):
+    SOURCE_SCAN = "source_scan"
+    ONTOLOGY_MINE = "ontology_mine"
+    W3C_EXPORT = "w3c_export"
+    EVAL_RUN = "eval_run"
+
+
+class JobStatus(StrEnum):
+    QUEUED = "queued"
+    RUNNING = "running"
+    COMPLETED = "completed"
+    FAILED = "failed"
+    CANCELLED = "cancelled"
