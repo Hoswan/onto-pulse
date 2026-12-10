@@ -194,7 +194,7 @@ async def run_ontology_mining(
         f"本次后台多源本体挖掘已完成（共分析 {bundle.stats['tables_analyzed']} 张表、"
         f"{bundle.stats['orm_models_analyzed']} 个 ORM 模型、{bundle.stats['code_enums_analyzed']} 个枚举、"
         f"{bundle.stats['sql_models_analyzed']} 个 SQL 模型与 {bundle.stats['doc_chunks_analyzed']} 段文档"
-        + (f"，自动归纳出 **{metrics_mined}** 个一等公民指标口径" if metrics_mined else "")
+        + (f"，自动提取出 **{metrics_mined}** 项治理指标" if metrics_mined else "")
         + "）。",
         f"- **P0 关键冲突与歧义**：{p0_count} 项（建议优先逐一确认）",
         f"- **P1 核心本体、指标与规则**：{p1_count} 项（按业务域走查确认）",

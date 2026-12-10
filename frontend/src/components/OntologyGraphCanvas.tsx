@@ -117,7 +117,7 @@ function MetricProposalNode({ data }: NodeProps<Node<OntoNodeData>>) {
             </div>
           </div>
           <div className="onto-node-sub" title={displayName}>
-            {displayName !== metricName ? displayName : `Tier 1 · ${unit || "KPI"}`}
+            {displayName !== metricName ? displayName : `治理指标 · ${unit || "KPI"}`}
           </div>
         </div>
         <div className="onto-node-icons">

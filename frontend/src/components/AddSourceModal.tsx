@@ -142,7 +142,7 @@ export function AddSourceModal({ namespaceSlug, onClose, onCreated }: Props) {
         <div className="modal-header">
           <div>
             <h2 style={{ fontSize: 16 }}>添加数据源</h2>
-            <p className="card-desc">Keep Data In Place · 零数据搬运，仅采集元数据与实时联邦查询</p>
+            <p className="card-desc">直连只读、不搬运数据，仅采集结构元数据并按需执行联邦查询</p>
           </div>
           <button type="button" className="btn btn-ghost btn-icon" onClick={onClose} aria-label="关闭">
             <X size={16} strokeWidth={1.5} />

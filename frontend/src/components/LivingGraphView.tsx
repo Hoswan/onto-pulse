@@ -21,7 +21,6 @@ import {
   Database,
   GitPullRequest,
   Lock,
-  Radio,
   RefreshCw,
   Search,
   ShieldAlert,
@@ -201,10 +200,10 @@ function LivingMetricFlowNode({ data }: NodeProps<Node<LivingMetricFlowData>>) {
         <div className="onto-node-title-wrap">
           <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
             <span className="tag tag-accent" style={{ height: 18, padding: "0 5px", fontSize: 10.5 }}>
-              Tier 1 指标
+              指标
             </span>
             <span className="living-source-pill">
-              {node.mined_by === "agent" ? "Agent 挖掘" : "手动补充"}
+              {node.mined_by === "agent" ? "自动挖掘" : "手动补充"}
             </span>
           </div>
           <div className="onto-node-title mono" style={{ marginTop: 4 }} title={node.name}>
@@ -223,13 +222,13 @@ function LivingMetricFlowNode({ data }: NodeProps<Node<LivingMetricFlowData>>) {
             {node.unit && <span className="living-metric-unit">{node.unit}</span>}
           </div>
         ) : node.live_error ? (
-          <div style={{ fontSize: 11.5, color: "var(--sem-negative)" }}>探查失败</div>
+          <div style={{ fontSize: 11.5, color: "var(--sem-negative)" }}>查询失败</div>
         ) : (
-          <div style={{ fontSize: 12, color: "var(--ink-muted)" }}>待脉冲探查实时值</div>
+          <div style={{ fontSize: 12, color: "var(--ink-muted)" }}>点击“实时数据核验”查看当前值</div>
         )}
         {node.latency_ms !== null && (
           <div className="tabular" style={{ fontSize: 11, color: "var(--ink-muted)", marginTop: 2 }}>
-            原位直连 · {node.latency_ms} ms
+            直连计算 · {node.latency_ms} ms
           </div>
         )}
       </div>
@@ -285,7 +284,7 @@ export function LivingGraphView({
         return data.metrics[0]?.id || data.classes[0]?.id || null;
       });
     } catch (e) {
-      onBanner(`活图谱加载失败：${String(e)}`);
+      onBanner(`图谱加载失败：${String(e)}`);
     } finally {
       setLoading(false);
     }
@@ -302,10 +301,10 @@ export function LivingGraphView({
       const data = await api.pulseLivingGraph(namespaceSlug);
       setGraph(data);
       onBanner(
-        `实时脉冲探查完成（Keep-Data-In-Place 只读下推）：已刷新 ${data.metrics.length} 项指标与 ${data.classes.length} 个本体类实时状态。`
+        `实时数据核验完成：已直连刷新 ${data.metrics.length} 项治理指标与 ${data.classes.length} 个本体类的实时统计。`
       );
     } catch (e) {
-      onBanner(`脉冲探查失败：${String(e)}`);
+      onBanner(`实时数据核验失败：${String(e)}`);
     } finally {
       setPulsing(false);
     }
@@ -416,7 +415,7 @@ export function LivingGraphView({
     return (
       <div className="empty-state">
         <RefreshCw size={22} strokeWidth={1.5} color="var(--ink-muted)" />
-        <p style={{ margin: 0, color: "var(--ink-secondary)" }}>正在加载活图谱与血缘拓扑…</p>
+        <p style={{ margin: 0, color: "var(--ink-secondary)" }}>正在加载本体图谱与血缘拓扑…</p>
       </div>
     );
   }
@@ -427,11 +426,11 @@ export function LivingGraphView({
     return (
       <div className="empty-state">
         <div className="empty-icon">
-          <Radio size={22} strokeWidth={1.5} />
+          <Boxes size={22} strokeWidth={1.5} />
         </div>
-        <h2>当前空间尚未发布活图谱</h2>
+        <h2>当前空间尚未发布本体图谱</h2>
         <p>
-          活图谱实时映射已发布的本体类、Agent 自动挖掘的一等公民指标、底层联邦数据源连接与持续漂移演进状态。请先在「数据源」接入业务资产或在「变更评审」中发布本体。
+          图谱将展示已发布的本体类、自动挖掘的治理指标、指标与本体间的血缘关系，以及底层数据源的实时变更状态。请先接入数据源或在「变更评审」中发布本体。
         </p>
         <div style={{ display: "flex", gap: 8 }}>
           <button className="btn btn-primary" onClick={() => onJumpToReview(null)}>
@@ -452,7 +451,7 @@ export function LivingGraphView({
 
   return (
     <div className="living-workspace">
-      {/* Top Live Telemetry Strip */}
+      {/* Top Telemetry Strip */}
       <div className="living-top-strip">
         <div className="living-stat-grid">
           <div className="living-stat-card">
@@ -469,11 +468,11 @@ export function LivingGraphView({
 
           <div className="living-stat-card">
             <div className="living-stat-label">
-              <BarChart3 size={14} strokeWidth={1.5} /> 一等公民指标
+              <BarChart3 size={14} strokeWidth={1.5} /> 治理指标
             </div>
             <div className="living-stat-val tabular">
               {stats.published_metrics}
-              <span className="living-stat-meta">{stats.lineage_edges} 条血缘边</span>
+              <span className="living-stat-meta">{stats.lineage_edges} 条血缘关系</span>
             </div>
           </div>
 
@@ -483,25 +482,25 @@ export function LivingGraphView({
             </div>
             <div className="living-stat-val tabular">
               {stats.total_agent_hits}
-              <span className="living-stat-meta">{stats.active_auto_sync_sources} 自动巡检源</span>
+              <span className="living-stat-meta">{stats.active_auto_sync_sources} 个自动巡检源</span>
             </div>
           </div>
 
           <button
             className={`living-stat-card living-stat-btn ${hasAttention ? "is-attention" : ""}`}
             onClick={() => onJumpToReview(graph.drift_summary.pending_changeset_id)}
-            title="点击前往变更评审处理演进提案"
+            title="点击前往变更评审处理待审提案"
           >
             <div className="living-stat-label">
-              <AlertTriangle size={14} strokeWidth={1.5} /> 演进与漂移雷达
+              <AlertTriangle size={14} strokeWidth={1.5} /> 变更与漂移状态
             </div>
             <div className="living-stat-val tabular">
               {hasAttention ? (
                 <>
                   <span>
                     {stats.pending_evolution_changesets > 0
-                      ? `${stats.pending_evolution_changesets} 待审`
-                      : `${stats.drifted_nodes} 漂移`}
+                      ? `${stats.pending_evolution_changesets} 项待审`
+                      : `${stats.drifted_nodes} 处漂移`}
                   </span>
                   <span className="living-stat-meta" style={{ color: "var(--accent)" }}>
                     去评审 <ArrowRight size={12} strokeWidth={1.5} style={{ verticalAlign: "-2px" }} />
@@ -509,8 +508,8 @@ export function LivingGraphView({
                 </>
               ) : (
                 <>
-                  <span style={{ color: "var(--sem-positive)" }}>全部健康</span>
-                  <span className="living-stat-meta">Keep Data In Place</span>
+                  <span style={{ color: "var(--sem-positive)" }}>全部正常</span>
+                  <span className="living-stat-meta">直连只读</span>
                 </>
               )}
             </div>
@@ -523,7 +522,7 @@ export function LivingGraphView({
               [
                 ["all", "全部"],
                 ["classes", "仅本体类"],
-                ["metrics", "含派生指标"],
+                ["metrics", "含衍生指标"],
                 ["drifted", "漂移告警"],
               ] as const
             ).map(([k, label]) => (
@@ -540,7 +539,7 @@ export function LivingGraphView({
           <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
             {graph.pulsed_at && (
               <span className="tabular" style={{ fontSize: 12, color: "var(--ink-muted)" }}>
-                脉冲于 {formatShortTime(graph.pulsed_at)}
+                核验于 {formatShortTime(graph.pulsed_at)}
               </span>
             )}
             <button
@@ -556,14 +555,14 @@ export function LivingGraphView({
               disabled={pulsing}
               onClick={() => void handlePulse()}
             >
-              <Radio size={14} strokeWidth={1.5} />
-              {pulsing ? "原位探查中…" : "实时脉冲探查"}
+              <Activity size={14} strokeWidth={1.5} />
+              {pulsing ? "实时核验中…" : "实时数据核验"}
             </button>
           </div>
         </div>
       </div>
 
-      {/* Main Split: Living Graph Canvas + Right Live Inspector */}
+      {/* Main Split: Ontology Graph Canvas + Right Inspector */}
       <div className="living-main-split">
         <div className="living-canvas-pane">
           <ReactFlow
@@ -580,13 +579,13 @@ export function LivingGraphView({
           </ReactFlow>
         </div>
 
-        {/* Right Live Inspector Drawer */}
+        {/* Right Inspector Drawer */}
         <aside className="living-inspector">
           {selectedMetric ? (
             <div className="inspector-scroll">
               <div className="inspector-head">
                 <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
-                  <span className="tag tag-accent">一等公民指标 · Tier 1</span>
+                  <span className="tag tag-accent">治理指标</span>
                   <span className="tag">
                     {selectedMetric.mined_by === "agent" ? "Agent 自动挖掘" : "手动补充"}
                   </span>
@@ -601,7 +600,7 @@ export function LivingGraphView({
               <div className="inspector-live-box">
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
                   <span style={{ fontSize: 12, color: "var(--ink-muted)" }}>
-                    Keep-Data-In-Place 实时计算值
+                    当前实时值（直连只读计算）
                   </span>
                   <button
                     className="btn btn-ghost btn-sm"
@@ -609,13 +608,13 @@ export function LivingGraphView({
                     disabled={pulsing}
                     onClick={() => void handlePulse()}
                   >
-                    <Radio size={12} strokeWidth={1.5} /> 探查
+                    <RefreshCw size={12} strokeWidth={1.5} /> 刷新
                   </button>
                 </div>
                 <div className="inspector-live-num tabular">
                   {selectedMetric.live_value !== null && selectedMetric.live_value !== undefined
                     ? formatMetricValue(selectedMetric.live_value)
-                    : "未探查"}
+                    : "未核验"}
                   {selectedMetric.unit && (
                     <span className="inspector-live-unit">{selectedMetric.unit}</span>
                   )}
@@ -647,7 +646,7 @@ export function LivingGraphView({
               </div>
 
               <div className="inspector-section">
-                <div className="inspector-sec-label">依赖本体类（语义血缘）</div>
+                <div className="inspector-sec-label">依赖本体类（血缘关系）</div>
                 {selectedMetric.dependent_class_ids.length > 0 ? (
                   <div className="inspector-chips">
                     {selectedMetric.dependent_class_ids.map((cid, i) => (
@@ -667,7 +666,7 @@ export function LivingGraphView({
               </div>
 
               <div className="inspector-section">
-                <div className="inspector-sec-label">治理 SQL 表达式（AST 防火墙已校验）</div>
+                <div className="inspector-sec-label">只读 SQL 表达式（已通过只读校验）</div>
                 <pre className="code-block" style={{ fontSize: 11.5, whiteSpace: "pre-wrap" }}>
                   {selectedMetric.sql_expression}
                 </pre>
@@ -675,7 +674,7 @@ export function LivingGraphView({
 
               {selectedMetric.groundings.length > 0 && (
                 <div className="inspector-section">
-                  <div className="inspector-sec-label">物理锚点与证据</div>
+                  <div className="inspector-sec-label">来源与物理映射</div>
                   <div style={{ display: "grid", gap: 6 }}>
                     {selectedMetric.groundings.map((g, i) => (
                       <div key={i} className="inspector-anchor-row">
@@ -691,7 +690,7 @@ export function LivingGraphView({
 
               <div className="inspector-footer">
                 <button className="btn btn-primary" style={{ width: "100%" }} onClick={onJumpToPlayground}>
-                  <Search size={14} strokeWidth={1.5} /> 在检索验证中调用此指标
+                  <Search size={14} strokeWidth={1.5} /> 在检索验证中测试此指标
                 </button>
               </div>
             </div>
@@ -711,7 +710,7 @@ export function LivingGraphView({
 
               <div className="inspector-kpi-strip tabular">
                 <div>
-                  <span className="inspector-mini-k">原位记录数</span>
+                  <span className="inspector-mini-k">当前记录数</span>
                   <strong className="inspector-mini-v">
                     {selectedClass.row_count !== null
                       ? selectedClass.row_count.toLocaleString("zh-CN")
@@ -734,7 +733,7 @@ export function LivingGraphView({
 
               {selectedClass.description && (
                 <div className="inspector-section">
-                  <div className="inspector-sec-label">领域语义</div>
+                  <div className="inspector-sec-label">业务定义</div>
                   <p className="inspector-desc">{selectedClass.description}</p>
                 </div>
               )}
@@ -742,7 +741,7 @@ export function LivingGraphView({
               {/* Impact Analysis: Downstream Governed Metrics */}
               <div className="inspector-section">
                 <div className="inspector-sec-label">
-                  下游受影响指标（影响面分析 · {selectedClass.dependent_metrics.length}）
+                  下游受影响指标（影响面 · {selectedClass.dependent_metrics.length}）
                 </div>
                 {selectedClass.dependent_metrics.length > 0 ? (
                   <div style={{ display: "grid", gap: 6 }}>
@@ -807,7 +806,7 @@ export function LivingGraphView({
               {/* Groundings */}
               {selectedClass.groundings.length > 0 && (
                 <div className="inspector-section">
-                  <div className="inspector-sec-label">物理映射锚点 (Keep Data In Place)</div>
+                  <div className="inspector-sec-label">物理数据源映射</div>
                   <div style={{ display: "grid", gap: 6 }}>
                     {selectedClass.groundings.map((g, i) => (
                       <div key={i} className="inspector-anchor-row">
@@ -825,13 +824,13 @@ export function LivingGraphView({
 
               <div className="inspector-footer">
                 <button className="btn btn-primary" style={{ width: "100%" }} onClick={onJumpToPlayground}>
-                  <Search size={14} strokeWidth={1.5} /> 在检索验证中试问此本体
+                  <Search size={14} strokeWidth={1.5} /> 在检索验证中测试此本体
                 </button>
               </div>
             </div>
           ) : (
             <div style={{ padding: 24, color: "var(--ink-muted)", fontSize: 13 }}>
-              点击画布中的任意本体类或指标节点查看实时血缘、原位记录与影响面分析。
+              点击画布中的任意本体类或指标节点查看血缘关系、实时数据与影响面分析。
             </div>
           )}
         </aside>
@@ -841,7 +840,7 @@ export function LivingGraphView({
       <div className="living-timeline-bar">
         <div className="timeline-label">
           <Clock size={14} strokeWidth={1.5} />
-          <span>活图谱演进时间线</span>
+          <span>变更动态</span>
         </div>
         <div className="timeline-items">
           {graph.timeline.length === 0 ? (

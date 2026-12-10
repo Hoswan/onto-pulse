@@ -273,7 +273,7 @@ export function GovernanceCenter({
         )}
 
         {/* ============================================================
-            2. 指标口径 (Tier 1 Governed Metrics)
+            2. 指标口径 (Governed Metrics)
             ============================================================ */}
         {section === "metrics" && (
           <>
@@ -281,7 +281,7 @@ export function GovernanceCenter({
               <div>
                 <h1 className="page-title">指标口径</h1>
                 <p className="page-subtitle">
-                  一等公民治理指标（Tier 1），主要由 Agent 从 SQL 模型与 PRD 文档自动挖掘并经「变更评审」发布，MCP 命中同义词时 0-LLM 毫秒级直出
+                  由系统从 SQL 模型与业务文档自动提取并经「变更评审」发布的标准业务指标，供下游 Agent 与分析场景直接复用
                 </p>
               </div>
               <div style={{ display: "flex", alignItems: "center", gap: 10, flexShrink: 0 }}>
@@ -297,7 +297,7 @@ export function GovernanceCenter({
                   onClick={() => setShowManualMetricForm((v) => !v)}
                 >
                   <Plus size={14} strokeWidth={1.5} />
-                  {showManualMetricForm ? "收起手动表单" : "手动补充指标"}
+                  {showManualMetricForm ? "收起表单" : "手动补充指标"}
                 </button>
               </div>
             </div>
@@ -306,9 +306,9 @@ export function GovernanceCenter({
               <div className="card">
                 <div className="card-header">
                   <div>
-                    <h2 className="card-title">手动补充治理指标（兜底入口）</h2>
+                    <h2 className="card-title">手动补充指标</h2>
                     <p className="card-desc">
-                      常规指标会随多源挖掘自动进入「变更评审」并挂接本体血缘；仅当存在未入库/未写进 SQL 的临时口径时在此手动补充
+                      常规指标会随多源扫描自动进入「变更评审」并关联本体血缘；仅在需要临时补充未入库口径时手动录入
                     </p>
                   </div>
                 </div>
@@ -344,7 +344,7 @@ export function GovernanceCenter({
                   </div>
 
                   <div className="field">
-                    <label className="field-label">只读 SQL 表达式（自动经过 AST 防火墙校验）</label>
+                    <label className="field-label">只读 SQL 表达式（自动经过只读校验）</label>
                     <textarea
                       className="textarea mono"
                       rows={2}
@@ -367,7 +367,7 @@ export function GovernanceCenter({
                               .split(",")
                               .map((s) => s.trim())
                               .filter(Boolean),
-                            description: `手动补充治理指标 ${mName.trim()}`,
+                            description: `手动补充指标 ${mName.trim()}`,
                             sql_expression: mSql.trim(),
                             unit: mUnit,
                           });
@@ -376,7 +376,7 @@ export function GovernanceCenter({
                           setMSql("");
                           setShowManualMetricForm(false);
                           await loadGovernance();
-                          onBanner("治理指标已通过 SQL AST 校验并发布。");
+                          onBanner("指标已通过校验并发布。");
                         } catch (e) {
                           onBanner(`指标创建失败：${String(e)}`);
                         } finally {
@@ -397,7 +397,7 @@ export function GovernanceCenter({
             <div className="card" style={{ padding: 0, overflow: "hidden" }}>
               {metrics.length === 0 ? (
                 <div style={{ padding: "36px 24px", textAlign: "center", color: "var(--ink-muted)" }}>
-                  暂无已发布的治理指标。运行多源本体挖掘后，Agent 会自动从 SQL 与文档提取指标提案，审批发布后自动出现在此处与「活图谱」中。
+                  暂无已发布的治理指标。执行多源挖掘后，系统会自动从 SQL 与文档提取指标，评审发布后将显示在此处与「本体图谱」中。
                 </div>
               ) : (
                 <table className="table-clean">

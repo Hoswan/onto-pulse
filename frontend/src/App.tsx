@@ -7,11 +7,11 @@ import {
   Database,
   GitPullRequest,
   KeyRound,
+  Network,
   PanelLeftClose,
   PanelLeftOpen,
   Play,
   Plus,
-  Radio,
   RefreshCw,
   Search,
   Settings,
@@ -46,7 +46,7 @@ type ActiveView =
   | "settings";
 
 const VIEW_META: Record<ActiveView, { group: string; label: string }> = {
-  live: { group: "本体建模", label: "活图谱" },
+  live: { group: "本体建模", label: "本体图谱" },
   review: { group: "本体建模", label: "变更评审" },
   ontologies: { group: "本体建模", label: "本体目录" },
   metrics: { group: "本体建模", label: "指标口径" },
@@ -232,7 +232,7 @@ export function App() {
         `本体 v${String(res.published_version)} 已发布：${String(res.classes_published)} 个类、${String(
           res.relations_published
         )} 条关系` +
-          (metricsPub > 0 ? `、${metricsPub} 项一等公民指标` : "") +
+          (metricsPub > 0 ? `、${metricsPub} 项治理指标` : "") +
           `，W3C 校验${res.w3c_valid ? "通过" : "发现问题"}。`
       );
       await loadWorkspace(activeNs);
@@ -289,8 +289,8 @@ export function App() {
       items: [
         {
           key: "live",
-          label: "活图谱",
-          icon: Radio,
+          label: "本体图谱",
+          icon: Network,
           badge: driftHasChanges ? "漂移" : undefined,
           badgeAccent: driftHasChanges,
         },
@@ -793,7 +793,7 @@ export function App() {
                 <div>
                   <h1 className="page-title">数据源连接</h1>
                   <p className="page-subtitle">
-                    Keep Data In Place · 零数据搬运，接入即默认开启自动增量巡检，支持关系型数据库、湖仓、代码库、文档、REST API 与外部 MCP
+                    直连只读、不搬运数据，接入即默认开启自动增量巡检，支持关系型数据库、湖仓、代码库、文档、REST API 与外部 MCP
                   </p>
                 </div>
                 <div style={{ display: "flex", gap: 8 }}>

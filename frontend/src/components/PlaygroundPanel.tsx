@@ -51,9 +51,9 @@ export function PlaygroundPanel({ namespaceSlug }: Props) {
       <div className="page-container">
         <div className="page-header">
           <div>
-            <h1 className="page-title">三层检索与只读 SQL</h1>
+            <h1 className="page-title">检索验证与只读 SQL</h1>
             <p className="page-subtitle">
-              实时验证 MCP <span className="mono">onto_retrieve</span> 路由与 Keep Data In Place 联邦只读防火墙
+              实时验证 MCP <span className="mono">onto_retrieve</span> 语义检索路由与联邦只读权限策略
             </p>
           </div>
           <div className="segmented">
@@ -62,7 +62,7 @@ export function PlaygroundPanel({ namespaceSlug }: Props) {
               className={`segmented-btn ${mode === "retrieve" ? "active" : ""}`}
               onClick={() => setMode("retrieve")}
             >
-              三层语义检索
+              语义检索
             </button>
             <button
               type="button"
@@ -77,7 +77,7 @@ export function PlaygroundPanel({ namespaceSlug }: Props) {
         {mode === "retrieve" ? (
           <div className="card">
             <div className="field" style={{ marginBottom: 12 }}>
-              <label className="field-label">业务问题（自动路由 Tier 1 指标 / Tier 2 联邦查询 / Tier 3 GraphRAG）</label>
+              <label className="field-label">业务问题（自动匹配治理指标、联邦查询或文档知识）</label>
               <div style={{ display: "flex", gap: 8 }}>
                 <input
                   className="input"
