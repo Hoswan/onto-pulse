@@ -3,7 +3,6 @@ import {
   Activity,
   BarChart3,
   Boxes,
-  CheckCheck,
   Database,
   GitPullRequest,
   KeyRound,
@@ -19,14 +18,12 @@ import {
 } from "lucide-react";
 import { api } from "./api";
 import { AddSourceModal } from "./components/AddSourceModal";
-import { CopilotPanel } from "./components/CopilotPanel";
 import { GovernanceCenter, type GovernanceSection } from "./components/GovernanceCenter";
 import { LivingGraphView } from "./components/LivingGraphView";
-import { OntologyGraphCanvas } from "./components/OntologyGraphCanvas";
 import { PlaygroundPanel } from "./components/PlaygroundPanel";
+import { ReviewWorkbench } from "./components/ReviewWorkbench";
 import type {
   ChangesetDetail,
-  ChangesetItem,
   ChangesetSummary,
   DataSource,
   EvalRun,
@@ -252,18 +249,15 @@ export function App() {
     }
   };
 
-  const selectedItem: ChangesetItem | null = useMemo(() => {
-    if (!csDetail || !selectedItemId) return null;
-    return csDetail.items.find((i) => i.id === selectedItemId) || null;
-  }, [csDetail, selectedItemId]);
+  useEffect(() => {
+    setStatusBanner("");
+  }, [view]);
 
   const activeNsObj = useMemo(
     () => namespaces.find((n) => n.slug === activeNs) || null,
     [namespaces, activeNs]
   );
 
-  const p2Pending = csDetail?.agenda.buckets.p2_batch?.pending ?? 0;
-  const isPublished = csDetail?.changeset.status === "published";
   const openAutoDrafts = useMemo(
     () =>
       changesets.filter((c) => c.origin === "drift_reinduce" && c.status !== "published").length,
@@ -481,17 +475,6 @@ export function App() {
           </div>
 
           <div className="context-actions">
-            {view === "review" && csDetail && (
-              isPublished ? (
-                <span className="tag tag-positive">
-                  <span className="status-dot positive" /> 已发布
-                </span>
-              ) : (
-                <button className="btn btn-primary" disabled={busy} onClick={handlePublish}>
-                  发布本体
-                </button>
-              )
-            )}
             {view === "sources" && (
               <button
                 className="btn btn-primary"
@@ -531,7 +514,7 @@ export function App() {
           </div>
         )}
 
-        {/* View 0: 活图谱 (Living Ontology Graph & Live Pulse Explorer) */}
+        {/* View 0: 本体图谱 */}
         {view === "live" && activeNs && (
           <LivingGraphView
             namespaceSlug={activeNs}
@@ -548,241 +531,33 @@ export function App() {
           />
         )}
 
-        {/* View 1: 变更评审 (Co-Curation Studio Workbench) */}
+        {/* View 1: 变更评审 (Guided Decision-First Review Workbench) */}
         {view === "review" && (
-          <div className="studio-body">
-            {!csDetail ? (
-              <div className="page-scroll">
-                <div className="empty-state">
-                  <h1>开始跨源本体挖掘与协同确认</h1>
-                  <p>
-                    接入你的关系型数据库、分析湖仓、代码库、业务文档或 API / MCP，
-                    也可以一键加载内置 OMS 示例体验完整的冲突检测、实时探查与发布闭环。
-                  </p>
-                  <div style={{ display: "flex", justifyContent: "center", gap: 10 }}>
-                    <button className="btn btn-primary" disabled={busy} onClick={handleBootstrapDemo}>
-                      加载 OMS 示例并挖掘
-                    </button>
-                    {activeNs && (
-                      <button className="btn" disabled={busy} onClick={() => setShowAddSource(true)}>
-                        <Plus size={15} strokeWidth={1.5} /> 添加数据源
-                      </button>
-                    )}
-                  </div>
-                </div>
-              </div>
-            ) : (
-              <>
-                <aside className="left-rail" style={{ width: 248 }}>
-                  <div className="rail-top">
-                    <div className="rail-top-row">
-                      <span>审阅提案 (Changeset)</span>
-                      <span className="tabular">{changesets.length} 个</span>
-                    </div>
-                    <select
-                      className="ns-select"
-                      value={activeCsId}
-                      onChange={async (e) => {
-                        setActiveCsId(e.target.value);
-                        await refreshChangeset(e.target.value);
-                      }}
-                    >
-                      {changesets.map((cs) => (
-                        <option key={cs.id} value={cs.id}>
-                          {cs.title.replace(/^本体挖掘提案[:：]\s*/, "")}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <div className="rail-scroll">
-                    {(["p0_conflict", "p1_core", "p2_batch"] as const).map((bucket) => {
-                      const bucketItems = csDetail.items.filter((i) => i.triage_bucket === bucket);
-                      if (bucketItems.length === 0) return null;
-                      const label =
-                        bucket === "p0_conflict"
-                          ? "P0 跨源冲突"
-                          : bucket === "p1_core"
-                          ? "P1 核心本体与指标"
-                          : "P2 常规映射";
-                      return (
-                        <div key={bucket} className="rail-group">
-                          <div className="rail-group-title">
-                            <span>{label}</span>
-                            <span className="mono tabular">{bucketItems.length}</span>
-                          </div>
-                          {bucketItems.map((it) => {
-                            const title = String(
-                              it.payload_json.name || it.payload_json.title || it.entity_kind
-                            );
-                            const isDone = it.decision_status !== "pending";
-                            const dotClass = isDone
-                              ? "positive"
-                              : bucket === "p0_conflict"
-                              ? "negative"
-                              : "warning";
-                            return (
-                              <button
-                                key={it.id}
-                                className={`triage-item ${selectedItemId === it.id ? "selected" : ""}`}
-                                onClick={() => setSelectedItemId(it.id)}
-                                title={title}
-                              >
-                                <span
-                                  className={`status-dot ${dotClass}`}
-                                  style={{ marginTop: 6 }}
-                                />
-                                <div className="triage-item-body">
-                                  <div className="triage-title">{title}</div>
-                                  <div className="triage-meta">
-                                    <span>{it.entity_kind}</span>
-                                    <span>·</span>
-                                    <span>{it.domain_tag}</span>
-                                    <span className="triage-conf">
-                                      {Math.round((it.decision_dossier?.confidence ?? 0.8) * 100)}%
-                                    </span>
-                                  </div>
-                                </div>
-                              </button>
-                            );
-                          })}
-                        </div>
-                      );
-                    })}
-                  </div>
-
-                  {p2Pending > 0 && (
-                    <div className="rail-footer">
-                      <button
-                        className="btn"
-                        style={{ width: "100%" }}
-                        disabled={busy}
-                        onClick={handleBatchApproveP2}
-                      >
-                        <CheckCheck size={15} strokeWidth={1.5} />
-                        <span>批量确认 P2（{p2Pending}）</span>
-                      </button>
-                    </div>
-                  )}
-                </aside>
-
-                <main className="center-stage">
-                  <OntologyGraphCanvas
-                    items={csDetail.items}
-                    selectedItemId={selectedItemId}
-                    onSelectItem={setSelectedItemId}
-                  />
-
-                  {selectedItem && (
-                    <section className="dossier-drawer">
-                      <div className="dossier-header">
-                        <div className="dossier-title-group">
-                          <span className="dossier-title">
-                            {String(selectedItem.payload_json.name || selectedItem.payload_json.title)}
-                          </span>
-                          <span className="tag mono">{selectedItem.entity_kind}</span>
-                          <span
-                            className={`tag ${
-                              selectedItem.decision_status === "approved" ||
-                              selectedItem.decision_status === "amended"
-                                ? "tag-positive"
-                                : selectedItem.decision_status === "rejected"
-                                ? "tag-negative"
-                                : "tag-warning"
-                            }`}
-                          >
-                            {selectedItem.decision_status}
-                          </span>
-                        </div>
-
-                        <div style={{ display: "flex", gap: 6, flexShrink: 0 }}>
-                          <button
-                            className="btn btn-sm btn-primary"
-                            disabled={busy}
-                            onClick={() => handleItemDecision(selectedItem.id, "approved")}
-                          >
-                            确认通过
-                          </button>
-                          <button
-                            className="btn btn-sm"
-                            disabled={busy}
-                            onClick={() => handleItemDecision(selectedItem.id, "rejected")}
-                          >
-                            拒绝
-                          </button>
-                        </div>
-                      </div>
-
-                      <div className="dossier-grid">
-                        <div>
-                          <div className="dossier-block">
-                            <strong>建模依据：</strong>
-                            {selectedItem.decision_dossier?.rationale}
-                          </div>
-
-                          {selectedItem.entity_kind === "metric" &&
-                            Boolean(selectedItem.payload_json.sql_expression) && (
-                              <div className="dossier-block">
-                                <strong>自动挖掘 SQL 口径：</strong>
-                                <pre
-                                  className="code-block"
-                                  style={{ marginTop: 4, fontSize: 11.5, padding: "8px 10px" }}
-                                >
-                                  {String(selectedItem.payload_json.sql_expression)}
-                                </pre>
-                              </div>
-                            )}
-
-                          {(selectedItem.decision_dossier?.open_questions?.length ?? 0) > 0 && (
-                            <div className="dossier-alert">
-                              待确认：{selectedItem.decision_dossier.open_questions.join("；")}
-                            </div>
-                          )}
-
-                          {(selectedItem.decision_dossier?.alternatives_rejected?.length ?? 0) > 0 && (
-                            <div className="dossier-block" style={{ marginBottom: 0 }}>
-                              <strong>已排除备选方案：</strong>
-                              {selectedItem.decision_dossier.alternatives_rejected.map((alt, i) => (
-                                <div key={i} style={{ marginTop: 2 }}>
-                                  · {alt.option}（{alt.reason}）
-                                </div>
-                              ))}
-                            </div>
-                          )}
-                        </div>
-
-                        <div>
-                          <div className="field-label" style={{ marginBottom: 8 }}>
-                            证据锚点（{selectedItem.decision_dossier?.evidences?.length ?? 0}）
-                          </div>
-                          <div className="evidence-list">
-                            {(selectedItem.decision_dossier?.evidences || []).map((ev, i) => (
-                              <div key={i} className="evidence-card">
-                                <div className="evidence-card-top">
-                                  <span className="tag mono">{ev.type}</span>
-                                  <span className="evidence-anchor" title={ev.ref}>
-                                    {ev.ref}
-                                  </span>
-                                </div>
-                                <div style={{ color: "var(--ink-secondary)" }}>{ev.summary}</div>
-                              </div>
-                            ))}
-                          </div>
-                        </div>
-                      </div>
-                    </section>
-                  )}
-                </main>
-
-                <CopilotPanel
-                  detail={csDetail}
-                  selectedItem={selectedItem}
-                  busy={busy}
-                  onSendChat={handleSendChat}
-                />
-              </>
-            )}
-          </div>
+          <ReviewWorkbench
+            activeNs={activeNs}
+            changesets={changesets}
+            activeCsId={activeCsId}
+            csDetail={csDetail}
+            selectedItemId={selectedItemId}
+            busy={busy}
+            onSelectChangeset={async (csId) => {
+              setActiveCsId(csId);
+              const detail = await api.getChangesetDetail(activeNs, csId);
+              setCsDetail(detail);
+              if (detail.agenda.next_recommended_item) {
+                setSelectedItemId(detail.agenda.next_recommended_item.id);
+              } else if (detail.items.length > 0) {
+                setSelectedItemId(detail.items[0].id);
+              }
+            }}
+            onSelectItem={setSelectedItemId}
+            onItemDecision={handleItemDecision}
+            onBatchApproveP2={handleBatchApproveP2}
+            onPublish={handlePublish}
+            onSendChat={handleSendChat}
+            onBootstrapDemo={handleBootstrapDemo}
+            onOpenAddSource={() => setShowAddSource(true)}
+          />
         )}
 
         {/* View 2: 数据源 (Keep Data In Place + Zero-Config Auto Sync) */}

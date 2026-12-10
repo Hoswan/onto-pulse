@@ -6,6 +6,7 @@ interface Props {
   detail: ChangesetDetail;
   selectedItem: ChangesetItem | null;
   busy: boolean;
+  isPublished?: boolean;
   onSendChat: (message: string) => Promise<void>;
 }
 
@@ -91,11 +92,14 @@ function renderProbeData(data: unknown) {
   );
 }
 
-export function CopilotPanel({ detail, selectedItem, busy, onSendChat }: Props) {
+export function CopilotPanel({ detail, selectedItem, busy, isPublished = false, onSendChat }: Props) {
   const [input, setInput] = useState("");
   const { messages, items } = detail;
 
   const pendingCount = items.filter((i) => i.decision_status === "pending").length;
+  const focusTitle = selectedItem
+    ? String(selectedItem.payload_json.name || selectedItem.payload_json.title || "")
+    : "";
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -105,23 +109,32 @@ export function CopilotPanel({ detail, selectedItem, busy, onSendChat }: Props) 
     await onSendChat(trimmed);
   };
 
-  const quickPrompts = selectedItem
+  const quickPrompts = isPublished
+    ? ["查看来源证据", "现场查数复核"]
+    : selectedItem
     ? selectedItem.entity_kind === "conflict"
-      ? ["展示两边证据", "现场查数核实分布", "以代码为准确认"]
-      : ["为什么这样建模", "现场查数验证", "确认通过"]
-    : ["把 P2 批量通过"];
+      ? ["展示两边证据", "现场查数核实分布", "以文档为准确认", "以代码为准确认"]
+      : ["为什么这样判断", "现场查数验证", "确认通过"]
+    : ["把常规项批量通过"];
 
   return (
     <aside className="copilot-rail">
       <div className="copilot-header">
         <div className="copilot-title">
-          <MessageSquare size={16} strokeWidth={1.5} color="var(--ink-muted)" />
-          <span>协同问答 Co-pilot</span>
+          <MessageSquare size={15} strokeWidth={1.5} color="var(--ink-muted)" />
+          <span>评审助手</span>
         </div>
         <span className="tabular" style={{ fontSize: 12, color: "var(--ink-muted)" }}>
-          待审 {pendingCount} / {items.length}
+          {isPublished ? "只读复核" : `待审 ${pendingCount} / ${items.length}`}
         </span>
       </div>
+
+      {focusTitle && (
+        <div className="copilot-focus-bar" title={focusTitle}>
+          <span className="copilot-focus-label">当前项</span>
+          <span className="copilot-focus-name">{focusTitle}</span>
+        </div>
+      )}
 
       <div className="chat-feed">
         {messages.map((m) => {
@@ -172,9 +185,9 @@ export function CopilotPanel({ detail, selectedItem, busy, onSendChat }: Props) 
         <input
           className="input"
           placeholder={
-            selectedItem
-              ? `针对 ${String(selectedItem.payload_json.name || selectedItem.payload_json.title)} 提问或确认`
-              : "追问建模依据、现场查数或确认修订"
+            focusTitle
+              ? `围绕「${focusTitle.slice(0, 18)}」追问证据或查数…`
+              : "追问判断依据、现场查数或直接下达决策…"
           }
           value={input}
           onChange={(e) => setInput(e.target.value)}
