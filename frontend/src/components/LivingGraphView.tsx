@@ -32,6 +32,7 @@ import type {
   LivingGraphResponse,
   LivingMetricNode,
 } from "../types";
+import { layoutOntologyGraph, type LayoutEdgeSpec, type LayoutNodeSpec } from "../utils/graphLayout";
 
 type GraphFilter = "all" | "classes" | "metrics" | "drifted";
 
@@ -45,6 +46,29 @@ const SOURCE_BADGE_MAP: Record<string, string> = {
   rest_api: "REST",
   mcp_server: "MCP",
 };
+
+const HANDLE_STYLE = {
+  width: 6,
+  height: 6,
+  background: "#a3a3a3",
+  border: "1.5px solid #ffffff",
+  opacity: 0.55,
+};
+
+function FourSideHandles() {
+  return (
+    <>
+      <Handle id="tgt-left" type="target" position={Position.Left} style={HANDLE_STYLE} />
+      <Handle id="src-left" type="source" position={Position.Left} style={{ ...HANDLE_STYLE, opacity: 0 }} />
+      <Handle id="src-right" type="source" position={Position.Right} style={HANDLE_STYLE} />
+      <Handle id="tgt-right" type="target" position={Position.Right} style={{ ...HANDLE_STYLE, opacity: 0 }} />
+      <Handle id="tgt-top" type="target" position={Position.Top} style={{ ...HANDLE_STYLE, opacity: 0 }} />
+      <Handle id="src-top" type="source" position={Position.Top} style={{ ...HANDLE_STYLE, opacity: 0 }} />
+      <Handle id="tgt-bottom" type="target" position={Position.Bottom} style={{ ...HANDLE_STYLE, opacity: 0 }} />
+      <Handle id="src-bottom" type="source" position={Position.Bottom} style={{ ...HANDLE_STYLE, opacity: 0 }} />
+    </>
+  );
+}
 
 function formatMetricValue(val: unknown): string {
   if (val === null || val === undefined) return "—";
@@ -72,15 +96,17 @@ function formatShortTime(iso: string | null | undefined): string {
 interface LivingClassFlowData extends Record<string, unknown> {
   node: LivingClassNode;
   isSelected: boolean;
+  isDimmed: boolean;
 }
 
 interface LivingMetricFlowData extends Record<string, unknown> {
   node: LivingMetricNode;
   isSelected: boolean;
+  isDimmed: boolean;
 }
 
 function LivingClassFlowNode({ data }: NodeProps<Node<LivingClassFlowData>>) {
-  const { node, isSelected } = data;
+  const { node, isSelected, isDimmed } = data;
   const dotClass =
     node.drift_status === "drifted"
       ? "negative"
@@ -93,12 +119,9 @@ function LivingClassFlowNode({ data }: NodeProps<Node<LivingClassFlowData>>) {
       className={`onto-node living-class-node ${isSelected ? "selected" : ""} ${
         node.drift_status === "drifted" ? "is-drifted" : ""
       }`}
+      style={{ opacity: isDimmed ? 0.45 : 1, transition: "opacity 160ms var(--ease-out)" }}
     >
-      <Handle
-        type="target"
-        position={Position.Left}
-        style={{ width: 7, height: 7, background: "#737373", border: "1.5px solid #ffffff" }}
-      />
+      <FourSideHandles />
       <div className="onto-node-header">
         <div className="onto-node-title-wrap">
           <div className="onto-node-title" title={node.name}>
@@ -116,8 +139,8 @@ function LivingClassFlowNode({ data }: NodeProps<Node<LivingClassFlowData>>) {
               node.drift_status === "drifted"
                 ? "上游存在漂移"
                 : node.drift_status === "pending_review"
-                ? "存在待审演进提案"
-                : "已发布且健康"
+                ? "存在待审变更提案"
+                : "已发布且正常"
             }
           />
         </div>
@@ -158,24 +181,12 @@ function LivingClassFlowNode({ data }: NodeProps<Node<LivingClassFlowData>>) {
         <span>·</span>
         <span>引用 {node.usage_hits}</span>
       </div>
-
-      <Handle
-        type="target"
-        id="bottom"
-        position={Position.Bottom}
-        style={{ width: 7, height: 7, background: "#2563eb", border: "1.5px solid #ffffff" }}
-      />
-      <Handle
-        type="source"
-        position={Position.Right}
-        style={{ width: 7, height: 7, background: "#737373", border: "1.5px solid #ffffff" }}
-      />
     </div>
   );
 }
 
 function LivingMetricFlowNode({ data }: NodeProps<Node<LivingMetricFlowData>>) {
-  const { node, isSelected } = data;
+  const { node, isSelected, isDimmed } = data;
   const dotClass =
     node.drift_status === "drifted"
       ? "negative"
@@ -189,13 +200,9 @@ function LivingMetricFlowNode({ data }: NodeProps<Node<LivingMetricFlowData>>) {
       className={`onto-node onto-node-metric living-metric-node ${isSelected ? "selected" : ""} ${
         node.drift_status === "drifted" ? "is-drifted" : ""
       }`}
+      style={{ opacity: isDimmed ? 0.45 : 1, transition: "opacity 160ms var(--ease-out)" }}
     >
-      <Handle
-        type="source"
-        id="top"
-        position={Position.Top}
-        style={{ width: 7, height: 7, background: "#2563eb", border: "1.5px solid #ffffff" }}
-      />
+      <FourSideHandles />
       <div className="onto-node-header">
         <div className="onto-node-title-wrap">
           <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
@@ -266,7 +273,9 @@ export function LivingGraphView({
   const [loading, setLoading] = useState(false);
   const [pulsing, setPulsing] = useState(false);
   const [filter, setFilter] = useState<GraphFilter>("all");
+  const [ontologyScope, setOntologyScope] = useState<string>("__default__");
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
+  const [hoveredNodeId, setHoveredNodeId] = useState<string | null>(null);
 
   const loadGraph = useCallback(async () => {
     if (!namespaceSlug) return;
@@ -274,6 +283,12 @@ export function LivingGraphView({
     try {
       const data = await api.getLivingGraph(namespaceSlug);
       setGraph(data);
+      const defaultOnto = data.ontologies[0]?.slug ?? "__all__";
+      setOntologyScope((prev) => {
+        if (prev === "__all__") return prev;
+        if (prev !== "__default__" && data.ontologies.some((o) => o.slug === prev)) return prev;
+        return defaultOnto;
+      });
       setSelectedNodeId((prev) => {
         if (
           prev &&
@@ -291,6 +306,7 @@ export function LivingGraphView({
   }, [namespaceSlug, onBanner]);
 
   useEffect(() => {
+    setOntologyScope("__default__");
     void loadGraph();
   }, [loadGraph]);
 
@@ -310,97 +326,156 @@ export function LivingGraphView({
     }
   };
 
-  const { nodes, edges } = useMemo(() => {
-    if (!graph) return { nodes: [] as Node[], edges: [] as Edge[] };
+  const activeScopeSlug =
+    ontologyScope === "__default__" ? (graph?.ontologies[0]?.slug ?? "__all__") : ontologyScope;
 
-    const visibleClasses = graph.classes.filter((c) => {
-      if (filter === "metrics") return true; // keep classes present when inspecting metric lineage
+  const { nodes, edges, layoutKey } = useMemo(() => {
+    if (!graph) return { nodes: [] as Node[], edges: [] as Edge[], layoutKey: "empty" };
+
+    const scopedClasses = graph.classes.filter((c) => {
+      if (activeScopeSlug !== "__all__" && c.ontology_slug && c.ontology_slug !== activeScopeSlug) {
+        return false;
+      }
       if (filter === "drifted") return c.drift_status !== "healthy";
       return true;
     });
-    const visibleMetrics = graph.metrics.filter((m) => {
+
+    const scopedClassIds = new Set(scopedClasses.map((c) => c.id));
+    const scopedMetrics = graph.metrics.filter((m) => {
       if (filter === "classes") return false;
       if (filter === "drifted") return m.drift_status !== "healthy";
+      if (activeScopeSlug !== "__all__" && m.dependent_class_ids.length > 0) {
+        return m.dependent_class_ids.some((cid) => scopedClassIds.has(cid));
+      }
       return true;
     });
 
-    const cols = visibleClasses.length <= 3 ? Math.max(visibleClasses.length, 1) : 3;
-    const rfNodes: Node[] = [];
-    const visibleIdSet = new Set<string>();
+    const visibleIdSet = new Set<string>([
+      ...scopedClasses.map((c) => c.id),
+      ...scopedMetrics.map((m) => m.id),
+    ]);
 
-    visibleClasses.forEach((cls, idx) => {
-      visibleIdSet.add(cls.id);
-      const col = idx % cols;
-      const row = Math.floor(idx / cols);
-      rfNodes.push({
+    const visibleEdges = graph.edges.filter(
+      (e) => visibleIdSet.has(e.source) && visibleIdSet.has(e.target)
+    );
+
+    const nodeSpecs: LayoutNodeSpec[] = [
+      ...scopedClasses.map((cls) => ({
+        id: cls.id,
+        width: 264,
+        height: 118 + Math.min(cls.properties.length, 4) * 24 + (cls.source_kinds.length > 0 ? 28 : 0),
+      })),
+      ...scopedMetrics.map((met) => ({
+        id: met.id,
+        width: 248,
+        height: 162,
+        isMetric: true,
+      })),
+    ];
+
+    const edgeSpecs: LayoutEdgeSpec[] = visibleEdges.map((e) => ({
+      id: e.id,
+      source: e.source,
+      target: e.target,
+      kind: e.kind,
+    }));
+
+    const { positions, edgeRoutes } = layoutOntologyGraph(nodeSpecs, edgeSpecs);
+
+    const focusId = hoveredNodeId || (visibleIdSet.has(selectedNodeId || "") ? selectedNodeId : null);
+    const isDense = visibleEdges.length > 6;
+    const neighborIds = new Set<string>();
+    if (focusId) {
+      neighborIds.add(focusId);
+      for (const e of visibleEdges) {
+        if (e.source === focusId) neighborIds.add(e.target);
+        if (e.target === focusId) neighborIds.add(e.source);
+      }
+    }
+
+    const rfNodes: Node[] = [
+      ...scopedClasses.map((cls) => ({
         id: cls.id,
         type: "livingClass",
-        position: { x: 40 + col * 380, y: 32 + row * 310 },
-        data: { node: cls, isSelected: cls.id === selectedNodeId },
-      });
-    });
-
-    const classRows = Math.max(1, Math.ceil(visibleClasses.length / cols));
-    const metricY = 96 + classRows * 310;
-    visibleMetrics.forEach((met, idx) => {
-      visibleIdSet.add(met.id);
-      rfNodes.push({
+        position: positions.get(cls.id) ?? { x: 40, y: 40 },
+        data: {
+          node: cls,
+          isSelected: cls.id === selectedNodeId,
+          isDimmed: Boolean(isDense && focusId && !neighborIds.has(cls.id)),
+        },
+      })),
+      ...scopedMetrics.map((met) => ({
         id: met.id,
         type: "livingMetric",
-        position: { x: 100 + idx * 380, y: metricY },
-        data: { node: met, isSelected: met.id === selectedNodeId },
-      });
-    });
+        position: positions.get(met.id) ?? { x: 40, y: 40 },
+        data: {
+          node: met,
+          isSelected: met.id === selectedNodeId,
+          isDimmed: Boolean(isDense && focusId && !neighborIds.has(met.id)),
+        },
+      })),
+    ];
 
-    const rfEdges: Edge[] = [];
-    for (const e of graph.edges) {
-      if (!visibleIdSet.has(e.source) || !visibleIdSet.has(e.target)) continue;
+    const rfEdges: Edge[] = visibleEdges.map((e) => {
+      const route = edgeRoutes.get(e.id);
       const isMeasures = e.kind === "measures";
-      const isConnectedToSel = e.source === selectedNodeId || e.target === selectedNodeId;
-      rfEdges.push({
+      const isFocused = focusId !== null && (e.source === focusId || e.target === focusId);
+      const dimmed = isDense && focusId !== null && !isFocused;
+      const showLabel = !isDense || isFocused;
+      const shortLabel =
+        isMeasures
+          ? e.label
+          : `${e.label.length > 22 ? `${e.label.slice(0, 21)}…` : e.label} · ${e.cardinality}`;
+      const strokeColor = isFocused
+        ? "#2563eb"
+        : isMeasures
+        ? "#60a5fa"
+        : dimmed
+        ? "#d4d4d8"
+        : "#a3a3a3";
+
+      return {
         id: e.id,
-        type: isMeasures ? "smoothstep" : "default",
+        type: route?.edgeType ?? "smoothstep",
         source: e.source,
-        sourceHandle: isMeasures ? "top" : undefined,
+        sourceHandle: route?.sourceHandle ?? "src-right",
         target: e.target,
-        targetHandle: isMeasures ? "bottom" : undefined,
-        zIndex: isMeasures ? 9 : 10,
-        label: isMeasures ? e.label : `${e.label} · ${e.cardinality}`,
-        style: isMeasures
-          ? {
-              stroke: "#2563eb",
-              strokeWidth: isConnectedToSel ? 2 : 1.35,
-              strokeDasharray: "5 4",
-            }
-          : {
-              stroke: isConnectedToSel ? "#2563eb" : "#a3a3a3",
-              strokeWidth: isConnectedToSel ? 2 : 1.5,
-            },
+        targetHandle: route?.targetHandle ?? "tgt-left",
+        pathOptions: { borderRadius: 14, offset: 24 },
+        zIndex: isFocused ? 30 : isMeasures ? 10 : 8,
+        label: showLabel ? shortLabel : undefined,
+        style: {
+          stroke: strokeColor,
+          strokeWidth: isFocused ? 2 : 1.4,
+          strokeDasharray: isMeasures ? "5 4" : undefined,
+          opacity: dimmed ? 0.35 : 1,
+        },
         labelStyle: {
           fontSize: 11,
           fontWeight: 500,
-          fill: isMeasures || isConnectedToSel ? "#2563eb" : "#525252",
+          fill: isFocused || isMeasures ? "#2563eb" : "#525252",
           fontFamily: isMeasures ? "var(--font-sans)" : "var(--font-mono)",
         },
         labelBgStyle: {
           fill: "#ffffff",
           fillOpacity: 0.96,
-          stroke: isMeasures ? "rgba(37,99,235,0.22)" : "rgba(23,23,23,0.08)",
+          stroke: isFocused || isMeasures ? "rgba(37,99,235,0.24)" : "rgba(23,23,23,0.1)",
           strokeWidth: 1,
         },
         labelBgPadding: [8, 4],
         labelBgBorderRadius: 6,
         markerEnd: {
           type: MarkerType.ArrowClosed,
-          color: isMeasures || isConnectedToSel ? "#2563eb" : "#a3a3a3",
+          color: strokeColor,
           width: 15,
           height: 15,
         },
-      });
-    }
+      };
+    });
 
-    return { nodes: rfNodes, edges: rfEdges };
-  }, [graph, filter, selectedNodeId]);
+    const key = `${namespaceSlug}-${activeScopeSlug}-${filter}-${scopedClasses.length}-${scopedMetrics.length}-${visibleEdges.length}`;
+    return { nodes: rfNodes, edges: rfEdges, layoutKey: key };
+  }, [graph, activeScopeSlug, filter, selectedNodeId, hoveredNodeId, namespaceSlug]);
 
   const selectedClass = useMemo(
     () => graph?.classes.find((c) => c.id === selectedNodeId) || null,
@@ -445,9 +520,18 @@ export function LivingGraphView({
   }
 
   const stats = graph.stats;
-  const latestOnto = graph.ontologies[0];
-  const hasAttention =
-    stats.drifted_nodes > 0 || stats.pending_evolution_changesets > 0 || graph.drift_summary.has_drift;
+  const latestOnto =
+    graph.ontologies.find((o) => o.slug === activeScopeSlug) || graph.ontologies[0];
+  const ungroundedNew = graph.drift_summary.ungrounded_new_assets_count || 0;
+  const attentionText =
+    stats.pending_evolution_changesets > 0
+      ? `${stats.pending_evolution_changesets} 项待审`
+      : stats.drifted_nodes > 0
+      ? `${stats.drifted_nodes} 处漂移`
+      : ungroundedNew > 0
+      ? `${ungroundedNew} 项待映射`
+      : null;
+  const hasAttention = attentionText !== null;
 
   return (
     <div className="living-workspace">
@@ -497,11 +581,7 @@ export function LivingGraphView({
             <div className="living-stat-val tabular">
               {hasAttention ? (
                 <>
-                  <span>
-                    {stats.pending_evolution_changesets > 0
-                      ? `${stats.pending_evolution_changesets} 项待审`
-                      : `${stats.drifted_nodes} 处漂移`}
-                  </span>
+                  <span>{attentionText}</span>
                   <span className="living-stat-meta" style={{ color: "var(--accent)" }}>
                     去评审 <ArrowRight size={12} strokeWidth={1.5} style={{ verticalAlign: "-2px" }} />
                   </span>
@@ -517,23 +597,42 @@ export function LivingGraphView({
         </div>
 
         <div className="living-controls-row">
-          <div className="segmented-control" role="tablist" aria-label="图谱过滤">
-            {(
-              [
-                ["all", "全部"],
-                ["classes", "仅本体类"],
-                ["metrics", "含衍生指标"],
-                ["drifted", "漂移告警"],
-              ] as const
-            ).map(([k, label]) => (
-              <button
-                key={k}
-                className={`seg-btn ${filter === k ? "active" : ""}`}
-                onClick={() => setFilter(k)}
+          <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+            <div className="segmented-control" role="tablist" aria-label="图谱过滤">
+              {(
+                [
+                  ["all", "全部"],
+                  ["classes", "仅本体类"],
+                  ["metrics", "含衍生指标"],
+                  ["drifted", "漂移告警"],
+                ] as const
+              ).map(([k, label]) => (
+                <button
+                  key={k}
+                  className={`seg-btn ${filter === k ? "active" : ""}`}
+                  onClick={() => setFilter(k)}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+
+            {graph.ontologies.length > 1 && (
+              <select
+                className="ns-select"
+                style={{ width: "auto", minWidth: 168, height: 32 }}
+                value={activeScopeSlug}
+                onChange={(e) => setOntologyScope(e.target.value)}
+                aria-label="筛选本体"
               >
-                {label}
-              </button>
-            ))}
+                {graph.ontologies.map((o) => (
+                  <option key={o.slug} value={o.slug}>
+                    {o.name} (v{o.version})
+                  </option>
+                ))}
+                <option value="__all__">全部本体 ({graph.ontologies.length})</option>
+              </select>
+            )}
           </div>
 
           <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
@@ -566,13 +665,15 @@ export function LivingGraphView({
       <div className="living-main-split">
         <div className="living-canvas-pane">
           <ReactFlow
-            key={`${namespaceSlug}-${filter}-${graph.classes.length}-${graph.metrics.length}`}
+            key={layoutKey}
             nodes={nodes}
             edges={edges}
             nodeTypes={livingNodeTypes}
             fitView
-            fitViewOptions={{ padding: 0.22, maxZoom: 0.92 }}
+            fitViewOptions={{ padding: 0.2, maxZoom: 0.96 }}
             onNodeClick={(_, n) => setSelectedNodeId(n.id)}
+            onNodeMouseEnter={(_, n) => setHoveredNodeId(n.id)}
+            onNodeMouseLeave={() => setHoveredNodeId(null)}
           >
             <Background gap={24} size={1} color="rgba(23, 23, 23, 0.08)" />
             <Controls showInteractive={false} />

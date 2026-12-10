@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import {
   Background,
   Controls,
@@ -13,14 +13,39 @@ import {
 import "@xyflow/react/dist/style.css";
 import { Lock } from "lucide-react";
 import type { ChangesetItem } from "../types";
+import { layoutOntologyGraph, type LayoutEdgeSpec, type LayoutNodeSpec } from "../utils/graphLayout";
 
 interface OntoNodeData extends Record<string, unknown> {
   item: ChangesetItem;
   isSelected: boolean;
+  isDimmed: boolean;
+}
+
+const HANDLE_STYLE = {
+  width: 6,
+  height: 6,
+  background: "#a3a3a3",
+  border: "1.5px solid #ffffff",
+  opacity: 0.55,
+};
+
+function FourSideHandles() {
+  return (
+    <>
+      <Handle id="tgt-left" type="target" position={Position.Left} style={HANDLE_STYLE} />
+      <Handle id="src-left" type="source" position={Position.Left} style={{ ...HANDLE_STYLE, opacity: 0 }} />
+      <Handle id="src-right" type="source" position={Position.Right} style={HANDLE_STYLE} />
+      <Handle id="tgt-right" type="target" position={Position.Right} style={{ ...HANDLE_STYLE, opacity: 0 }} />
+      <Handle id="tgt-top" type="target" position={Position.Top} style={{ ...HANDLE_STYLE, opacity: 0 }} />
+      <Handle id="src-top" type="source" position={Position.Top} style={{ ...HANDLE_STYLE, opacity: 0 }} />
+      <Handle id="tgt-bottom" type="target" position={Position.Bottom} style={{ ...HANDLE_STYLE, opacity: 0 }} />
+      <Handle id="src-bottom" type="source" position={Position.Bottom} style={{ ...HANDLE_STYLE, opacity: 0 }} />
+    </>
+  );
 }
 
 function OntologyClassNode({ data }: NodeProps<Node<OntoNodeData>>) {
-  const { item, isSelected } = data;
+  const { item, isSelected, isDimmed } = data;
   const payload = item.payload_json;
   const props = (payload.properties as Array<{ name: string; xsd_type: string }> | undefined) || [];
   const isConflict = item.triage_bucket === "p0_conflict";
@@ -32,12 +57,11 @@ function OntologyClassNode({ data }: NodeProps<Node<OntoNodeData>>) {
   const className = String(payload.name || "Class");
 
   return (
-    <div className={`onto-node ${isSelected ? "selected" : ""}`}>
-      <Handle
-        type="target"
-        position={Position.Left}
-        style={{ width: 7, height: 7, background: "#737373", border: "1.5px solid #ffffff" }}
-      />
+    <div
+      className={`onto-node ${isSelected ? "selected" : ""}`}
+      style={{ opacity: isDimmed ? 0.52 : 1, transition: "opacity 160ms var(--ease-out)" }}
+    >
+      <FourSideHandles />
       <div className="onto-node-header">
         <div className="onto-node-title-wrap">
           <div className="onto-node-title" title={className}>
@@ -64,31 +88,17 @@ function OntologyClassNode({ data }: NodeProps<Node<OntoNodeData>>) {
           </div>
         ))}
         {props.length > 5 && (
-          <div
-            className="tabular"
-            style={{ fontSize: 11, color: "var(--ink-muted)", marginTop: 4 }}
-          >
+          <div className="tabular" style={{ fontSize: 11, color: "var(--ink-muted)", marginTop: 4 }}>
             其余 {props.length - 5} 个属性
           </div>
         )}
       </div>
-      <Handle
-        type="target"
-        id="bottom"
-        position={Position.Bottom}
-        style={{ width: 7, height: 7, background: "#2563eb", border: "1.5px solid #ffffff" }}
-      />
-      <Handle
-        type="source"
-        position={Position.Right}
-        style={{ width: 7, height: 7, background: "#737373", border: "1.5px solid #ffffff" }}
-      />
     </div>
   );
 }
 
 function MetricProposalNode({ data }: NodeProps<Node<OntoNodeData>>) {
-  const { item, isSelected } = data;
+  const { item, isSelected, isDimmed } = data;
   const payload = item.payload_json;
   const isApproved = item.decision_status === "approved" || item.decision_status === "amended";
   const hasConflict = (item.decision_dossier?.open_questions?.length ?? 0) > 0;
@@ -99,13 +109,11 @@ function MetricProposalNode({ data }: NodeProps<Node<OntoNodeData>>) {
   const depClasses = (payload.dependent_classes as string[] | undefined) || [];
 
   return (
-    <div className={`onto-node onto-node-metric ${isSelected ? "selected" : ""}`}>
-      <Handle
-        type="source"
-        id="top"
-        position={Position.Top}
-        style={{ width: 7, height: 7, background: "#2563eb", border: "1.5px solid #ffffff" }}
-      />
+    <div
+      className={`onto-node onto-node-metric ${isSelected ? "selected" : ""}`}
+      style={{ opacity: isDimmed ? 0.52 : 1, transition: "opacity 160ms var(--ease-out)" }}
+    >
+      <FourSideHandles />
       <div className="onto-node-header">
         <div className="onto-node-title-wrap">
           <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
@@ -154,80 +162,59 @@ interface Props {
 }
 
 export function OntologyGraphCanvas({ items, selectedItemId, onSelectItem }: Props) {
-  const { nodes, edges } = useMemo(() => {
+  const [hoveredId, setHoveredId] = useState<string | null>(null);
+
+  const { nodes, edges, layoutKey } = useMemo(() => {
     const classItems = items.filter((i) => i.entity_kind === "class");
     const metricItems = items.filter((i) => i.entity_kind === "metric");
     const relItems = items.filter((i) => i.entity_kind === "relation");
 
-    const cols = classItems.length <= 3 ? Math.max(classItems.length, 1) : 3;
     const nameToId = new Map<string, string>();
-    const rfNodes: Node<OntoNodeData>[] = classItems.map((it, idx) => {
+    const nodeSpecs: LayoutNodeSpec[] = [];
+
+    for (const it of classItems) {
       const name = String(it.payload_json.name || it.id);
       nameToId.set(name, it.id);
-      const col = idx % cols;
-      const row = Math.floor(idx / cols);
-      return {
+      const propsCount = Math.min(
+        ((it.payload_json.properties as unknown[] | undefined) || []).length,
+        5
+      );
+      nodeSpecs.push({
         id: it.id,
-        type: "ontologyClass",
-        position: { x: 40 + col * 380, y: 36 + row * 300 },
-        data: { item: it, isSelected: it.id === selectedItemId },
-      };
-    });
-
-    const classRows = Math.max(1, Math.ceil(classItems.length / cols));
-    metricItems.forEach((it, idx) => {
-      rfNodes.push({
-        id: it.id,
-        type: "metricProposal",
-        position: { x: 80 + idx * 380, y: 96 + classRows * 300 },
-        data: { item: it, isSelected: it.id === selectedItemId },
+        width: 248,
+        height: 82 + Math.max(propsCount, 1) * 24,
       });
-    });
+    }
+    for (const it of metricItems) {
+      nodeSpecs.push({
+        id: it.id,
+        width: 248,
+        height: 132,
+        isMetric: true,
+      });
+    }
 
-    const rfEdges: Edge[] = [];
+    const rawEdges: Array<{
+      id: string;
+      source: string;
+      target: string;
+      kind: "relation" | "measures";
+      label: string;
+    }> = [];
+
     for (const rel of relItems) {
-      const srcName = String(rel.payload_json.source_class_name || "");
-      const dstName = String(rel.payload_json.target_class_name || "");
-      const srcId = nameToId.get(srcName);
-      const dstId = nameToId.get(dstName);
-      if (srcId && dstId) {
-        const isSel = rel.id === selectedItemId;
-        const rawRelName = String(rel.payload_json.name || "linksTo");
-        const shortRelName =
-          rawRelName.length > 18 ? `${rawRelName.slice(0, 17)}…` : rawRelName;
-        rfEdges.push({
-          id: rel.id,
-          source: srcId,
-          target: dstId,
-          zIndex: 10,
-          label: `${shortRelName} · ${String(rel.payload_json.cardinality || "N:1")}`,
-          animated: false,
-          style: {
-            stroke: isSel ? "#2563eb" : "#a3a3a3",
-            strokeWidth: isSel ? 2 : 1.5,
-          },
-          labelStyle: {
-            fontSize: 11,
-            fontWeight: 500,
-            fill: isSel ? "#2563eb" : "#525252",
-            fontFamily: "var(--font-mono)",
-          },
-          labelBgStyle: {
-            fill: "#ffffff",
-            fillOpacity: 0.96,
-            stroke: "rgba(23,23,23,0.08)",
-            strokeWidth: 1,
-          },
-          labelBgPadding: [8, 4],
-          labelBgBorderRadius: 6,
-          markerEnd: {
-            type: MarkerType.ArrowClosed,
-            color: isSel ? "#2563eb" : "#a3a3a3",
-            width: 16,
-            height: 16,
-          },
-        });
-      }
+      const srcId = nameToId.get(String(rel.payload_json.source_class_name || ""));
+      const dstId = nameToId.get(String(rel.payload_json.target_class_name || ""));
+      if (!srcId || !dstId) continue;
+      const rawRelName = String(rel.payload_json.name || "linksTo");
+      const shortRelName = rawRelName.length > 22 ? `${rawRelName.slice(0, 21)}…` : rawRelName;
+      rawEdges.push({
+        id: rel.id,
+        source: srcId,
+        target: dstId,
+        kind: "relation",
+        label: `${shortRelName} · ${String(rel.payload_json.cardinality || "N:1")}`,
+      });
     }
 
     for (const met of metricItems) {
@@ -235,60 +222,127 @@ export function OntologyGraphCanvas({ items, selectedItemId, onSelectItem }: Pro
       for (const clsName of depClasses) {
         const dstId = nameToId.get(clsName);
         if (!dstId) continue;
-        const isSel = met.id === selectedItemId;
-        rfEdges.push({
+        rawEdges.push({
           id: `measures:${met.id}:${dstId}`,
-          type: "smoothstep",
           source: met.id,
-          sourceHandle: "top",
           target: dstId,
-          targetHandle: "bottom",
-          zIndex: 8,
+          kind: "measures",
           label: "度量聚合",
-          style: {
-            stroke: "#2563eb",
-            strokeWidth: isSel ? 2 : 1.3,
-            strokeDasharray: "5 4",
-          },
-          labelStyle: {
-            fontSize: 10.5,
-            fontWeight: 500,
-            fill: "#2563eb",
-            fontFamily: "var(--font-sans)",
-          },
-          labelBgStyle: {
-            fill: "#ffffff",
-            fillOpacity: 0.96,
-            stroke: "rgba(37,99,235,0.22)",
-            strokeWidth: 1,
-          },
-          labelBgPadding: [6, 3],
-          labelBgBorderRadius: 6,
-          markerEnd: {
-            type: MarkerType.ArrowClosed,
-            color: "#2563eb",
-            width: 14,
-            height: 14,
-          },
         });
       }
     }
 
-    return { nodes: rfNodes, edges: rfEdges };
-  }, [items, selectedItemId]);
+    const edgeSpecs: LayoutEdgeSpec[] = rawEdges.map((e) => ({
+      id: e.id,
+      source: e.source,
+      target: e.target,
+      kind: e.kind,
+    }));
+
+    const { positions, edgeRoutes } = layoutOntologyGraph(nodeSpecs, edgeSpecs);
+
+    const activeFocusId = hoveredId || (nodeSpecs.some((n) => n.id === selectedItemId) ? selectedItemId : null);
+    const isDense = rawEdges.length > 6;
+    const neighborIds = new Set<string>();
+    if (activeFocusId) {
+      neighborIds.add(activeFocusId);
+      for (const e of rawEdges) {
+        if (e.source === activeFocusId) neighborIds.add(e.target);
+        if (e.target === activeFocusId) neighborIds.add(e.source);
+      }
+    }
+
+    const rfNodes: Node<OntoNodeData>[] = [
+      ...classItems.map((it) => ({
+        id: it.id,
+        type: "ontologyClass",
+        position: positions.get(it.id) ?? { x: 40, y: 40 },
+        data: {
+          item: it,
+          isSelected: it.id === selectedItemId,
+          isDimmed: Boolean(isDense && activeFocusId && !neighborIds.has(it.id)),
+        },
+      })),
+      ...metricItems.map((it) => ({
+        id: it.id,
+        type: "metricProposal",
+        position: positions.get(it.id) ?? { x: 40, y: 40 },
+        data: {
+          item: it,
+          isSelected: it.id === selectedItemId,
+          isDimmed: Boolean(isDense && activeFocusId && !neighborIds.has(it.id)),
+        },
+      })),
+    ];
+
+    const rfEdges: Edge[] = rawEdges.map((e) => {
+      const route = edgeRoutes.get(e.id);
+      const isMeasures = e.kind === "measures";
+      const isFocused =
+        e.id === selectedItemId ||
+        (activeFocusId !== null && (e.source === activeFocusId || e.target === activeFocusId));
+      const dimmed = isDense && activeFocusId !== null && !isFocused;
+      const showLabel = !isDense || isFocused;
+      const strokeColor = isFocused ? "#2563eb" : isMeasures ? "#60a5fa" : dimmed ? "#d4d4d8" : "#a3a3a3";
+
+      return {
+        id: e.id,
+        type: route?.edgeType ?? "smoothstep",
+        source: e.source,
+        sourceHandle: route?.sourceHandle ?? "src-right",
+        target: e.target,
+        targetHandle: route?.targetHandle ?? "tgt-left",
+        pathOptions: { borderRadius: 14, offset: 24 },
+        zIndex: isFocused ? 30 : isMeasures ? 10 : 8,
+        label: showLabel ? e.label : undefined,
+        style: {
+          stroke: strokeColor,
+          strokeWidth: isFocused ? 2 : isMeasures ? 1.4 : 1.4,
+          strokeDasharray: isMeasures ? "5 4" : undefined,
+          opacity: dimmed ? 0.38 : 1,
+        },
+        labelStyle: {
+          fontSize: 11,
+          fontWeight: 500,
+          fill: isFocused || isMeasures ? "#2563eb" : "#525252",
+          fontFamily: isMeasures ? "var(--font-sans)" : "var(--font-mono)",
+        },
+        labelBgStyle: {
+          fill: "#ffffff",
+          fillOpacity: 0.96,
+          stroke: isFocused || isMeasures ? "rgba(37,99,235,0.25)" : "rgba(23,23,23,0.1)",
+          strokeWidth: 1,
+        },
+        labelBgPadding: [8, 4],
+        labelBgBorderRadius: 6,
+        markerEnd: {
+          type: MarkerType.ArrowClosed,
+          color: strokeColor,
+          width: 15,
+          height: 15,
+        },
+      };
+    });
+
+    const key = `${classItems.length}-${metricItems.length}-${rawEdges.length}`;
+    return { nodes: rfNodes, edges: rfEdges, layoutKey: key };
+  }, [items, selectedItemId, hoveredId]);
 
   return (
     <div className="canvas-wrapper">
       <ReactFlow
+        key={layoutKey}
         nodes={nodes}
         edges={edges}
         nodeTypes={nodeTypes}
         fitView
-        fitViewOptions={{ padding: 0.28, maxZoom: 1.05 }}
+        fitViewOptions={{ padding: 0.2, maxZoom: 0.96 }}
         onNodeClick={(_, node) => onSelectItem(node.id)}
         onEdgeClick={(_, edge) => onSelectItem(edge.id)}
+        onNodeMouseEnter={(_, node) => setHoveredId(node.id)}
+        onNodeMouseLeave={() => setHoveredId(null)}
       >
-        <Background gap={24} size={1} color="rgba(23, 23, 23, 0.09)" />
+        <Background gap={24} size={1} color="rgba(23, 23, 23, 0.08)" />
         <Controls showInteractive={false} />
       </ReactFlow>
     </div>
