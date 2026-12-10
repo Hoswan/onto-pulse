@@ -4,7 +4,6 @@ import {
   Controls,
   Handle,
   MarkerType,
-  MiniMap,
   Position,
   ReactFlow,
   type Edge,
@@ -12,7 +11,7 @@ import {
   type NodeProps,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
-import { AlertTriangle, CheckCircle2, Lock } from "lucide-react";
+import { Lock } from "lucide-react";
 import type { ChangesetItem } from "../types";
 
 interface OntoNodeData extends Record<string, unknown> {
@@ -28,46 +27,56 @@ function OntologyClassNode({ data }: NodeProps<Node<OntoNodeData>>) {
   const isApproved = item.decision_status === "approved" || item.decision_status === "amended";
   const isPinned = Boolean(item.decision_dossier?.human_pinned);
 
+  const dotClass = isApproved ? "positive" : isConflict ? "negative" : "warning";
+  const displayName = String(payload.display_name || "").trim();
+  const className = String(payload.name || "Class");
+
   return (
     <div className={`onto-node ${isSelected ? "selected" : ""}`}>
-      <Handle type="target" position={Position.Left} style={{ background: "#475569" }} />
+      <Handle
+        type="target"
+        position={Position.Left}
+        style={{ width: 7, height: 7, background: "#737373", border: "1.5px solid #ffffff" }}
+      />
       <div className="onto-node-header">
-        <div>
-          <div className="onto-node-title">{String(payload.name || "Class")}</div>
-          <div style={{ fontSize: 11, color: "#64748b" }}>
-            {String(payload.display_name || item.domain_tag)}
+        <div className="onto-node-title-wrap">
+          <div className="onto-node-title" title={className}>
+            {className}
+          </div>
+          <div className="onto-node-sub" title={displayName || item.domain_tag}>
+            {displayName && displayName !== className ? displayName : item.domain_tag}
           </div>
         </div>
-        <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
-          {isConflict && <AlertTriangle size={14} color="#b91c1c" />}
-          {isApproved && <CheckCircle2 size={14} color="#047857" />}
-          {isPinned && <Lock size={12} color="#1d4ed8" />}
+        <div className="onto-node-icons">
+          {isPinned && <Lock size={12} strokeWidth={1.5} color="#737373" />}
+          <span
+            className={`status-dot ${dotClass}`}
+            title={isApproved ? "已确认" : isConflict ? "存在冲突" : "待确认"}
+          />
         </div>
       </div>
+
       <div className="onto-node-body">
-        <div style={{ display: "flex", gap: 4, marginBottom: 6, flexWrap: "wrap" }}>
-          <span className="badge badge-blue">{item.domain_tag}</span>
-          <span
-            className={`badge ${
-              isApproved ? "badge-approved" : isConflict ? "badge-p0" : "badge-p1"
-            }`}
-          >
-            {item.decision_status}
-          </span>
-        </div>
         {props.slice(0, 5).map((p) => (
           <div key={p.name} className="onto-prop-row">
-            <span>{p.name}</span>
-            <span style={{ color: "#64748b" }}>{p.xsd_type.replace("xsd:", "")}</span>
+            <span className="onto-prop-name">{p.name}</span>
+            <span className="onto-prop-type">{p.xsd_type.replace("xsd:", "")}</span>
           </div>
         ))}
         {props.length > 5 && (
-          <div style={{ fontSize: 11, color: "#64748b", marginTop: 4 }}>
-            +{props.length - 5} more properties
+          <div
+            className="tabular"
+            style={{ fontSize: 11, color: "var(--ink-muted)", marginTop: 4 }}
+          >
+            其余 {props.length - 5} 个属性
           </div>
         )}
       </div>
-      <Handle type="source" position={Position.Right} style={{ background: "#475569" }} />
+      <Handle
+        type="source"
+        position={Position.Right}
+        style={{ width: 7, height: 7, background: "#737373", border: "1.5px solid #ffffff" }}
+      />
     </div>
   );
 }
@@ -85,16 +94,17 @@ export function OntologyGraphCanvas({ items, selectedItemId, onSelectItem }: Pro
     const classItems = items.filter((i) => i.entity_kind === "class");
     const relItems = items.filter((i) => i.entity_kind === "relation");
 
+    const cols = classItems.length <= 4 ? 2 : 3;
     const nameToId = new Map<string, string>();
     const rfNodes: Node<OntoNodeData>[] = classItems.map((it, idx) => {
       const name = String(it.payload_json.name || it.id);
       nameToId.set(name, it.id);
-      const col = idx % 3;
-      const row = Math.floor(idx / 3);
+      const col = idx % cols;
+      const row = Math.floor(idx / cols);
       return {
         id: it.id,
         type: "ontologyClass",
-        position: { x: 60 + col * 320, y: 60 + row * 260 },
+        position: { x: 40 + col * 480, y: 40 + row * 280 },
         data: { item: it, isSelected: it.id === selectedItemId },
       };
     });
@@ -106,20 +116,41 @@ export function OntologyGraphCanvas({ items, selectedItemId, onSelectItem }: Pro
       const srcId = nameToId.get(srcName);
       const dstId = nameToId.get(dstName);
       if (srcId && dstId) {
+        const isSel = rel.id === selectedItemId;
+        const rawRelName = String(rel.payload_json.name || "linksTo");
+        const shortRelName =
+          rawRelName.length > 18 ? `${rawRelName.slice(0, 17)}…` : rawRelName;
         rfEdges.push({
           id: rel.id,
           source: srcId,
           target: dstId,
-          label: `${String(rel.payload_json.name || "linksTo")} (${String(
-            rel.payload_json.cardinality || "N:1"
-          )})`,
-          animated: rel.decision_status === "pending",
+          zIndex: 10,
+          label: `${shortRelName} · ${String(rel.payload_json.cardinality || "N:1")}`,
+          animated: false,
           style: {
-            stroke: rel.id === selectedItemId ? "#1d4ed8" : "#64748b",
-            strokeWidth: rel.id === selectedItemId ? 2.5 : 1.5,
+            stroke: isSel ? "#2563eb" : "#a3a3a3",
+            strokeWidth: isSel ? 2 : 1.5,
           },
-          labelStyle: { fontSize: 11, fontWeight: 600, fill: "#334155" },
-          markerEnd: { type: MarkerType.ArrowClosed, color: "#64748b" },
+          labelStyle: {
+            fontSize: 11,
+            fontWeight: 500,
+            fill: isSel ? "#2563eb" : "#525252",
+            fontFamily: "var(--font-mono)",
+          },
+          labelBgStyle: {
+            fill: "#ffffff",
+            fillOpacity: 0.96,
+            stroke: "rgba(23,23,23,0.08)",
+            strokeWidth: 1,
+          },
+          labelBgPadding: [8, 4],
+          labelBgBorderRadius: 6,
+          markerEnd: {
+            type: MarkerType.ArrowClosed,
+            color: isSel ? "#2563eb" : "#a3a3a3",
+            width: 16,
+            height: 16,
+          },
         });
       }
     }
@@ -134,12 +165,12 @@ export function OntologyGraphCanvas({ items, selectedItemId, onSelectItem }: Pro
         edges={edges}
         nodeTypes={nodeTypes}
         fitView
+        fitViewOptions={{ padding: 0.28, maxZoom: 1.05 }}
         onNodeClick={(_, node) => onSelectItem(node.id)}
         onEdgeClick={(_, edge) => onSelectItem(edge.id)}
       >
-        <Background gap={20} size={1} color="#e2e8f0" />
-        <Controls />
-        <MiniMap zoomable pannable style={{ borderRadius: 8 }} />
+        <Background gap={24} size={1} color="rgba(23, 23, 23, 0.09)" />
+        <Controls showInteractive={false} />
       </ReactFlow>
     </div>
   );

@@ -1,15 +1,14 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
-  AlertTriangle,
-  CheckCircle2,
+  CheckCheck,
   Database,
-  FileCode2,
-  GitBranch,
   Layers,
+  Play,
   Plus,
   RefreshCw,
   Search,
-  Sparkles,
+  SlidersHorizontal,
+  X,
 } from "lucide-react";
 import { api } from "./api";
 import { AddSourceModal } from "./components/AddSourceModal";
@@ -106,7 +105,7 @@ export function App() {
   };
 
   const handleCreateNamespace = async () => {
-    const rawSlug = window.prompt("输入新工作空间 Slug（小写字母/数字/短横线，如 erp-prod）：");
+    const rawSlug = window.prompt("输入新工作空间 Slug（小写字母、数字或短横线，如 erp-prod）：");
     if (!rawSlug || !rawSlug.trim()) return;
     const slug = rawSlug.trim().toLowerCase().replace(/[^a-z0-9_-]/g, "-");
     const name = window.prompt("输入工作空间显示名称：", slug) || slug;
@@ -115,7 +114,7 @@ export function App() {
       await api.createNamespace(slug, name);
       await loadNamespaces();
       setActiveNs(slug);
-      setStatusBanner(`工作空间 ${name} (${slug}) 已创建，并自动初始化 3 套内置系统本体。`);
+      setStatusBanner(`已创建空间 ${name}（${slug}），并初始化内置系统本体。`);
     } catch (e) {
       setStatusBanner(`创建失败：${String(e)}`);
     } finally {
@@ -125,7 +124,7 @@ export function App() {
 
   const handleBootstrapDemo = async () => {
     setBusy(true);
-    setStatusBanner("正在初始化企业级 OMS 示例（DuckDB 湖仓 + 代码库 AST + PRD 文档）并运行多 Agent 挖掘...");
+    setStatusBanner("正在接入 OMS 示例（DuckDB 湖仓、代码库与 PRD 文档）并执行多 Agent 挖掘…");
     try {
       let targetSlug = activeNs;
       if (!targetSlug) {
@@ -139,7 +138,7 @@ export function App() {
         setActiveNs(targetSlug);
       }
       const res = await api.bootstrapDemo(targetSlug);
-      setStatusBanner(`OMS 示例加载完成：已扫描 3 类异构数据源并生成 Changeset ${res.changeset_id.slice(0, 8)}。`);
+      setStatusBanner(`OMS 示例已就绪，已生成提案 ${res.changeset_id.slice(0, 8)}。`);
       await loadWorkspace(targetSlug);
       setTab("studio");
     } catch (e) {
@@ -165,7 +164,7 @@ export function App() {
     setBusy(true);
     try {
       const r = await api.batchApproveP2(activeNs, activeCsId);
-      setStatusBanner(`已一键批量确认 ${r.approved_count} 项 P2 高置信度映射。`);
+      setStatusBanner(`已批量确认 ${r.approved_count} 项 P2 高置信度映射。`);
       await refreshChangeset(activeCsId);
     } finally {
       setBusy(false);
@@ -178,9 +177,9 @@ export function App() {
     try {
       const res = await api.publishChangeset(activeNs, activeCsId, true);
       setStatusBanner(
-        `本体发布成功（v${String(res.published_version)}）：发布 ${String(res.classes_published)} 个类、${String(
+        `本体 v${String(res.published_version)} 已发布：${String(res.classes_published)} 个类、${String(
           res.relations_published
-        )} 条关系，W3C pyoxigraph 校验通过=${String(res.w3c_valid)}。`
+        )} 条关系，W3C 校验${res.w3c_valid ? "通过" : "发现问题"}。`
       );
       await loadWorkspace(activeNs);
     } finally {
@@ -204,117 +203,170 @@ export function App() {
     return csDetail.items.find((i) => i.id === selectedItemId) || null;
   }, [csDetail, selectedItemId]);
 
+  const p2Pending = csDetail?.agenda.buckets.p2_batch?.pending ?? 0;
+  const isPublished = csDetail?.changeset.status === "published";
+
+  const driftEvents = (drift?.drifts as Array<Record<string, unknown>> | undefined) || [];
+  const driftHasChanges = Boolean(drift?.has_drift) || driftEvents.length > 0;
+
   return (
     <div className="studio-shell">
+      {/* Quiet 3-Zone Top Header */}
       <header className="topbar">
-        <div className="brand">
-          <span className="brand-mark">OP</span>
-          <span>onto-pulse</span>
-          <span style={{ fontSize: 12, fontWeight: 500, color: "#64748b" }}>
-            Co-Curation Studio
-          </span>
+        <div className="topbar-left">
+          <div className="brand">
+            <span className="brand-mark">OP</span>
+            <span>onto-pulse</span>
+          </div>
+          <span className="topbar-sep">/</span>
+          <div className="ns-picker">
+            {namespaces.length > 0 && (
+              <select
+                className="ns-select"
+                aria-label="切换工作空间"
+                value={activeNs}
+                onChange={(e) => setActiveNs(e.target.value)}
+              >
+                {namespaces.map((ns) => (
+                  <option key={ns.id} value={ns.slug}>
+                    {ns.name}
+                  </option>
+                ))}
+              </select>
+            )}
+            <button
+              className="btn btn-ghost btn-icon"
+              disabled={busy}
+              onClick={handleCreateNamespace}
+              title="新建工作空间"
+              aria-label="新建工作空间"
+            >
+              <Plus size={16} strokeWidth={1.5} />
+            </button>
+          </div>
         </div>
 
-        <nav className="nav-tabs" aria-label="Primary Workspace Views">
+        <nav className="nav-tabs" aria-label="主工作区导航">
           <button
             className={`nav-tab ${tab === "studio" ? "active" : ""}`}
             onClick={() => setTab("studio")}
           >
-            <Layers size={14} /> 协同审阅工作台
+            <Layers size={16} strokeWidth={1.5} />
+            <span>审阅工作台</span>
           </button>
           <button
             className={`nav-tab ${tab === "sources" ? "active" : ""}`}
             onClick={() => setTab("sources")}
           >
-            <Database size={14} /> 数据源 ({sources.length})
+            <Database size={16} strokeWidth={1.5} />
+            <span>数据源</span>
+            <span className="nav-tab-count">{sources.length}</span>
           </button>
           <button
             className={`nav-tab ${tab === "playground" ? "active" : ""}`}
             onClick={() => setTab("playground")}
           >
-            <Search size={14} /> 三层检索与 SQL
+            <Search size={16} strokeWidth={1.5} />
+            <span>检索与 SQL</span>
           </button>
           <button
             className={`nav-tab ${tab === "governance" ? "active" : ""}`}
             onClick={() => setTab("governance")}
           >
-            <FileCode2 size={14} /> 治理 · MCP · 设置
+            <SlidersHorizontal size={16} strokeWidth={1.5} />
+            <span>治理与设置</span>
           </button>
         </nav>
 
+        {/* Contextual Single Primary Action */}
         <div className="topbar-actions">
-          {namespaces.length > 0 && (
-            <select
-              className="ns-select"
-              value={activeNs}
-              onChange={(e) => setActiveNs(e.target.value)}
-            >
-              {namespaces.map((ns) => (
-                <option key={ns.id} value={ns.slug}>
-                  {ns.name} ({ns.slug})
-                </option>
-              ))}
-            </select>
+          {tab === "studio" && csDetail && (
+            isPublished ? (
+              <span className="tag tag-positive">
+                <span className="status-dot positive" /> 已发布
+              </span>
+            ) : (
+              <button className="btn btn-primary" disabled={busy} onClick={handlePublish}>
+                发布本体
+              </button>
+            )
           )}
-          <button className="btn btn-sm" disabled={busy} onClick={handleCreateNamespace}>
-            <Plus size={13} /> 新建空间
-          </button>
-          <button className="btn btn-primary" disabled={busy} onClick={handleBootstrapDemo}>
-            <Sparkles size={14} /> 一键加载 OMS 示例
-          </button>
+          {tab === "sources" && (
+            <button
+              className="btn btn-primary"
+              disabled={busy || !activeNs}
+              onClick={() => setShowAddSource(true)}
+            >
+              <Plus size={15} strokeWidth={1.5} /> 添加数据源
+            </button>
+          )}
+          {activeNs && (
+            <button
+              className="btn btn-ghost btn-icon"
+              disabled={busy}
+              onClick={() => void loadWorkspace(activeNs)}
+              title="刷新工作区"
+              aria-label="刷新工作区"
+            >
+              <RefreshCw size={15} strokeWidth={1.5} />
+            </button>
+          )}
         </div>
       </header>
 
       {statusBanner && (
-        <div
-          style={{
-            padding: "7px 20px",
-            background: "#eff6ff",
-            borderBottom: "1px solid #bfdbfe",
-            fontSize: 12.5,
-            color: "#1e3a8a",
-            display: "flex",
-            justifyContent: "space-between",
-          }}
-        >
-          <span>{statusBanner}</span>
+        <div className="status-strip">
+          <div className="status-strip-text">
+            <span className="status-dot accent" />
+            <span>{statusBanner}</span>
+          </div>
           <button
-            style={{ border: "none", background: "transparent", cursor: "pointer", color: "#1d4ed8" }}
+            className="btn btn-ghost btn-icon"
             onClick={() => setStatusBanner("")}
+            aria-label="关闭通知"
           >
-            关闭
+            <X size={14} strokeWidth={1.5} />
           </button>
         </div>
       )}
 
+      {/* ================================================================
+          Tab 1: Co-Curation Studio Workbench
+          ================================================================ */}
       {tab === "studio" && (
         <div className="studio-body">
           {!csDetail ? (
             <div className="page-scroll">
               <div className="empty-state">
-                <h1>开启有据可循的 Agent 本体挖掘与协同确认</h1>
+                <h1>开始跨源本体挖掘与协同确认</h1>
                 <p>
-                  点击下方按钮，系统将自动接入内置的 OMS 示例（DuckDB 订单湖仓 + Python/SQL
-                  代码库 + PRD 业务文档），完成零拷贝扫描、跨源冲突检测与多 Agent 建模，并生成可交互问答审阅的
-                  Changeset。
+                  接入你的关系型数据库、分析湖仓、代码库、业务文档或 API / MCP，
+                  也可以一键加载内置 OMS 示例体验完整的冲突检测、实时探查与发布闭环。
                 </p>
-                <button className="btn btn-primary" disabled={busy} onClick={handleBootstrapDemo}>
-                  <Sparkles size={15} /> 立即运行 OMS 全流程演示
-                </button>
+                <div style={{ display: "flex", justifyContent: "center", gap: 10 }}>
+                  <button className="btn btn-primary" disabled={busy} onClick={handleBootstrapDemo}>
+                    加载 OMS 示例并挖掘
+                  </button>
+                  {activeNs && (
+                    <button className="btn" disabled={busy} onClick={() => setShowAddSource(true)}>
+                      <Plus size={15} strokeWidth={1.5} /> 添加数据源
+                    </button>
+                  )}
+                </div>
               </div>
             </div>
           ) : (
             <>
-              {/* Left Triage Rail */}
+              {/* Left Agenda Rail */}
               <aside className="left-rail">
-                <div className="rail-section">
-                  <div className="rail-heading">
-                    <span>Changeset 提案</span>
-                    <GitBranch size={12} />
+                <div className="rail-top">
+                  <div className="rail-top-row">
+                    <span>审阅提案 (Changeset)</span>
+                    <span className="tabular">{changesets.length} 个</span>
                   </div>
                   <select
                     className="ns-select"
-                    style={{ width: "100%" }}
+                    style={{ width: "100%", maxWidth: "none" }}
                     value={activeCsId}
                     onChange={async (e) => {
                       setActiveCsId(e.target.value);
@@ -323,62 +375,84 @@ export function App() {
                   >
                     {changesets.map((cs) => (
                       <option key={cs.id} value={cs.id}>
-                        {cs.title} [{cs.status}]
+                        {cs.title.replace(/^本体挖掘提案[:：]\s*/, "")}
                       </option>
                     ))}
                   </select>
                 </div>
 
-                {(["p0_conflict", "p1_core", "p2_batch"] as const).map((bucket) => {
-                  const bucketItems = csDetail.items.filter((i) => i.triage_bucket === bucket);
-                  if (bucketItems.length === 0) return null;
-                  const label =
-                    bucket === "p0_conflict"
-                      ? "P0 跨源冲突与歧义"
-                      : bucket === "p1_core"
-                      ? "P1 核心本体与规则"
-                      : "P2 高置信度批过";
-                  return (
-                    <div key={bucket} className="rail-section">
-                      <div className="rail-heading">
-                        <span>{label}</span>
-                        <span>{bucketItems.length}</span>
+                <div className="rail-scroll">
+                  {(["p0_conflict", "p1_core", "p2_batch"] as const).map((bucket) => {
+                    const bucketItems = csDetail.items.filter((i) => i.triage_bucket === bucket);
+                    if (bucketItems.length === 0) return null;
+                    const label =
+                      bucket === "p0_conflict"
+                        ? "P0 跨源冲突"
+                        : bucket === "p1_core"
+                        ? "P1 核心实体与规则"
+                        : "P2 常规映射";
+                    return (
+                      <div key={bucket} className="rail-group">
+                        <div className="rail-group-title">
+                          <span>{label}</span>
+                          <span className="mono tabular">{bucketItems.length}</span>
+                        </div>
+                        {bucketItems.map((it) => {
+                          const title = String(
+                            it.payload_json.name || it.payload_json.title || it.entity_kind
+                          );
+                          const isDone = it.decision_status !== "pending";
+                          const dotClass = isDone
+                            ? "positive"
+                            : bucket === "p0_conflict"
+                            ? "negative"
+                            : "warning";
+                          return (
+                            <button
+                              key={it.id}
+                              className={`triage-item ${selectedItemId === it.id ? "selected" : ""}`}
+                              onClick={() => setSelectedItemId(it.id)}
+                              title={title}
+                            >
+                              <span
+                                className={`status-dot ${dotClass}`}
+                                style={{ marginTop: 6 }}
+                              />
+                              <div className="triage-item-body">
+                                <div className="triage-title">{title}</div>
+                                <div className="triage-meta">
+                                  <span>{it.entity_kind}</span>
+                                  <span>·</span>
+                                  <span>{it.domain_tag}</span>
+                                  <span className="triage-conf">
+                                    {Math.round((it.decision_dossier?.confidence ?? 0.8) * 100)}%
+                                  </span>
+                                </div>
+                              </div>
+                            </button>
+                          );
+                        })}
                       </div>
-                      {bucketItems.map((it) => {
-                        const title = String(it.payload_json.name || it.payload_json.title || it.entity_kind);
-                        const done = it.decision_status !== "pending";
-                        return (
-                          <button
-                            key={it.id}
-                            className={`triage-item ${selectedItemId === it.id ? "selected" : ""}`}
-                            onClick={() => setSelectedItemId(it.id)}
-                          >
-                            <div className="triage-title">
-                              <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                                {title}
-                              </span>
-                              {done ? (
-                                <CheckCircle2 size={13} color="#047857" />
-                              ) : bucket === "p0_conflict" ? (
-                                <AlertTriangle size={13} color="#b91c1c" />
-                              ) : null}
-                            </div>
-                            <div className="triage-meta">
-                              <span>{it.entity_kind}</span>
-                              <span>·</span>
-                              <span>{it.domain_tag}</span>
-                              <span>·</span>
-                              <span>{Math.round((it.decision_dossier?.confidence ?? 0.8) * 100)}%</span>
-                            </div>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  );
-                })}
+                    );
+                  })}
+                </div>
+
+                {p2Pending > 0 && (
+                  <div className="rail-footer">
+                    <button
+                      className="btn"
+                      style={{ width: "100%" }}
+                      disabled={busy}
+                      onClick={handleBatchApproveP2}
+                    >
+                      <CheckCheck size={15} strokeWidth={1.5} />
+                      <span>批量确认 P2（{p2Pending}）</span>
+                    </button>
+                  </div>
+                )}
               </aside>
 
-              {/* Center Interactive ReactFlow Canvas + Evidence Dossier Drawer */}
+              {/* Center Interactive Canvas + Decision Dossier */}
               <main className="center-stage">
                 <OntologyGraphCanvas
                   items={csDetail.items}
@@ -388,34 +462,29 @@ export function App() {
 
                 {selectedItem && (
                   <section className="dossier-drawer">
-                    <div
-                      style={{
-                        display: "flex",
-                        alignItems: "center",
-                        justifyContent: "space-between",
-                        marginBottom: 10,
-                      }}
-                    >
-                      <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                        <strong style={{ fontSize: 14 }}>
-                          Decision Dossier ·{" "}
+                    <div className="dossier-header">
+                      <div className="dossier-title-group">
+                        <span className="dossier-title">
                           {String(selectedItem.payload_json.name || selectedItem.payload_json.title)}
-                        </strong>
-                        <span className="badge badge-blue">{selectedItem.entity_kind}</span>
+                        </span>
+                        <span className="tag mono">{selectedItem.entity_kind}</span>
                         <span
-                          className={`badge ${
+                          className={`tag ${
                             selectedItem.decision_status === "approved" ||
                             selectedItem.decision_status === "amended"
-                              ? "badge-approved"
-                              : "badge-p1"
+                              ? "tag-positive"
+                              : selectedItem.decision_status === "rejected"
+                              ? "tag-negative"
+                              : "tag-warning"
                           }`}
                         >
                           {selectedItem.decision_status}
                         </span>
                       </div>
-                      <div style={{ display: "flex", gap: 6 }}>
+
+                      <div style={{ display: "flex", gap: 6, flexShrink: 0 }}>
                         <button
-                          className="btn btn-sm btn-emerald"
+                          className="btn btn-sm btn-primary"
                           disabled={busy}
                           onClick={() => handleItemDecision(selectedItem.id, "approved")}
                         >
@@ -433,22 +502,23 @@ export function App() {
 
                     <div className="dossier-grid">
                       <div>
-                        <div style={{ fontSize: 12.5, color: "#334155", marginBottom: 8 }}>
+                        <div className="dossier-block">
                           <strong>建模依据：</strong>
                           {selectedItem.decision_dossier?.rationale}
                         </div>
+
                         {(selectedItem.decision_dossier?.open_questions?.length ?? 0) > 0 && (
-                          <div style={{ fontSize: 12, color: "#b91c1c", marginBottom: 8 }}>
-                            <strong>待人类确认：</strong>
-                            {selectedItem.decision_dossier.open_questions.join("；")}
+                          <div className="dossier-alert">
+                            待确认：{selectedItem.decision_dossier.open_questions.join("；")}
                           </div>
                         )}
+
                         {(selectedItem.decision_dossier?.alternatives_rejected?.length ?? 0) > 0 && (
-                          <div style={{ fontSize: 12, color: "#475569" }}>
-                            <strong>已放弃备选方案：</strong>
+                          <div className="dossier-block" style={{ marginBottom: 0 }}>
+                            <strong>已排除备选方案：</strong>
                             {selectedItem.decision_dossier.alternatives_rejected.map((alt, i) => (
-                              <div key={i}>
-                                · {alt.option}（原因：{alt.reason}）
+                              <div key={i} style={{ marginTop: 2 }}>
+                                · {alt.option}（{alt.reason}）
                               </div>
                             ))}
                           </div>
@@ -456,54 +526,60 @@ export function App() {
                       </div>
 
                       <div>
-                        <div style={{ fontSize: 11, fontWeight: 600, color: "#64748b", marginBottom: 6 }}>
-                          硬证据锚点（DB / Code AST / Document）
+                        <div className="field-label" style={{ marginBottom: 8 }}>
+                          证据锚点（{selectedItem.decision_dossier?.evidences?.length ?? 0}）
                         </div>
-                        {(selectedItem.decision_dossier?.evidences || []).map((ev, i) => (
-                          <div key={i} className="evidence-card">
-                            <div style={{ display: "flex", justifyContent: "space-between", gap: 6 }}>
-                              <span className="badge badge-p2">{ev.type}</span>
-                              <span className="evidence-anchor">{ev.ref}</span>
+                        <div className="evidence-list">
+                          {(selectedItem.decision_dossier?.evidences || []).map((ev, i) => (
+                            <div key={i} className="evidence-card">
+                              <div className="evidence-card-top">
+                                <span className="tag mono">{ev.type}</span>
+                                <span className="evidence-anchor" title={ev.ref}>
+                                  {ev.ref}
+                                </span>
+                              </div>
+                              <div style={{ color: "var(--ink-secondary)" }}>{ev.summary}</div>
                             </div>
-                            <div style={{ marginTop: 4, color: "#334155" }}>{ev.summary}</div>
-                          </div>
-                        ))}
+                          ))}
+                        </div>
                       </div>
                     </div>
                   </section>
                 )}
               </main>
 
-              {/* Right Docked Co-pilot Panel */}
+              {/* Right Docked Co-pilot */}
               <CopilotPanel
                 detail={csDetail}
                 selectedItem={selectedItem}
                 busy={busy}
                 onSendChat={handleSendChat}
-                onBatchApproveP2={handleBatchApproveP2}
-                onPublish={handlePublish}
               />
             </>
           )}
         </div>
       )}
 
+      {/* ================================================================
+          Tab 2: Data Sources (Keep Data In Place)
+          ================================================================ */}
       {tab === "sources" && (
         <div className="page-scroll">
-          <div className="card">
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12 }}>
-              <h2 style={{ margin: 0 }}>已连接零拷贝数据源（Keep Data In Place）</h2>
+          <div className="page-container">
+            <div className="page-header">
+              <div>
+                <h1 className="page-title">数据源连接</h1>
+                <p className="page-subtitle">
+                  Keep Data In Place · 零数据搬运，支持关系型数据库、湖仓、代码库、文档、REST API 与外部 MCP
+                </p>
+              </div>
               <div style={{ display: "flex", gap: 8 }}>
-                <button
-                  className="btn btn-sm"
-                  disabled={busy || !activeNs}
-                  onClick={() => setShowAddSource(true)}
-                >
-                  <Plus size={13} /> 添加数据源 (DB / Git / 文档 / API / MCP)
+                <button className="btn" disabled={busy} onClick={handleBootstrapDemo}>
+                  加载 OMS 示例
                 </button>
                 <button
-                  className="btn btn-primary btn-sm"
-                  disabled={busy || !activeNs}
+                  className="btn btn-primary"
+                  disabled={busy || !activeNs || sources.length === 0}
                   onClick={async () => {
                     setBusy(true);
                     try {
@@ -515,56 +591,112 @@ export function App() {
                     }
                   }}
                 >
-                  <Sparkles size={13} /> 触发全源本体挖掘
+                  <Play size={14} strokeWidth={1.5} /> 运行本体挖掘
                 </button>
               </div>
             </div>
-            <table className="table-clean">
-              <thead>
-                <tr>
-                  <th>名称</th>
-                  <th>类型</th>
-                  <th>说明</th>
-                  <th>状态</th>
-                  <th>操作</th>
-                </tr>
-              </thead>
-              <tbody>
-                {sources.map((s) => (
-                  <tr key={s.id}>
-                    <td><strong>{s.name}</strong></td>
-                    <td><span className="badge badge-blue">{s.kind}</span></td>
-                    <td>{s.description}</td>
-                    <td><span className="badge badge-approved">{s.sync_status}</span></td>
-                    <td>
-                      <button
-                        className="btn btn-sm"
-                        disabled={busy}
-                        onClick={async () => {
-                          setBusy(true);
-                          try {
-                            await api.scanSource(activeNs, s.id);
-                            await loadWorkspace(activeNs);
-                          } finally {
-                            setBusy(false);
-                          }
-                        }}
-                      >
-                        <RefreshCw size={12} /> 增量扫描
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
 
-          {drift && (
-            <div className="card">
-              <h2>上游数据与代码漂移监测（Drift Detection）</h2>
-              <pre className="code-block">{JSON.stringify(drift, null, 2)}</pre>
+            <div className="card" style={{ padding: 0, overflow: "hidden" }}>
+              {sources.length === 0 ? (
+                <div style={{ padding: "36px 24px", textAlign: "center", color: "var(--ink-muted)" }}>
+                  尚未连接数据源，点击右上角「添加数据源」接入你的数据库、代码库、文档或 API。
+                </div>
+              ) : (
+                <table className="table-clean">
+                  <thead>
+                    <tr>
+                      <th>名称</th>
+                      <th>类型</th>
+                      <th>说明</th>
+                      <th>状态</th>
+                      <th style={{ textAlign: "right" }}>操作</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {sources.map((s) => (
+                      <tr key={s.id}>
+                        <td style={{ fontWeight: 500 }}>{s.name}</td>
+                        <td>
+                          <span className="tag mono">{s.kind}</span>
+                        </td>
+                        <td style={{ color: "var(--ink-secondary)" }}>{s.description || "-"}</td>
+                        <td>
+                          <span
+                            className={`tag ${
+                              s.sync_status === "ready"
+                                ? "tag-positive"
+                                : s.sync_status === "failed"
+                                ? "tag-negative"
+                                : ""
+                            }`}
+                          >
+                            <span
+                              className={`status-dot ${
+                                s.sync_status === "ready"
+                                  ? "positive"
+                                  : s.sync_status === "failed"
+                                  ? "negative"
+                                  : "neutral"
+                              }`}
+                            />
+                            {s.sync_status}
+                          </span>
+                        </td>
+                        <td style={{ textAlign: "right" }}>
+                          <button
+                            className="btn btn-sm"
+                            disabled={busy}
+                            onClick={async () => {
+                              setBusy(true);
+                              try {
+                                await api.scanSource(activeNs, s.id);
+                                await loadWorkspace(activeNs);
+                                setStatusBanner(`数据源 ${s.name} 增量扫描完成。`);
+                              } finally {
+                                setBusy(false);
+                              }
+                            }}
+                          >
+                            <RefreshCw size={13} strokeWidth={1.5} /> 增量扫描
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
             </div>
-          )}
+
+            {drift && (
+              <>
+                <div className="stat-row">
+                  <div className="stat-card">
+                    <div className="stat-label">上游漂移状态</div>
+                    <div className="stat-value" style={{ fontSize: 18 }}>
+                      {driftHasChanges ? "检测到变更" : "结构一致"}
+                    </div>
+                  </div>
+                  <div className="stat-card">
+                    <div className="stat-label">已接入数据源</div>
+                    <div className="stat-value">{sources.length}</div>
+                  </div>
+                  <div className="stat-card">
+                    <div className="stat-label">漂移条目</div>
+                    <div className="stat-value">{driftEvents.length}</div>
+                  </div>
+                </div>
+
+                {driftEvents.length > 0 && (
+                  <div className="card">
+                    <div className="card-header">
+                      <h2 className="card-title">漂移详情</h2>
+                    </div>
+                    <pre className="code-block">{JSON.stringify(drift, null, 2)}</pre>
+                  </div>
+                )}
+              </>
+            )}
+          </div>
         </div>
       )}
 
@@ -585,7 +717,7 @@ export function App() {
           namespaceSlug={activeNs}
           onClose={() => setShowAddSource(false)}
           onCreated={async () => {
-            setStatusBanner("数据源已添加并完成零拷贝扫描！");
+            setStatusBanner("数据源已添加并完成零拷贝扫描。");
             await loadWorkspace(activeNs);
           }}
         />
