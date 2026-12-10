@@ -9,7 +9,16 @@ from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import text
 
 from ontopulse import __version__
-from ontopulse.api import jobs, namespaces, ontologies, sources
+from ontopulse.api import (
+    curation,
+    governance,
+    jobs,
+    mining,
+    namespaces,
+    ontologies,
+    retrieval,
+    sources,
+)
 from ontopulse.core.database import dispose_engine, get_engine
 from ontopulse.core.logging import configure_logging
 
@@ -25,7 +34,10 @@ def create_app() -> FastAPI:
     app = FastAPI(
         title="onto-pulse API",
         version=__version__,
-        description="Local-first open-source enterprise ontology graph platform with evidence-backed Agent mining.",
+        description=(
+            "Local-first open-source enterprise ontology graph platform with evidence-backed "
+            "Agent mining, Human-Agent Co-Curation, 3-Tier MCP retrieval, and AST SQL Firewall."
+        ),
         lifespan=lifespan,
     )
 
@@ -47,6 +59,10 @@ def create_app() -> FastAPI:
     app.include_router(namespaces.router)
     app.include_router(sources.router)
     app.include_router(ontologies.router)
+    app.include_router(mining.router)
+    app.include_router(curation.router)
+    app.include_router(retrieval.router)
+    app.include_router(governance.router)
     app.include_router(jobs.router)
     return app
 

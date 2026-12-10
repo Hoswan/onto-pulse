@@ -1,14 +1,19 @@
 """Domain models package."""
 
 from ontopulse.models.orm import (
+    AgentTrace,
     BackgroundJob,
     BusinessRule,
     Changeset,
     ChangesetItem,
     CrossSourceConflict,
+    CurationMessage,
     DataSource,
     DocumentChunk,
+    EvalRun,
+    EvalScenario,
     GovernedMetric,
+    GrantProfile,
     GroundingLink,
     Namespace,
     Ontology,
@@ -19,14 +24,19 @@ from ontopulse.models.orm import (
 )
 
 __all__ = [
+    "AgentTrace",
     "BackgroundJob",
     "BusinessRule",
     "Changeset",
     "ChangesetItem",
     "CrossSourceConflict",
+    "CurationMessage",
     "DataSource",
     "DocumentChunk",
+    "EvalRun",
+    "EvalScenario",
     "GovernedMetric",
+    "GrantProfile",
     "GroundingLink",
     "Namespace",
     "Ontology",

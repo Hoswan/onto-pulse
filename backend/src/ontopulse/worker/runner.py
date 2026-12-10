@@ -54,6 +54,27 @@ async def process_one_job(worker_id: str) -> bool:
                 job.status = JobStatus.COMPLETED
                 job.progress_stage = "completed"
                 job.progress_pct = 100
+            elif job_type == JobType.ONTOLOGY_MINE:
+                from ontopulse.mining.orchestrator import run_ontology_mining
+
+                job.progress_stage = "mining_ontology"
+                job.progress_pct = 35
+                await session.flush()
+
+                raw_source_ids = payload.get("source_ids")
+                source_ids = [uuid.UUID(str(s)) for s in raw_source_ids] if raw_source_ids else None
+                cs = await run_ontology_mining(
+                    session,
+                    namespace_id=job.namespace_id,
+                    ontology_slug=str(payload.get("ontology_slug", "enterprise-domain")),
+                    ontology_name=str(payload.get("ontology_name", "Enterprise Domain Ontology")),
+                    source_ids=source_ids,
+                    prompt=str(payload.get("prompt", "")),
+                )
+                job.result_json = {"changeset_id": str(cs.id), "summary": cs.summary_json}
+                job.status = JobStatus.COMPLETED
+                job.progress_stage = "completed"
+                job.progress_pct = 100
             else:
                 raise NotImplementedError(f"Job type '{job_type}' handler not yet registered")
 

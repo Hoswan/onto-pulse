@@ -1,0 +1,266 @@
+"""Standard MCP Server exposing onto-pulse's 5 enterprise tools via stdio & HTTP JSON-RPC.
+
+Tools exposed:
+1. onto_search       - Semantic & domain search over published ontology classes & groundings
+2. onto_traverse     - Multi-hop relationship traversal with JOIN hints
+3. onto_retrieve     - 3-Tier deterministic retrieval (Metrics -> Ontology SQL -> GraphRAG)
+4. onto_execute_sql  - Firewall-guarded zero-copy federated DuckDB read-only SQL
+5. onto_report_trace - Self-learning feedback loop trace submission
+"""
+
+from __future__ import annotations
+
+import json
+from typing import Any
+
+from mcp.server import MCPServer
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from ontopulse.core.database import get_session_factory
+from ontopulse.core.security import sha256_text
+from ontopulse.evaluation.trace_miner import record_agent_trace
+from ontopulse.models.orm import GrantProfile, Namespace
+from ontopulse.retrieval.engine import agentic_retrieve, search_ontology, traverse_ontology
+from ontopulse.retrieval.federated_sql import execute_federated_sql
+
+MCP_TOOL_SPECS: list[dict[str, Any]] = [
+    {
+        "name": "onto_search",
+        "description": "Search published enterprise ontology classes, properties, enums, and grounding anchors.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "namespace_slug": {"type": "string"},
+                "query": {"type": "string"},
+                "domain_tag": {"type": "string"},
+                "limit": {"type": "integer", "default": 10},
+            },
+            "required": ["namespace_slug", "query"],
+        },
+    },
+    {
+        "name": "onto_traverse",
+        "description": "Traverse multi-hop ontology relationships starting from an entity class.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "namespace_slug": {"type": "string"},
+                "start_class_name": {"type": "string"},
+                "max_hops": {"type": "integer", "default": 2},
+            },
+            "required": ["namespace_slug", "start_class_name"],
+        },
+    },
+    {
+        "name": "onto_retrieve",
+        "description": "3-Tier grounded enterprise context retrieval (Tier 1 Governed Metrics -> Tier 2 Ontology SQL -> Tier 3 GraphRAG) with citations.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "namespace_slug": {"type": "string"},
+                "question": {"type": "string"},
+                "grant_api_key": {"type": "string"},
+            },
+            "required": ["namespace_slug", "question"],
+        },
+    },
+    {
+        "name": "onto_execute_sql",
+        "description": "Execute read-only federated SQL across connected enterprise data sources protected by AST SQL Firewall.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "namespace_slug": {"type": "string"},
+                "sql": {"type": "string"},
+                "grant_api_key": {"type": "string"},
+                "max_rows": {"type": "integer", "default": 100},
+            },
+            "required": ["namespace_slug", "sql"],
+        },
+    },
+    {
+        "name": "onto_report_trace",
+        "description": "Report an agent execution trace and optional human correction to feed the onto-pulse self-learning feedback loop.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "namespace_slug": {"type": "string"},
+                "question": {"type": "string"},
+                "answer": {"type": "string"},
+                "sql_executed": {"type": "string"},
+                "feedback_signal": {"type": "string", "default": "neutral"},
+                "correction_note": {"type": "string"},
+                "agent_name": {"type": "string", "default": "mcp-client"},
+                "session_id": {"type": "string"},
+            },
+            "required": ["namespace_slug", "question"],
+        },
+    },
+]
+
+
+async def _resolve_ns_and_grant(
+    session: AsyncSession,
+    namespace_slug: str,
+    grant_api_key: str | None = None,
+) -> tuple[Namespace, GrantProfile | None]:
+    ns = await session.scalar(select(Namespace).where(Namespace.slug == namespace_slug))
+    if ns is None:
+        raise ValueError(f"Namespace '{namespace_slug}' not found")
+    grant: GrantProfile | None = None
+    if grant_api_key:
+        key_hash = sha256_text(grant_api_key)
+        grant = await session.scalar(
+            select(GrantProfile).where(
+                GrantProfile.namespace_id == ns.id,
+                GrantProfile.api_key_hash == key_hash,
+                GrantProfile.is_active.is_(True),
+            )
+        )
+        if grant is None:
+            raise PermissionError("Invalid or inactive grant_api_key for this namespace")
+    return ns, grant
+
+
+async def dispatch_mcp_tool(
+    session: AsyncSession,
+    tool_name: str,
+    arguments: dict[str, Any],
+) -> dict[str, Any]:
+    """Execute one of the 5 onto-pulse MCP tools inside a transactional AsyncSession."""
+    ns_slug = str(arguments.get("namespace_slug", ""))
+    grant_key = arguments.get("grant_api_key")
+    ns, grant = await _resolve_ns_and_grant(session, ns_slug, grant_key)
+
+    if tool_name == "onto_search":
+        return await search_ontology(
+            session,
+            ns.id,
+            query=str(arguments.get("query", "")),
+            domain_tag=arguments.get("domain_tag"),
+            limit=int(arguments.get("limit", 10)),
+        )
+    if tool_name == "onto_traverse":
+        return await traverse_ontology(
+            session,
+            ns.id,
+            start_class_name=str(arguments["start_class_name"]),
+            max_hops=int(arguments.get("max_hops", 2)),
+        )
+    if tool_name == "onto_retrieve":
+        return await agentic_retrieve(
+            session,
+            ns.id,
+            question=str(arguments["question"]),
+            grant=grant,
+        )
+    if tool_name == "onto_execute_sql":
+        return await execute_federated_sql(
+            session,
+            ns.id,
+            sql=str(arguments["sql"]),
+            grant=grant,
+            max_rows=int(arguments.get("max_rows", 100)),
+        )
+    if tool_name == "onto_report_trace":
+        tr = await record_agent_trace(
+            session,
+            ns.id,
+            question=str(arguments["question"]),
+            answer=str(arguments.get("answer", "")),
+            sql_executed=arguments.get("sql_executed"),
+            feedback_signal=str(arguments.get("feedback_signal", "neutral")),
+            correction_note=str(arguments.get("correction_note", "")),
+            agent_name=str(arguments.get("agent_name", "mcp-client")),
+            session_id=str(arguments.get("session_id", "")),
+        )
+        return {"ok": True, "trace_id": str(tr.id)}
+
+    raise ValueError(f"Unknown MCP tool: {tool_name}")
+
+
+def create_mcp_server() -> MCPServer:
+    """Create a standard MCPServer instance for stdio / Claude Code / Cursor integration."""
+    mcp = MCPServer("onto-pulse")
+
+    async def _run_with_session(tool_name: str, args: dict[str, Any]) -> str:
+        factory = get_session_factory()
+        async with factory() as session:
+            result = await dispatch_mcp_tool(session, tool_name, args)
+            await session.commit()
+            return json.dumps(result, ensure_ascii=False, default=str)
+
+    @mcp.tool()
+    async def onto_search(
+        namespace_slug: str, query: str, domain_tag: str | None = None, limit: int = 10
+    ) -> str:
+        """Search published enterprise ontology classes, properties, and groundings."""
+        return await _run_with_session(
+            "onto_search",
+            {"namespace_slug": namespace_slug, "query": query, "domain_tag": domain_tag, "limit": limit},
+        )
+
+    @mcp.tool()
+    async def onto_traverse(
+        namespace_slug: str, start_class_name: str, max_hops: int = 2
+    ) -> str:
+        """Traverse multi-hop ontology relationships starting from a business class."""
+        return await _run_with_session(
+            "onto_traverse",
+            {"namespace_slug": namespace_slug, "start_class_name": start_class_name, "max_hops": max_hops},
+        )
+
+    @mcp.tool()
+    async def onto_retrieve(
+        namespace_slug: str, question: str, grant_api_key: str | None = None
+    ) -> str:
+        """3-Tier grounded context retrieval (Metrics -> Ontology SQL -> GraphRAG) with citations."""
+        return await _run_with_session(
+            "onto_retrieve",
+            {"namespace_slug": namespace_slug, "question": question, "grant_api_key": grant_api_key},
+        )
+
+    @mcp.tool()
+    async def onto_execute_sql(
+        namespace_slug: str, sql: str, grant_api_key: str | None = None, max_rows: int = 100
+    ) -> str:
+        """Execute AST-firewall-guarded read-only federated SQL over connected data sources."""
+        return await _run_with_session(
+            "onto_execute_sql",
+            {"namespace_slug": namespace_slug, "sql": sql, "grant_api_key": grant_api_key, "max_rows": max_rows},
+        )
+
+    @mcp.tool()
+    async def onto_report_trace(
+        namespace_slug: str,
+        question: str,
+        answer: str = "",
+        sql_executed: str | None = None,
+        feedback_signal: str = "neutral",
+        correction_note: str = "",
+        agent_name: str = "mcp-client",
+        session_id: str = "",
+    ) -> str:
+        """Submit an agent trace & correction into onto-pulse's self-learning feedback loop."""
+        return await _run_with_session(
+            "onto_report_trace",
+            {
+                "namespace_slug": namespace_slug,
+                "question": question,
+                "answer": answer,
+                "sql_executed": sql_executed,
+                "feedback_signal": feedback_signal,
+                "correction_note": correction_note,
+                "agent_name": agent_name,
+                "session_id": session_id,
+            },
+        )
+
+    return mcp
+
+
+def run_mcp_stdio() -> None:
+    """CLI entrypoint for `ontopulse-mcp` stdio transport."""
+    server = create_mcp_server()
+    server.run(transport="stdio")

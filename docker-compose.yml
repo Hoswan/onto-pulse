@@ -59,5 +59,16 @@ services:
       - ./examples:/workspace/examples:ro
     restart: unless-stopped
 
+  web:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: ontopulse-studio
+    depends_on:
+      - api
+    ports:
+      - "${WEB_PORT:-5173}:80"
+    restart: unless-stopped
+
 volumes:
   ontopulse_pgdata:

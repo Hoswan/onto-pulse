@@ -1,7 +1,8 @@
-.PHONY: up-db down-db migrate api worker test lint typecheck setup
+.PHONY: up-db down-db migrate api worker mcp web test lint typecheck setup
 
 setup:
 	cd backend && uv sync --all-extras
+	cd frontend && pnpm install
 
 up-db:
 	docker compose up -d postgres
@@ -18,6 +19,12 @@ api:
 worker:
 	cd backend && uv run ontopulse-worker
 
+mcp:
+	cd backend && uv run ontopulse-mcp
+
+web:
+	cd frontend && pnpm dev
+
 test:
 	cd backend && uv run pytest -v
 
@@ -26,3 +33,4 @@ lint:
 
 typecheck:
 	cd backend && uv run pyright src
+	cd frontend && pnpm build

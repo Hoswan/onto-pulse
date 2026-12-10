@@ -147,3 +147,17 @@ class JobStatus(StrEnum):
     COMPLETED = "completed"
     FAILED = "failed"
     CANCELLED = "cancelled"
+
+
+class PersonaRole(StrEnum):
+    ADMIN = "admin"
+    DATA_ENGINEER = "data_engineer"
+    STEWARD = "steward"
+    CONSUMER = "consumer"
+
+
+class FeedbackSignal(StrEnum):
+    POSITIVE = "positive"
+    NEGATIVE = "negative"
+    CORRECTION = "correction"
+    NEUTRAL = "neutral"

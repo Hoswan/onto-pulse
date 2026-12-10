@@ -545,6 +545,134 @@ class ChangesetItem(Base):
     changeset: Mapped["Changeset"] = relationship(back_populates="items")
 
 
+# ---------------------------------------------------------------------------
+# Co-Curation Sessions, Security Grant Profiles, Traces & Evaluations
+# ---------------------------------------------------------------------------
+
+
+class CurationMessage(Base):
+    """Persisted Human-Agent Co-Curation Q&A turn linked to a Changeset."""
+
+    __tablename__ = "curation_messages"
+    __table_args__ = (Index("ix_curation_msg_cs_created", "changeset_id", "created_at"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    namespace_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("namespaces.id", ondelete="CASCADE"), nullable=False
+    )
+    changeset_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("changesets.id", ondelete="CASCADE"), nullable=False
+    )
+    focus_item_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("changeset_items.id", ondelete="SET NULL"), nullable=True
+    )
+    role: Mapped[str] = mapped_column(String(16), nullable=False)  # "user" | "assistant" | "system"
+    content: Mapped[str] = mapped_column(Text, nullable=False)
+    evidences_json: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, default=list, nullable=False)
+    probe_results_json: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, default=list, nullable=False)
+    applied_patches_json: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, default=list, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+
+class GrantProfile(Base):
+    """Namespace-scoped RBAC & SQL Firewall / Document ACL security grant profile."""
+
+    __tablename__ = "grant_profiles"
+    __table_args__ = (UniqueConstraint("namespace_id", "name", name="uq_grant_ns_name"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    namespace_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("namespaces.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    name: Mapped[str] = mapped_column(String(128), nullable=False)
+    role: Mapped[str] = mapped_column(String(32), default="consumer", nullable=False)
+    # SHA-256 hash of optional scoped API key (plaintext returned once on creation)
+    api_key_hash: Mapped[str | None] = mapped_column(String(64), unique=True, nullable=True)
+    # Empty list means unrestricted tables; non-empty list enforces strict table allowlist
+    table_allowlist: Mapped[list[str]] = mapped_column(JSONB, default=list, nullable=False)
+    # Column denylist e.g. ["dim_customers.phone", "email"] blocks projection & SELECT *
+    column_denylist: Mapped[list[str]] = mapped_column(JSONB, default=list, nullable=False)
+    doc_acl_tags: Mapped[list[str]] = mapped_column(JSONB, default=list, nullable=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+
+class AgentTrace(Base):
+    """Captured agent interaction trace feeding the self-learning feedback loop."""
+
+    __tablename__ = "agent_traces"
+    __table_args__ = (Index("ix_traces_ns_analyzed", "namespace_id", "analyzed", "created_at"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    namespace_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("namespaces.id", ondelete="CASCADE"), nullable=False
+    )
+    session_id: Mapped[str] = mapped_column(String(128), default="", nullable=False)
+    agent_name: Mapped[str] = mapped_column(String(128), default="external-agent", nullable=False)
+    question: Mapped[str] = mapped_column(Text, nullable=False)
+    tier_used: Mapped[str] = mapped_column(String(32), default="", nullable=False)
+    sql_executed: Mapped[str | None] = mapped_column(Text, nullable=True)
+    tools_called: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, default=list, nullable=False)
+    retrieved_entities: Mapped[list[str]] = mapped_column(JSONB, default=list, nullable=False)
+    answer: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    feedback_signal: Mapped[str] = mapped_column(String(32), default="neutral", nullable=False)
+    correction_note: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    analyzed: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+
+class EvalScenario(Base):
+    """Assertion-based evaluation scenario for regression testing an ontology."""
+
+    __tablename__ = "eval_scenarios"
+    __table_args__ = (UniqueConstraint("namespace_id", "name", name="uq_eval_scenario_ns_name"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    namespace_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("namespaces.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    name: Mapped[str] = mapped_column(String(128), nullable=False)
+    question: Mapped[str] = mapped_column(Text, nullable=False)
+    expected_tier: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    # e.g. [{"type": "contains", "value": "Fulfillment"}, {"type": "cites_anchor", "value": "t_ord_sub"}]
+    assertions_json: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, default=list, nullable=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+
+class EvalRun(Base):
+    """Recorded evaluation run comparing ontology retrieval quality against a baseline."""
+
+    __tablename__ = "eval_runs"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    namespace_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("namespaces.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    changeset_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("changesets.id", ondelete="SET NULL"), nullable=True
+    )
+    baseline_run_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("eval_runs.id", ondelete="SET NULL"), nullable=True
+    )
+    total_scenarios: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    passed_scenarios: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    score: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
+    delta_score: Mapped[float | None] = mapped_column(Float, nullable=True)
+    results_json: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, default=list, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+
 class BackgroundJob(Base):
     """PostgreSQL SKIP LOCKED durable asynchronous job queue (zero Redis/broker required)."""
 
