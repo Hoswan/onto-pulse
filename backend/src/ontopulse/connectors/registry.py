@@ -6,7 +6,9 @@ from ontopulse.connectors.base import BaseConnector
 from ontopulse.connectors.codebase import CodebaseConnector
 from ontopulse.connectors.documents import DocumentConnector
 from ontopulse.connectors.duckdb_connector import DuckDbConnector
+from ontopulse.connectors.mcp_source import McpSourceConnector
 from ontopulse.connectors.rdbms import RdbmsConnector
+from ontopulse.connectors.rest_api import RestApiConnector
 from ontopulse.models.enums import DataSourceKind
 
 
@@ -25,4 +27,8 @@ def build_connector(
         return DocumentConnector(config=config, scope_filter=scope_filter)
     if ds_kind == DataSourceKind.CODEBASE:
         return CodebaseConnector(config=config, scope_filter=scope_filter)
+    if ds_kind == DataSourceKind.REST_API:
+        return RestApiConnector(config=config, scope_filter=scope_filter)
+    if ds_kind == DataSourceKind.MCP_SERVER:
+        return McpSourceConnector(config=config, scope_filter=scope_filter)
     raise ValueError(f"No connector registered for kind: {kind}")

@@ -30,6 +30,12 @@ class Settings(BaseSettings):
     # Security & credential encryption
     secret_key: str = "dev-secret-key-change-in-production-32chars"
     encryption_key: str = ""
+    # Optional control-plane auth token (when non-empty, requires X-Admin-Token or Bearer token)
+    admin_token: str = ""
+    redact_pii_for_llm: bool = True
+
+    # Persistent local cache directory (for shallow Git repo clones & uploaded docs)
+    data_dir: str = "/tmp/ontopulse_data"
 
     # LLM / Embedding configuration (model-agnostic OpenAI-compatible)
     llm_base_url: str = "https://api.openai.com/v1"

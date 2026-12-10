@@ -1,5 +1,6 @@
 """Retrieval (Search, Traverse, 3-Tier Ask, Federated SQL) and HTTP JSON-RPC MCP endpoints."""
 
+import json
 from typing import Any
 
 from fastapi import APIRouter, Depends, Header, HTTPException, status
@@ -141,7 +142,10 @@ async def mcp_jsonrpc_endpoint(
             return {
                 "jsonrpc": "2.0",
                 "id": req.id,
-                "result": {"content": [{"type": "text", "text": str(data)}], "structuredContent": data},
+                "result": {
+                    "content": [{"type": "text", "text": json.dumps(data, ensure_ascii=False, default=str)}],
+                    "structuredContent": data,
+                },
             }
         except PermissionError as exc:
             return {"jsonrpc": "2.0", "id": req.id, "error": {"code": -32003, "message": str(exc)}}

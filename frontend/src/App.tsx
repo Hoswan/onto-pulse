@@ -6,13 +6,15 @@ import {
   FileCode2,
   GitBranch,
   Layers,
-  Play,
+  Plus,
   RefreshCw,
   Search,
   Sparkles,
 } from "lucide-react";
 import { api } from "./api";
+import { AddSourceModal } from "./components/AddSourceModal";
 import { CopilotPanel } from "./components/CopilotPanel";
+import { GovernanceCenter } from "./components/GovernanceCenter";
 import { OntologyGraphCanvas } from "./components/OntologyGraphCanvas";
 import { PlaygroundPanel } from "./components/PlaygroundPanel";
 import type {
@@ -23,7 +25,6 @@ import type {
   EvalRun,
   Namespace,
   OntologyInfo,
-  W3CExport,
 } from "./types";
 
 type ActiveTab = "studio" | "sources" | "playground" | "governance";
@@ -40,10 +41,10 @@ export function App() {
   const [selectedItemId, setSelectedItemId] = useState<string | null>(null);
 
   const [ontologies, setOntologies] = useState<OntologyInfo[]>([]);
-  const [w3cExport, setW3CExport] = useState<W3CExport | null>(null);
   const [evalRuns, setEvalRuns] = useState<EvalRun[]>([]);
   const [drift, setDrift] = useState<Record<string, unknown> | null>(null);
 
+  const [showAddSource, setShowAddSource] = useState(false);
   const [busy, setBusy] = useState(false);
   const [statusBanner, setStatusBanner] = useState<string>("");
 
@@ -102,6 +103,24 @@ export function App() {
     const detail = await api.getChangesetDetail(activeNs, csId);
     setCsDetail(detail);
     setOntologies(await api.listOntologies(activeNs));
+  };
+
+  const handleCreateNamespace = async () => {
+    const rawSlug = window.prompt("输入新工作空间 Slug（小写字母/数字/短横线，如 erp-prod）：");
+    if (!rawSlug || !rawSlug.trim()) return;
+    const slug = rawSlug.trim().toLowerCase().replace(/[^a-z0-9_-]/g, "-");
+    const name = window.prompt("输入工作空间显示名称：", slug) || slug;
+    setBusy(true);
+    try {
+      await api.createNamespace(slug, name);
+      await loadNamespaces();
+      setActiveNs(slug);
+      setStatusBanner(`工作空间 ${name} (${slug}) 已创建，并自动初始化 3 套内置系统本体。`);
+    } catch (e) {
+      setStatusBanner(`创建失败：${String(e)}`);
+    } finally {
+      setBusy(false);
+    }
   };
 
   const handleBootstrapDemo = async () => {
@@ -180,27 +199,6 @@ export function App() {
     }
   };
 
-  const handleExportW3C = async (ontoSlug: string) => {
-    if (!activeNs) return;
-    setBusy(true);
-    try {
-      setW3CExport(await api.exportW3C(activeNs, ontoSlug));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleRunEval = async () => {
-    if (!activeNs) return;
-    setBusy(true);
-    try {
-      await api.runEvaluation(activeNs);
-      setEvalRuns(await api.listEvalRuns(activeNs));
-    } finally {
-      setBusy(false);
-    }
-  };
-
   const selectedItem: ChangesetItem | null = useMemo(() => {
     if (!csDetail || !selectedItemId) return null;
     return csDetail.items.find((i) => i.id === selectedItemId) || null;
@@ -240,7 +238,7 @@ export function App() {
             className={`nav-tab ${tab === "governance" ? "active" : ""}`}
             onClick={() => setTab("governance")}
           >
-            <FileCode2 size={14} /> W3C 标准与测评
+            <FileCode2 size={14} /> 治理 · MCP · 设置
           </button>
         </nav>
 
@@ -258,8 +256,11 @@ export function App() {
               ))}
             </select>
           )}
+          <button className="btn btn-sm" disabled={busy} onClick={handleCreateNamespace}>
+            <Plus size={13} /> 新建空间
+          </button>
           <button className="btn btn-primary" disabled={busy} onClick={handleBootstrapDemo}>
-            <Sparkles size={14} /> 一键加载 OMS 示例并挖掘
+            <Sparkles size={14} /> 一键加载 OMS 示例
           </button>
         </div>
       </header>
@@ -491,23 +492,32 @@ export function App() {
         <div className="page-scroll">
           <div className="card">
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12 }}>
-              <h2 style={{ margin: 0 }}>已连接零拷贝数据源</h2>
-              <button
-                className="btn btn-primary btn-sm"
-                disabled={busy || !activeNs}
-                onClick={async () => {
-                  setBusy(true);
-                  try {
-                    await api.runMining(activeNs);
-                    await loadWorkspace(activeNs);
-                    setTab("studio");
-                  } finally {
-                    setBusy(false);
-                  }
-                }}
-              >
-                <Sparkles size={13} /> 重新触发全源本体挖掘
-              </button>
+              <h2 style={{ margin: 0 }}>已连接零拷贝数据源（Keep Data In Place）</h2>
+              <div style={{ display: "flex", gap: 8 }}>
+                <button
+                  className="btn btn-sm"
+                  disabled={busy || !activeNs}
+                  onClick={() => setShowAddSource(true)}
+                >
+                  <Plus size={13} /> 添加数据源 (DB / Git / 文档 / API / MCP)
+                </button>
+                <button
+                  className="btn btn-primary btn-sm"
+                  disabled={busy || !activeNs}
+                  onClick={async () => {
+                    setBusy(true);
+                    try {
+                      await api.runMining(activeNs);
+                      await loadWorkspace(activeNs);
+                      setTab("studio");
+                    } finally {
+                      setBusy(false);
+                    }
+                  }}
+                >
+                  <Sparkles size={13} /> 触发全源本体挖掘
+                </button>
+              </div>
             </div>
             <table className="table-clean">
               <thead>
@@ -560,114 +570,25 @@ export function App() {
 
       {tab === "playground" && activeNs && <PlaygroundPanel namespaceSlug={activeNs} />}
 
-      {tab === "governance" && (
-        <div className="page-scroll">
-          <div className="card">
-            <h2>已发布本体 & W3C 标准导出（OWL 2 Turtle / R2RML / SHACL）</h2>
-            <table className="table-clean">
-              <thead>
-                <tr>
-                  <th>Slug</th>
-                  <th>名称</th>
-                  <th>类型</th>
-                  <th>状态</th>
-                  <th>版本</th>
-                  <th>导出</th>
-                </tr>
-              </thead>
-              <tbody>
-                {ontologies.map((o) => (
-                  <tr key={o.id}>
-                    <td style={{ fontFamily: "var(--font-mono)" }}>{o.slug}</td>
-                    <td>{o.name}</td>
-                    <td><span className="badge badge-p2">{o.kind}</span></td>
-                    <td>
-                      <span className={`badge ${o.status === "published" ? "badge-approved" : "badge-p1"}`}>
-                        {o.status}
-                      </span>
-                    </td>
-                    <td>v{o.version}</td>
-                    <td>
-                      <button className="btn btn-sm" onClick={() => handleExportW3C(o.slug)}>
-                        导出 W3C Turtle / R2RML
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-            {w3cExport && (
-              <div style={{ marginTop: 14 }}>
-                <div style={{ marginBottom: 8, fontSize: 13 }}>
-                  <strong>pyoxigraph 语法校验：</strong>{" "}
-                  {w3cExport.validation.valid ? "✅ 通过" : "❌ 发现错误"}
-                </div>
-                <pre className="code-block">{w3cExport.owl_turtle}</pre>
-                {w3cExport.r2rml_turtle.includes("TriplesMap") && (
-                  <>
-                    <h3 style={{ fontSize: 13, marginTop: 12 }}>R2RML 虚拟知识图谱映射</h3>
-                    <pre className="code-block">{w3cExport.r2rml_turtle}</pre>
-                  </>
-                )}
-              </div>
-            )}
-          </div>
+      {tab === "governance" && activeNs && (
+        <GovernanceCenter
+          namespaceSlug={activeNs}
+          ontologies={ontologies}
+          evalRuns={evalRuns}
+          onRefresh={() => loadWorkspace(activeNs)}
+          onBanner={setStatusBanner}
+        />
+      )}
 
-          <div className="card">
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12 }}>
-              <h2 style={{ margin: 0 }}>断言式质量回归测评（Evaluation Gate）</h2>
-              <div style={{ display: "flex", gap: 8 }}>
-                <button
-                  className="btn btn-sm"
-                  disabled={busy || !activeNs}
-                  onClick={async () => {
-                    setBusy(true);
-                    try {
-                      const res = await api.mineTraces(activeNs);
-                      setStatusBanner(`Trace 反馈挖掘结果: ${JSON.stringify(res)}`);
-                      await loadWorkspace(activeNs);
-                    } finally {
-                      setBusy(false);
-                    }
-                  }}
-                >
-                  运行 Trace 自学习挖掘
-                </button>
-                <button className="btn btn-primary btn-sm" disabled={busy || !activeNs} onClick={handleRunEval}>
-                  <Play size={13} /> 运行回归测评
-                </button>
-              </div>
-            </div>
-            {evalRuns.length === 0 ? (
-              <p style={{ fontSize: 13, color: "#64748b" }}>暂无测评记录，点击「运行回归测评」建立基线。</p>
-            ) : (
-              <table className="table-clean">
-                <thead>
-                  <tr>
-                    <th>时间</th>
-                    <th>通过 / 总场景</th>
-                    <th>得分</th>
-                    <th>较基线变化 (Delta)</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {evalRuns.map((r) => (
-                    <tr key={r.id}>
-                      <td>{new Date(r.created_at).toLocaleString()}</td>
-                      <td>
-                        {r.passed_scenarios} / {r.total_scenarios}
-                      </td>
-                      <td>
-                        <span className="badge badge-approved">{Math.round(r.score * 100)}%</span>
-                      </td>
-                      <td>{r.delta_score === null ? "Baseline" : `${r.delta_score >= 0 ? "+" : ""}${Math.round(r.delta_score * 100)}%`}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            )}
-          </div>
-        </div>
+      {showAddSource && activeNs && (
+        <AddSourceModal
+          namespaceSlug={activeNs}
+          onClose={() => setShowAddSource(false)}
+          onCreated={async () => {
+            setStatusBanner("数据源已添加并完成零拷贝扫描！");
+            await loadWorkspace(activeNs);
+          }}
+        />
       )}
     </div>
   );

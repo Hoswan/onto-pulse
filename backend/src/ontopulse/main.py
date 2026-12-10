@@ -18,7 +18,9 @@ from ontopulse.api import (
     ontologies,
     retrieval,
     sources,
+    system,
 )
+from ontopulse.core.auth import OptionalAdminTokenMiddleware
 from ontopulse.core.database import dispose_engine, get_engine
 from ontopulse.core.logging import configure_logging
 
@@ -41,6 +43,7 @@ def create_app() -> FastAPI:
         lifespan=lifespan,
     )
 
+    app.add_middleware(OptionalAdminTokenMiddleware)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=["*"],
@@ -56,6 +59,7 @@ def create_app() -> FastAPI:
             await conn.execute(text("SELECT 1"))
         return {"status": "ok", "version": __version__}
 
+    app.include_router(system.router)
     app.include_router(namespaces.router)
     app.include_router(sources.router)
     app.include_router(ontologies.router)

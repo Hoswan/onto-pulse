@@ -47,6 +47,16 @@ def _tokenize(text: str) -> set[str]:
     return tokens
 
 
+def _cosine_sim(a: list[float] | Any, b: list[float] | Any) -> float:
+    try:
+        dot = sum(float(x) * float(y) for x, y in zip(a, b, strict=False))
+        na = sum(float(x) * float(x) for x in a) ** 0.5
+        nb = sum(float(y) * float(y) for y in b) ** 0.5
+        return (dot / (na * nb)) if (na > 0 and nb > 0) else 0.0
+    except Exception:
+        return 0.0
+
+
 # ---------------------------------------------------------------------------
 # Low-Level Primitives: Search & Multi-Hop Traverse (Published Only)
 # ---------------------------------------------------------------------------
@@ -59,9 +69,17 @@ async def search_ontology(
     domain_tag: str | None = None,
     limit: int = 10,
 ) -> dict[str, Any]:
-    """Search PUBLISHED ontology classes, rules, and governed metrics with provenance."""
+    """Hybrid search (lexical CJK bigrams + pgvector cosine when configured) over PUBLISHED classes."""
     q_tokens = _tokenize(query)
     q_low = query.lower().strip()
+
+    query_vec: list[float] | None = None
+    if q_low:
+        llm = get_llm_client()
+        if llm.is_configured:
+            vecs = await llm.embed_texts([query])
+            if vecs:
+                query_vec = vecs[0]
 
     stmt = (
         select(OntologyClass)
@@ -93,6 +111,10 @@ async def search_ontology(
         if q_tokens:
             overlap = len(q_tokens & _tokenize(hay))
             score += overlap * 1.2
+        if query_vec is not None and cls.embedding is not None:
+            sim = _cosine_sim(query_vec, cls.embedding)
+            if sim > 0.35:
+                score += sim * 4.0
         if score > 0 or not q_low:
             scored.append((score, cls))
 
@@ -129,6 +151,8 @@ async def search_ontology(
             groundings_by_cls.setdefault(g.target_id, []).append(
                 {
                     "link_type": g.link_type,
+                    "asset_id": str(g.asset_id),
+                    "data_source_id": str(a.data_source_id) if a else "",
                     "anchor": a.source_anchor if a else "",
                     "mapping_spec": g.mapping_spec,
                 }
@@ -271,7 +295,13 @@ async def agentic_retrieve(
     question: str,
     grant: GrantProfile | None = None,
 ) -> dict[str, Any]:
-    """Resolve a natural-language question through Tier 1 -> Tier 2 -> Tier 3 with full citations."""
+    """Resolve a natural-language question through Tier 1 -> Tier 2 (SQL/API/MCP) -> Tier 3 with citations."""
+    import asyncio
+
+    from ontopulse.connectors.registry import build_connector
+    from ontopulse.core.security import decrypt_config
+    from ontopulse.models.orm import DataSource
+
     t0 = time.monotonic()
     q_low = question.lower().strip()
     q_tokens = _tokenize(question)
@@ -338,16 +368,76 @@ async def agentic_retrieve(
             }
 
     # =========================================================================
-    # TIER 2: Ontology-Guided Structured Query (Mapped Classes Only + Firewall)
+    # TIER 2: Keep-Data-In-Place Ontology Federation (SQL / REST API / External MCP)
     # =========================================================================
     wants_structured_agg = any(
-        k in q_low for k in ("多少", "总数", "数量", "统计", "分布", "count", "sum", "total", "list", "列出", "明细", "哪些")
+        k in q_low for k in ("多少", "总数", "数量", "统计", "分布", "count", "sum", "total", "list", "列出", "明细", "哪些", "查询", "获取", "get")
     )
     search_res = await search_ontology(session, namespace_id, question, limit=5)
     mapped_entities = [e for e in search_res["entities"] if e["is_mapped"]]
 
     if wants_structured_agg and mapped_entities:
         top_entity = mapped_entities[0]
+
+        # 2A. Federated REST API Dispatch (Keep Data In Place)
+        api_grounding = next(
+            (g for g in top_entity["groundings"] if g["link_type"] == GroundingLinkType.API_ENDPOINT),
+            None,
+        )
+        if api_grounding and api_grounding.get("data_source_id"):
+            src = await session.get(DataSource, uuid.UUID(str(api_grounding["data_source_id"])))
+            if src is not None:
+                connector = build_connector(src.kind, decrypt_config(src.encrypted_config), src.scope_filter_json)
+                path_str = str(api_grounding["mapping_spec"].get("path", ""))
+                if path_str and "{" not in path_str:
+                    probe_res = await asyncio.to_thread(connector.probe, "call_get", {"path": path_str})
+                    if probe_res.ok:
+                        return {
+                            "tier": "tier2_federated_api",
+                            "llm_calls": 0,
+                            "latency_ms": int((time.monotonic() - t0) * 1000),
+                            "answer": f"[Tier 2 联邦 REST API 直连] 基于本体类 **{top_entity['name']}** 实时调用 `{path_str}`：`{str(probe_res.data)[:500]}`",
+                            "data": probe_res.data,
+                            "citations": [
+                                {
+                                    "type": "api_endpoint",
+                                    "ref": probe_res.source_anchor or api_grounding["anchor"],
+                                    "summary": f"{top_entity['name']} -> GET {path_str}",
+                                }
+                            ],
+                        }
+
+        # 2B. Federated External MCP Server Dispatch (Keep Data In Place)
+        mcp_grounding = next(
+            (g for g in top_entity["groundings"] if g["link_type"] == GroundingLinkType.MCP_TOOL),
+            None,
+        )
+        if mcp_grounding and mcp_grounding.get("data_source_id"):
+            src = await session.get(DataSource, uuid.UUID(str(mcp_grounding["data_source_id"])))
+            if src is not None:
+                connector = build_connector(src.kind, decrypt_config(src.encrypted_config), src.scope_filter_json)
+                t_name = str(mcp_grounding["mapping_spec"].get("tool_name", ""))
+                if t_name:
+                    probe_res = await asyncio.to_thread(
+                        connector.probe, "call_tool", {"tool_name": t_name, "arguments": {}}
+                    )
+                    if probe_res.ok:
+                        return {
+                            "tier": "tier2_federated_mcp",
+                            "llm_calls": 0,
+                            "latency_ms": int((time.monotonic() - t0) * 1000),
+                            "answer": f"[Tier 2 联邦 MCP 直连] 基于本体类 **{top_entity['name']}** 实时调用上游 MCP 工具 `{t_name}`：`{str(probe_res.data)[:500]}`",
+                            "data": probe_res.data,
+                            "citations": [
+                                {
+                                    "type": "mcp_tool",
+                                    "ref": probe_res.source_anchor or mcp_grounding["anchor"],
+                                    "summary": f"{top_entity['name']} -> MCP {t_name}",
+                                }
+                            ],
+                        }
+
+        # 2C. Federated SQL Dispatch (PostgreSQL / MySQL / DuckDB / SQLite)
         tbl_grounding = next(
             (g for g in top_entity["groundings"] if g["link_type"] == GroundingLinkType.R2RML_TABLE),
             None,

@@ -163,12 +163,16 @@ async def publish_changeset(
                 )
                 groundings_published += 1
 
-        # Upsert Class Table/Code Groundings & enforce server-derived is_mapped trust boundary
-        has_r2rml_table = False
+        # Upsert Class Table/API/MCP/Code Groundings & enforce server-derived is_mapped trust boundary
+        has_query_binding = False
         for g_spec in p.get("groundings") or []:
             l_type = str(g_spec.get("link_type", GroundingLinkType.R2RML_TABLE))
-            if l_type == GroundingLinkType.R2RML_TABLE:
-                has_r2rml_table = True
+            if l_type in (
+                GroundingLinkType.R2RML_TABLE,
+                GroundingLinkType.API_ENDPOINT,
+                GroundingLinkType.MCP_TOOL,
+            ):
+                has_query_binding = True
             session.add(
                 GroundingLink(
                     namespace_id=cs.namespace_id,
@@ -184,11 +188,25 @@ async def publish_changeset(
             )
             groundings_published += 1
 
-        cls.is_mapped = cls.is_mapped or has_r2rml_table
+        cls.is_mapped = cls.is_mapped or has_query_binding
         it.entity_id = cls.id
         classes_published += 1
 
     await session.flush()
+
+    # Populate pgvector embeddings on published ontology classes when an embedding provider is configured
+    if class_by_name:
+        from ontopulse.core.llm import get_llm_client
+
+        llm = get_llm_client()
+        if llm.is_configured:
+            cls_list = list(class_by_name.values())
+            vecs = await llm.embed_texts(
+                [f"{c.name} {c.display_name} ({c.domain_tag}): {c.description}" for c in cls_list]
+            )
+            if vecs:
+                for c_obj, vec in zip(cls_list, vecs, strict=True):
+                    c_obj.embedding = vec
 
     # Pass 2: Publish Relations & BusinessRules
     for it in actionable:

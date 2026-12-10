@@ -36,6 +36,14 @@ export const api = {
     ),
 
   listSources: (slug: string) => req<DataSource[]>(`/namespaces/${slug}/sources`),
+  testSourceConfig: (
+    slug: string,
+    body: { kind: DataSource["kind"]; config: Record<string, unknown> }
+  ) =>
+    req<{ ok: boolean; message: string; details: Record<string, unknown> }>(
+      `/namespaces/${slug}/sources/test-config`,
+      { method: "POST", body: JSON.stringify(body) }
+    ),
   createSource: (
     slug: string,
     body: { name: string; kind: DataSource["kind"]; description: string; config: Record<string, unknown> }
@@ -44,6 +52,18 @@ export const api = {
       method: "POST",
       body: JSON.stringify(body),
     }),
+  uploadDocs: async (slug: string, name: string, description: string, files: FileList) => {
+    const form = new FormData();
+    form.append("name", name);
+    form.append("description", description);
+    Array.from(files).forEach((f) => form.append("files", f));
+    const res = await fetch(`${BASE}/namespaces/${slug}/sources/upload-docs`, {
+      method: "POST",
+      body: form,
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}: ${await res.text()}`);
+    return (await res.json()) as Record<string, unknown>;
+  },
   scanSource: (slug: string, sourceId: string) =>
     req<Record<string, unknown>>(`/namespaces/${slug}/sources/${sourceId}/scan`, {
       method: "POST",
@@ -88,6 +108,14 @@ export const api = {
   listOntologies: (slug: string) => req<OntologyInfo[]>(`/namespaces/${slug}/ontologies`),
   exportW3C: (slug: string, ontoSlug: string) =>
     req<W3CExport>(`/namespaces/${slug}/ontologies/${ontoSlug}/export/w3c`),
+  importW3C: (
+    slug: string,
+    body: { slug: string; name: string; turtle_content: string; publish_immediately: boolean }
+  ) =>
+    req<Record<string, unknown>>(`/namespaces/${slug}/ontologies/import/w3c`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
 
   askRetrieve: (slug: string, question: string) =>
     req<Record<string, unknown>>(`/namespaces/${slug}/retrieve/ask`, {
@@ -101,6 +129,37 @@ export const api = {
     }),
 
   listMetrics: (slug: string) => req<Array<Record<string, unknown>>>(`/namespaces/${slug}/metrics`),
+  createMetric: (
+    slug: string,
+    body: {
+      name: string;
+      synonyms: string[];
+      description: string;
+      sql_expression: string;
+      unit: string;
+    }
+  ) =>
+    req<Record<string, unknown>>(`/namespaces/${slug}/metrics`, {
+      method: "POST",
+      body: JSON.stringify({ ...body, sql_dialect: "duckdb", publish: true }),
+    }),
+
+  listGrants: (slug: string) => req<Array<Record<string, unknown>>>(`/namespaces/${slug}/grants`),
+  createGrant: (
+    slug: string,
+    body: {
+      name: string;
+      role: string;
+      table_allowlist: string[];
+      column_denylist: string[];
+      doc_acl_tags: string[];
+    }
+  ) =>
+    req<Record<string, unknown>>(`/namespaces/${slug}/grants`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+
   listEvalRuns: (slug: string) => req<EvalRun[]>(`/namespaces/${slug}/evaluations/runs`),
   runEvaluation: (slug: string) =>
     req<EvalRun>(`/namespaces/${slug}/evaluations/runs`, {
@@ -109,4 +168,18 @@ export const api = {
     }),
   mineTraces: (slug: string) =>
     req<Record<string, unknown>>(`/namespaces/${slug}/traces/mine`, { method: "POST" }),
+
+  getLlmSettings: () => req<Record<string, unknown>>("/system/llm"),
+  updateLlmSettings: (body: {
+    llm_base_url?: string;
+    llm_api_key?: string;
+    llm_model?: string;
+    embedding_model?: string;
+  }) =>
+    req<Record<string, unknown>>("/system/llm", {
+      method: "PUT",
+      body: JSON.stringify(body),
+    }),
+  testLlmSettings: () =>
+    req<{ ok: boolean; message: string }>("/system/llm/test", { method: "POST" }),
 };

@@ -10,6 +10,8 @@ class DataSourceKind(StrEnum):
     DUCKDB = "duckdb"
     DOCUMENTS = "documents"
     CODEBASE = "codebase"
+    REST_API = "rest_api"
+    MCP_SERVER = "mcp_server"
 
 
 class SyncStatus(StrEnum):
@@ -38,6 +40,9 @@ class AssetKind(StrEnum):
     SQL_MODEL = "sql_model"
     SERVICE_RULE = "service_rule"
     API_CONTRACT = "api_contract"
+    # Federated Non-Storage Sources (Keep Data In Place)
+    API_ENDPOINT = "api_endpoint"
+    MCP_TOOL = "mcp_tool"
 
 
 class OntologyKind(StrEnum):
@@ -83,6 +88,8 @@ class GroundingLinkType(StrEnum):
     CODE_SQL = "code_sql"
     DOC_DEFINITION = "doc_definition"
     IMPLICIT_FK = "implicit_fk"
+    API_ENDPOINT = "api_endpoint"
+    MCP_TOOL = "mcp_tool"
 
 
 class ConflictType(StrEnum):

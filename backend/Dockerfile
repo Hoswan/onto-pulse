@@ -10,13 +10,16 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 COPY --from=ghcr.io/astral-sh/uv:latest /uv /usr/local/bin/uv
 
-COPY pyproject.toml ./
+COPY pyproject.toml uv.lock ./
 COPY src ./src
 COPY alembic.ini ./
 COPY migrations ./migrations
+COPY docker-entrypoint.sh ./
+RUN chmod +x /app/docker-entrypoint.sh
 
-RUN uv sync --no-dev
+RUN uv sync --no-dev --frozen
 
 EXPOSE 8000
 
-CMD ["uv", "run", "uvicorn", "ontopulse.main:app", "--host", "0.0.0.0", "--port", "8000"]
+ENTRYPOINT ["/app/docker-entrypoint.sh"]
+CMD ["uv", "run", "--no-sync", "uvicorn", "ontopulse.main:app", "--host", "0.0.0.0", "--port", "8000"]

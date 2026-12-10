@@ -1,4 +1,14 @@
-"""Zero-copy DuckDB federated read-only SQL executor protected by SQLGlot AST Firewall."""
+"""Keep-Data-In-Place Federated Read-Only SQL Executor (PostgreSQL, MySQL, DuckDB, SQLite).
+
+Architecture:
+1. Every SQL query MUST pass the SQLGlot AST Read-Only Firewall (table allowlist,
+   column denylist, SELECT-only, SELECT * guard, bounded LIMIT).
+2. Single-source pushdown: if all referenced tables reside on one registered PostgreSQL
+   or MySQL source, execute directly via a read-only transaction with statement_timeout
+   (zero data movement, works in air-gapped intranets without external extension downloads).
+3. Cross-source / DuckDB / Lake / SQLite federation: attach all sources into an ephemeral
+   read-only DuckDB engine (including DuckDB postgres/mysql extensions when available).
+"""
 
 from __future__ import annotations
 
@@ -9,14 +19,65 @@ from pathlib import Path
 from typing import Any
 
 import duckdb
-from sqlalchemy import select
+from sqlalchemy import create_engine, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ontopulse.connectors.duckdb_connector import SUPPORTED_LAKE_EXTS, _quote_duck
+from ontopulse.connectors.rdbms import RdbmsConnector
+from ontopulse.core.config import get_settings
 from ontopulse.core.security import decrypt_config
-from ontopulse.models.enums import DataSourceKind
-from ontopulse.models.orm import DataSource, GrantProfile
+from ontopulse.models.enums import AssetKind, DataSourceKind
+from ontopulse.models.orm import DataSource, GrantProfile, PhysicalAsset
 from ontopulse.retrieval.sql_firewall import validate_sql_firewall
+
+
+def _run_direct_rdbms_readonly_sync(
+    kind: DataSourceKind,
+    cfg: dict[str, Any],
+    sanitized_sql: str,
+) -> tuple[list[str], list[dict[str, Any]]]:
+    """Execute read-only SELECT directly against PostgreSQL or MySQL without copying data."""
+    conn_helper = RdbmsConnector(kind=kind, config=cfg)
+    settings = get_settings()
+    connect_args: dict[str, Any] = {}
+    if kind == DataSourceKind.POSTGRES:
+        connect_args["options"] = f"-c statement_timeout={settings.query_timeout_seconds * 1000}"
+    elif kind == DataSourceKind.MYSQL:
+        connect_args["read_timeout"] = settings.query_timeout_seconds
+
+    engine = create_engine(conn_helper._build_url(), pool_pre_ping=True, connect_args=connect_args)
+    try:
+        with engine.connect() as conn:
+            if kind == DataSourceKind.POSTGRES:
+                conn.execute(text("SET TRANSACTION READ ONLY"))
+            elif kind == DataSourceKind.MYSQL:
+                conn.execute(text("SET SESSION TRANSACTION READ ONLY"))
+            res = conn.execute(text(sanitized_sql))
+            cols = list(res.keys())
+            rows = [dict(r) for r in res.mappings().all()]
+            return cols, rows
+    finally:
+        engine.dispose()
+
+
+def _build_pg_libpq_dsn(cfg: dict[str, Any]) -> str:
+    if url := cfg.get("url"):
+        return str(url).replace("postgresql+psycopg://", "postgresql://").replace("postgresql+asyncpg://", "postgresql://")
+    host = cfg.get("host", "localhost")
+    port = cfg.get("port", 5432)
+    user = cfg.get("username", "")
+    pwd = cfg.get("password", "")
+    db = cfg.get("database", "")
+    return f"dbname={db} user={user} password={pwd} host={host} port={port}"
+
+
+def _build_mysql_dsn(cfg: dict[str, Any]) -> str:
+    host = cfg.get("host", "localhost")
+    port = cfg.get("port", 3306)
+    user = cfg.get("username", "")
+    pwd = cfg.get("password", "")
+    db = cfg.get("database", "")
+    return f"host={host} port={port} user={user} password={pwd} database={db}"
 
 
 def _run_duckdb_federated_sync(
@@ -47,7 +108,11 @@ def _run_duckdb_federated_sync(
                     files = (
                         [target]
                         if target.is_file()
-                        else [p for p in sorted(target.rglob("*")) if p.is_file() and p.suffix.lower() in SUPPORTED_LAKE_EXTS]
+                        else [
+                            p
+                            for p in sorted(target.rglob("*"))
+                            if p.is_file() and p.suffix.lower() in SUPPORTED_LAKE_EXTS
+                        ]
                     )
                     for fpath in files:
                         view_name = fpath.stem.replace("-", "_").replace(" ", "_")
@@ -78,6 +143,47 @@ def _run_duckdb_federated_sync(
                             f"SELECT * FROM {_quote_duck(alias)}.{_quote_duck(tbl)}"
                         )
 
+            elif kind == DataSourceKind.POSTGRES:
+                try:
+                    try:
+                        conn.execute("LOAD postgres;")
+                    except Exception:
+                        conn.execute("INSTALL postgres; LOAD postgres;")
+                    dsn = _build_pg_libpq_dsn(cfg).replace("'", "''")
+                    conn.execute(f"ATTACH '{dsn}' AS {_quote_duck(alias)} (TYPE POSTGRES, READ_ONLY)")
+                    rows = conn.execute(
+                        f"SELECT table_schema, table_name FROM information_schema.tables "
+                        f"WHERE table_catalog = '{alias}' AND table_schema NOT IN ('pg_catalog', 'information_schema')"
+                    ).fetchall()
+                    for sch, tbl in rows:
+                        conn.execute(
+                            f"CREATE OR REPLACE VIEW {_quote_duck(tbl)} AS "
+                            f"SELECT * FROM {_quote_duck(alias)}.{_quote_duck(sch)}.{_quote_duck(tbl)}"
+                        )
+                except Exception:
+                    # Single-source PG pushdown handles offline/air-gapped cases cleanly
+                    pass
+
+            elif kind == DataSourceKind.MYSQL:
+                try:
+                    try:
+                        conn.execute("LOAD mysql;")
+                    except Exception:
+                        conn.execute("INSTALL mysql; LOAD mysql;")
+                    dsn = _build_mysql_dsn(cfg).replace("'", "''")
+                    conn.execute(f"ATTACH '{dsn}' AS {_quote_duck(alias)} (TYPE MYSQL, READ_ONLY)")
+                    rows = conn.execute(
+                        f"SELECT table_schema, table_name FROM information_schema.tables "
+                        f"WHERE table_catalog = '{alias}' AND table_schema NOT IN ('information_schema', 'mysql', 'performance_schema', 'sys')"
+                    ).fetchall()
+                    for sch, tbl in rows:
+                        conn.execute(
+                            f"CREATE OR REPLACE VIEW {_quote_duck(tbl)} AS "
+                            f"SELECT * FROM {_quote_duck(alias)}.{_quote_duck(sch)}.{_quote_duck(tbl)}"
+                        )
+                except Exception:
+                    pass
+
         cur = conn.execute(sanitized_sql)
         cols = [d[0] for d in (cur.description or [])]
         raw_rows = cur.fetchall()
@@ -94,7 +200,7 @@ async def execute_federated_sql(
     grant: GrantProfile | None = None,
     max_rows: int = 200,
 ) -> dict[str, Any]:
-    """Validate SQL through AST Firewall then run zero-copy federated query via DuckDB."""
+    """Validate SQL through AST Firewall then execute Keep-Data-In-Place via Pushdown or DuckDB Federation."""
     verdict = validate_sql_firewall(
         sql,
         table_allowlist=grant.table_allowlist if grant else None,
@@ -121,9 +227,72 @@ async def execute_federated_sql(
             )
         ).all()
     )
-    sources_spec = [(s.name, s.kind, decrypt_config(s.encrypted_config)) for s in sources]
+    source_by_id = {s.id: s for s in sources}
 
+    # Check if all referenced tables map cleanly to a single PostgreSQL or MySQL source -> Direct Read-Only Pushdown
     t0 = time.monotonic()
+    if verdict.tables_referenced and sources:
+        table_assets = list(
+            (
+                await session.scalars(
+                    select(PhysicalAsset).where(
+                        PhysicalAsset.namespace_id == namespace_id,
+                        PhysicalAsset.kind.in_([AssetKind.TABLE, AssetKind.VIEW]),
+                        PhysicalAsset.is_active.is_(True),
+                    )
+                )
+            ).all()
+        )
+        owner_sources: set[uuid.UUID] = set()
+        for t_ref in verdict.tables_referenced:
+            for a in table_assets:
+                if a.name.lower() == t_ref and a.data_source_id in source_by_id:
+                    owner_sources.add(a.data_source_id)
+                    break
+
+        if len(owner_sources) == 1:
+            sole_src = source_by_id[next(iter(owner_sources))]
+            if sole_src.kind in (DataSourceKind.POSTGRES, DataSourceKind.MYSQL):
+                # Re-validate dialect-accurate SQL for target RDBMS
+                dialect = "postgres" if sole_src.kind == DataSourceKind.POSTGRES else "mysql"
+                rdbms_verdict = validate_sql_firewall(
+                    sql,
+                    table_allowlist=grant.table_allowlist if grant else None,
+                    column_denylist=grant.column_denylist if grant else None,
+                    max_rows=max_rows,
+                    dialect=dialect,
+                )
+                if rdbms_verdict.allowed:
+                    try:
+                        cols, rows = await asyncio.to_thread(
+                            _run_direct_rdbms_readonly_sync,
+                            DataSourceKind(sole_src.kind),
+                            decrypt_config(sole_src.encrypted_config),
+                            rdbms_verdict.sanitized_sql,
+                        )
+                        return {
+                            "ok": True,
+                            "blocked_by_firewall": False,
+                            "execution_mode": f"direct_readonly_{dialect}",
+                            "sanitized_sql": rdbms_verdict.sanitized_sql,
+                            "tables_referenced": rdbms_verdict.tables_referenced,
+                            "columns": cols,
+                            "rows": rows,
+                            "row_count": len(rows),
+                            "latency_ms": int((time.monotonic() - t0) * 1000),
+                        }
+                    except Exception as exc:
+                        return {
+                            "ok": False,
+                            "blocked_by_firewall": False,
+                            "execution_mode": f"direct_readonly_{dialect}",
+                            "sanitized_sql": rdbms_verdict.sanitized_sql,
+                            "tables_referenced": rdbms_verdict.tables_referenced,
+                            "error": str(exc),
+                        }
+
+    # Cross-source or DuckDB/SQLite federated query
+    sources_spec = [(s.name, s.kind, decrypt_config(s.encrypted_config)) for s in sources]
     try:
         cols, rows = await asyncio.to_thread(
             _run_duckdb_federated_sync, sources_spec, verdict.sanitized_sql
@@ -131,6 +300,7 @@ async def execute_federated_sql(
         return {
             "ok": True,
             "blocked_by_firewall": False,
+            "execution_mode": "duckdb_federated",
             "sanitized_sql": verdict.sanitized_sql,
             "tables_referenced": verdict.tables_referenced,
             "columns": cols,
@@ -142,6 +312,7 @@ async def execute_federated_sql(
         return {
             "ok": False,
             "blocked_by_firewall": False,
+            "execution_mode": "duckdb_federated",
             "sanitized_sql": verdict.sanitized_sql,
             "tables_referenced": verdict.tables_referenced,
             "error": str(exc),

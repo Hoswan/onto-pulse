@@ -208,13 +208,306 @@ async def _run_live_probes(
     return probes_out
 
 
+COPILOT_TOOLS: list[dict[str, Any]] = [
+    {
+        "type": "function",
+        "function": {
+            "name": "probe_structured_data",
+            "description": "Execute a bounded read-only probe on a connected DB/DuckDB table (sample_rows or value_distribution).",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "table": {"type": "string"},
+                    "action": {"type": "string", "enum": ["sample_rows", "value_distribution"]},
+                    "column": {"type": "string"},
+                    "limit": {"type": "integer", "default": 15},
+                },
+                "required": ["table", "action"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "probe_codebase_or_docs",
+            "description": "Search connected enterprise codebases (grep) or documents (search_text) for evidence.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "target": {"type": "string", "enum": ["codebase", "documents"]},
+                    "query": {"type": "string"},
+                },
+                "required": ["target", "query"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "probe_api_or_mcp",
+            "description": "Invoke a live read-only GET endpoint on a REST API source or a read-only tool on an external MCP source.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "source_name": {"type": "string"},
+                    "action": {"type": "string", "enum": ["call_get", "call_tool"]},
+                    "params": {"type": "object"},
+                },
+                "required": ["source_name", "action", "params"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "mutate_draft_item",
+            "description": "Apply a governed human decision or edit to a ChangesetItem (approve, reject, rename, amend_description, resolve_conflict, merge_into, batch_approve_p2).",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "action": {
+                        "type": "string",
+                        "enum": [
+                            "approve",
+                            "reject",
+                            "rename",
+                            "amend_description",
+                            "resolve_conflict",
+                            "merge_into",
+                            "batch_approve_p2",
+                        ],
+                    },
+                    "item_id": {"type": "string"},
+                    "new_name": {"type": "string"},
+                    "new_description": {"type": "string"},
+                    "authoritative_source": {"type": "string", "enum": ["code", "document", "database"]},
+                    "merge_target_item_id": {"type": "string"},
+                    "rationale": {"type": "string"},
+                },
+                "required": ["action"],
+            },
+        },
+    },
+]
+
+
+async def _run_llm_copilot_loop(
+    session: AsyncSession,
+    cs: Changeset,
+    items: list[ChangesetItem],
+    focus_item: ChangesetItem | None,
+    user_message: str,
+) -> tuple[str | None, list[dict[str, Any]], list[dict[str, Any]]]:
+    """Run multi-step LLM Function Calling loop when an LLM is configured. Returns (reply, probes, patches)."""
+    import json
+
+    llm = get_llm_client()
+    if not llm.is_configured:
+        return None, [], []
+
+    items_by_id = {str(i.id): i for i in items}
+    sources = list(
+        (await session.scalars(select(DataSource).where(DataSource.namespace_id == cs.namespace_id))).all()
+    )
+
+    system_ctx = (
+        "You are onto-pulse's Evidence-Backed Curation Co-pilot. Help the domain expert review and edit "
+        "the Draft Ontology Changeset through grounded Q&A. Always cite concrete source anchors from the "
+        "DecisionDossier. When the user asks to inspect live data/code/docs/API/MCP, call a probe tool. "
+        "When the user gives a modeling decision (approve/reject/rename/merge/resolve conflict), call `mutate_draft_item`."
+    )
+    brief_catalog = [
+        {
+            "id": str(i.id),
+            "kind": i.entity_kind,
+            "bucket": i.triage_bucket,
+            "status": i.decision_status,
+            "title": _item_display_title(i),
+        }
+        for i in items[:30]
+    ]
+    focus_ctx = (
+        {
+            "id": str(focus_item.id),
+            "kind": focus_item.entity_kind,
+            "title": _item_display_title(focus_item),
+            "payload": focus_item.payload_json,
+            "dossier": focus_item.decision_dossier,
+        }
+        if focus_item
+        else None
+    )
+
+    messages: list[dict[str, Any]] = [
+        {"role": "system", "content": system_ctx},
+        {
+            "role": "user",
+            "content": (
+                f"Changeset Items Overview: {json.dumps(brief_catalog, ensure_ascii=False)}\n"
+                f"Currently Focused Item: {json.dumps(focus_ctx, ensure_ascii=False)}\n"
+                f"Connected Sources: {[(s.name, s.kind) for s in sources]}\n\n"
+                f"Expert Message: {user_message}"
+            ),
+        },
+    ]
+
+    probes_collected: list[dict[str, Any]] = []
+    patches_collected: list[dict[str, Any]] = []
+
+    for _step in range(4):
+        msg = await llm.chat_with_tools(messages, tools=COPILOT_TOOLS)
+        if msg is None:
+            return None, probes_collected, patches_collected
+
+        tool_calls = msg.get("tool_calls") or []
+        if not tool_calls:
+            content = str(msg.get("content") or "").strip()
+            return (content or None), probes_collected, patches_collected
+
+        messages.append(msg)
+        for tc in tool_calls:
+            fn = tc.get("function") or {}
+            fn_name = str(fn.get("name") or "")
+            try:
+                args = json.loads(fn.get("arguments") or "{}")
+            except Exception:
+                args = {}
+
+            tool_out: dict[str, Any] = {"ok": False}
+
+            if fn_name == "probe_structured_data":
+                for src in sources:
+                    if src.kind in (DataSourceKind.DUCKDB, DataSourceKind.POSTGRES, DataSourceKind.MYSQL, DataSourceKind.SQLITE):
+                        conn = build_connector(src.kind, decrypt_config(src.encrypted_config), src.scope_filter_json)
+                        res = await asyncio.to_thread(conn.probe, str(args.get("action", "sample_rows")), args)
+                        if res.ok:
+                            rec = {
+                                "source": src.name,
+                                "action": args.get("action"),
+                                "summary": res.summary,
+                                "source_anchor": res.source_anchor,
+                                "data": res.data,
+                            }
+                            probes_collected.append(rec)
+                            tool_out = {"ok": True, **rec}
+                            break
+
+            elif fn_name == "probe_codebase_or_docs":
+                want_kind = DataSourceKind.CODEBASE if args.get("target") == "codebase" else DataSourceKind.DOCUMENTS
+                act = "grep" if want_kind == DataSourceKind.CODEBASE else "search_text"
+                for src in sources:
+                    if src.kind == want_kind:
+                        conn = build_connector(src.kind, decrypt_config(src.encrypted_config), src.scope_filter_json)
+                        res = await asyncio.to_thread(conn.probe, act, {"query": str(args.get("query", "")), "limit": 5})
+                        if res.ok:
+                            rec = {
+                                "source": src.name,
+                                "action": act,
+                                "summary": res.summary,
+                                "source_anchor": res.source_anchor,
+                                "data": res.data,
+                            }
+                            probes_collected.append(rec)
+                            tool_out = {"ok": True, **rec}
+                            break
+
+            elif fn_name == "probe_api_or_mcp":
+                src = next((s for s in sources if s.name == args.get("source_name")), None)
+                if src is not None:
+                    conn = build_connector(src.kind, decrypt_config(src.encrypted_config), src.scope_filter_json)
+                    res = await asyncio.to_thread(conn.probe, str(args.get("action", "")), dict(args.get("params") or {}))
+                    rec = {
+                        "source": src.name,
+                        "action": args.get("action"),
+                        "summary": res.summary,
+                        "source_anchor": res.source_anchor,
+                        "data": res.data,
+                    }
+                    probes_collected.append(rec)
+                    tool_out = {"ok": res.ok, **rec}
+
+            elif fn_name == "mutate_draft_item":
+                m_act = str(args.get("action", ""))
+                rationale = str(args.get("rationale") or user_message)
+                target_it = items_by_id.get(str(args.get("item_id") or "")) or focus_item
+
+                if m_act == "batch_approve_p2":
+                    cnt = 0
+                    for it in items:
+                        if it.triage_bucket == TriageBucket.P2_BATCH and it.decision_status == DecisionStatus.PENDING:
+                            it.decision_status = DecisionStatus.APPROVED
+                            d = dict(it.decision_dossier)
+                            d["human_pinned"] = True
+                            it.decision_dossier = d
+                            cnt += 1
+                    patch = {"action": "batch_approve_p2", "count": cnt, "summary": f"已批量确认 {cnt} 项 P2"}
+                    patches_collected.append(patch)
+                    tool_out = {"ok": True, **patch}
+                elif target_it is not None:
+                    p = dict(target_it.payload_json)
+                    d = dict(target_it.decision_dossier)
+                    d["human_rationale"] = rationale
+                    d["human_pinned"] = True
+
+                    if m_act == "approve":
+                        target_it.decision_status = DecisionStatus.APPROVED
+                    elif m_act == "reject":
+                        target_it.decision_status = DecisionStatus.REJECTED
+                    elif m_act == "rename" and args.get("new_name"):
+                        p["name"] = str(args["new_name"])
+                        p["display_name"] = str(args["new_name"])
+                        target_it.decision_status = DecisionStatus.AMENDED
+                    elif m_act == "amend_description" and args.get("new_description"):
+                        p["description"] = str(args["new_description"])
+                        target_it.decision_status = DecisionStatus.AMENDED
+                    elif m_act == "resolve_conflict":
+                        p["authoritative_source"] = str(args.get("authoritative_source") or "code")
+                        p["resolution_note"] = rationale
+                        target_it.decision_status = DecisionStatus.AMENDED
+                        if target_it.entity_kind == "conflict" and target_it.entity_id:
+                            conf = await session.get(CrossSourceConflict, target_it.entity_id)
+                            if conf:
+                                conf.resolution_status = ConflictResolutionStatus.RESOLVED
+                                conf.resolution_note = rationale
+                    elif m_act == "merge_into":
+                        merge_dst = items_by_id.get(str(args.get("merge_target_item_id") or ""))
+                        if merge_dst is not None:
+                            dst_p = dict(merge_dst.payload_json)
+                            dst_props = list(dst_p.get("properties") or [])
+                            dst_props.extend(p.get("properties") or [])
+                            dst_p["properties"] = dst_props
+                            merge_dst.payload_json = dst_p
+                            merge_dst.decision_status = DecisionStatus.AMENDED
+                            target_it.decision_status = DecisionStatus.REJECTED
+
+                    target_it.payload_json = p
+                    target_it.decision_dossier = d
+                    patch = {
+                        "item_id": str(target_it.id),
+                        "action": m_act,
+                        "summary": f"已通过 Co-pilot 工具执行 `{m_act}` -> `{_item_display_title(target_it)}`",
+                    }
+                    patches_collected.append(patch)
+                    tool_out = {"ok": True, **patch}
+
+            messages.append(
+                {
+                    "role": "tool",
+                    "tool_call_id": tc.get("id", "call_1"),
+                    "content": json.dumps(tool_out, ensure_ascii=False, default=str)[:4000],
+                }
+            )
+
+    return None, probes_collected, patches_collected
+
+
 async def handle_copilot_turn(
     session: AsyncSession,
     changeset_id: uuid.UUID,
     user_message: str,
     focus_item_id: uuid.UUID | None = None,
 ) -> dict[str, Any]:
-    """Process one Human-Agent Co-Curation Q&A turn with live probing and Draft patching."""
+    """Process one Human-Agent Co-Curation Q&A turn via LLM Tool-Calling (with offline deterministic fallback)."""
     cs = await session.get(Changeset, changeset_id)
     if cs is None:
         raise ValueError(f"Changeset not found: {changeset_id}")
@@ -256,10 +549,48 @@ async def handle_copilot_turn(
     session.add(user_msg_row)
     await session.flush()
 
+    # Path A: True Multi-Step LLM Function Calling when LLM is configured
+    llm_reply, llm_probes, llm_patches = await _run_llm_copilot_loop(
+        session, cs, items, focus_item, user_message
+    )
+    if llm_reply is not None:
+        evidences_out = list(focus_item.decision_dossier.get("evidences") or []) if focus_item else []
+        for pr in llm_probes:
+            evidences_out.append(
+                {
+                    "type": "live_probe",
+                    "ref": pr.get("source_anchor") or pr.get("source", ""),
+                    "summary": pr.get("summary", ""),
+                }
+            )
+        assistant_row = CurationMessage(
+            namespace_id=cs.namespace_id,
+            changeset_id=cs.id,
+            focus_item_id=focus_item.id if focus_item else None,
+            role="assistant",
+            content=llm_reply,
+            evidences_json=evidences_out,
+            probe_results_json=llm_probes,
+            applied_patches_json=llm_patches,
+        )
+        session.add(assistant_row)
+        await session.flush()
+        agenda = await build_review_agenda(session, changeset_id)
+        return {
+            "message_id": str(assistant_row.id),
+            "role": "assistant",
+            "content": llm_reply,
+            "focus_item_id": str(focus_item.id) if focus_item else None,
+            "evidences": evidences_out,
+            "probe_results": llm_probes,
+            "applied_patches": llm_patches,
+            "agenda": agenda,
+        }
+
+    # Path B: Zero-latency deterministic rule & live-probe fallback (offline / no API key)
     applied_patches: list[dict[str, Any]] = []
     probe_results = await _run_live_probes(session, cs.namespace_id, user_message, focus_item)
 
-    # --- Conversational Draft Mutations ---
     if _BATCH_P2_RE.search(user_message):
         batch_count = 0
         for it in items:
@@ -278,7 +609,6 @@ async def handle_copilot_turn(
             }
         )
     elif focus_item is not None:
-        # Check rename / authoritative resolution / approve / reject instructions
         rename_m = _RENAME_RE.search(user_message)
         wants_code_auth = "以代码为准" in user_message or "code wins" in user_message.lower()
         wants_doc_auth = "以文档为准" in user_message or "doc wins" in user_message.lower()
@@ -366,7 +696,6 @@ async def handle_copilot_turn(
                     }
                 )
 
-    # --- Compose Grounded Assistant Reply ---
     evidences_for_reply: list[dict[str, Any]] = []
     if focus_item is not None:
         evidences_for_reply.extend(focus_item.decision_dossier.get("evidences") or [])
@@ -389,57 +718,29 @@ async def handle_copilot_turn(
         )
         remaining_all = sum(1 for i in items if i.decision_status == DecisionStatus.PENDING)
         reply_parts.append(f"\n当前剩余待确认项：{remaining_all} 项（其中 P0 冲突 {remaining_p0} 项）。")
+    elif focus_item is not None:
+        d = focus_item.decision_dossier
+        reply_parts.append(f"### 关于 `{_item_display_title(focus_item)}` 的挖掘依据")
+        reply_parts.append(f"**建模 rationale**（置信度 {int(float(d.get('confidence', 0.8)) * 100)}%）：{d.get('rationale', '')}")
+        if d.get("evidences"):
+            reply_parts.append("\n**跨源硬证据锚点**：")
+            for ev in d["evidences"]:
+                reply_parts.append(f"- `[{ev.get('type')}]` `{ev.get('ref')}` — {ev.get('summary')}")
+        if d.get("alternatives_rejected"):
+            reply_parts.append("\n**曾评估但放弃的备选方案**：")
+            for alt in d["alternatives_rejected"]:
+                reply_parts.append(f"- 放弃「{alt.get('option')}」：{alt.get('reason')}")
+        if d.get("open_questions"):
+            reply_parts.append("\n**需要你拍板的待确认问题**：")
+            for oq in d["open_questions"]:
+                reply_parts.append(f"- ❓ {oq}")
     else:
-        # Try LLM grounded synthesis if configured, otherwise crisp deterministic dossier synthesis
-        llm = get_llm_client()
-        llm_answer: str | None = None
-        if llm.is_configured and focus_item is not None:
-            llm_answer = await llm.chat_text(
-                messages=[
-                    {
-                        "role": "system",
-                        "content": (
-                            "You are onto-pulse's Curation Co-pilot helping a domain expert review an ontology proposal. "
-                            "Answer strictly based on the provided DecisionDossier and live probe results. Cite source anchors explicitly."
-                        ),
-                    },
-                    {
-                        "role": "user",
-                        "content": (
-                            f"Focused Item: {_item_display_title(focus_item)} ({focus_item.entity_kind})\n"
-                            f"DecisionDossier: {focus_item.decision_dossier}\n"
-                            f"Live Probe Results: {probe_results}\n"
-                            f"User Question: {user_message}"
-                        ),
-                    },
-                ]
-            )
+        reply_parts.append("当前 Changeset 下暂无待审阅条目。")
 
-        if llm_answer:
-            reply_parts.append(llm_answer)
-        elif focus_item is not None:
-            d = focus_item.decision_dossier
-            reply_parts.append(f"### 关于 `{_item_display_title(focus_item)}` 的挖掘依据")
-            reply_parts.append(f"**建模 rationale**（置信度 {int(float(d.get('confidence', 0.8)) * 100)}%）：{d.get('rationale', '')}")
-            if d.get("evidences"):
-                reply_parts.append("\n**跨源硬证据锚点**：")
-                for ev in d["evidences"]:
-                    reply_parts.append(f"- `[{ev.get('type')}]` `{ev.get('ref')}` — {ev.get('summary')}")
-            if d.get("alternatives_rejected"):
-                reply_parts.append("\n**曾评估但放弃的备选方案**：")
-                for alt in d["alternatives_rejected"]:
-                    reply_parts.append(f"- 放弃「{alt.get('option')}」：{alt.get('reason')}")
-            if d.get("open_questions"):
-                reply_parts.append("\n**需要你拍板的待确认问题**：")
-                for oq in d["open_questions"]:
-                    reply_parts.append(f"- ❓ {oq}")
-        else:
-            reply_parts.append("当前 Changeset 下暂无待审阅条目。")
-
-        if probe_results:
-            reply_parts.append("\n**现场只读探查实证（Live Probe）**：")
-            for pr in probe_results:
-                reply_parts.append(f"- 🔍 [{pr['source']} / {pr['action']}] {pr['summary']} -> `{pr['data']}`")
+    if probe_results:
+        reply_parts.append("\n**现场只读探查实证（Live Probe）**：")
+        for pr in probe_results:
+            reply_parts.append(f"- 🔍 [{pr['source']} / {pr['action']}] {pr['summary']} -> `{pr['data']}`")
 
     reply_text = "\n".join(reply_parts)
     assistant_row = CurationMessage(

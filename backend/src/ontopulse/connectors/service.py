@@ -119,10 +119,24 @@ async def sync_data_source(session: AsyncSession, data_source_id: uuid.UUID) -> 
         await session.execute(delete(DocumentChunk).where(DocumentChunk.asset_id.in_(chunk_asset_ids)))
 
     chunks_upserted = 0
-    for ch in scan_result.chunks:
-        parent_asset = qname_to_asset.get(ch.asset_qualified_name)
-        if parent_asset is None:
-            continue
+    valid_chunks = [
+        (ch, qname_to_asset[ch.asset_qualified_name])
+        for ch in scan_result.chunks
+        if ch.asset_qualified_name in qname_to_asset
+    ]
+
+    # Populate pgvector dense embeddings automatically if an LLM/Embedding provider is configured
+    embeddings: list[list[float]] | None = None
+    if valid_chunks:
+        from ontopulse.core.llm import get_llm_client
+
+        llm = get_llm_client()
+        if llm.is_configured:
+            embeddings = await llm.embed_texts(
+                [f"{ch.heading_path}\n{ch.content}" for ch, _ in valid_chunks]
+            )
+
+    for idx, (ch, parent_asset) in enumerate(valid_chunks):
         session.add(
             DocumentChunk(
                 namespace_id=source.namespace_id,
@@ -133,6 +147,7 @@ async def sync_data_source(session: AsyncSession, data_source_id: uuid.UUID) -> 
                 source_anchor=ch.source_anchor,
                 content=ch.content,
                 content_hash=sha256_text(ch.content),
+                embedding=embeddings[idx] if embeddings and idx < len(embeddings) else None,
                 acl_tags=ch.acl_tags,
             )
         )

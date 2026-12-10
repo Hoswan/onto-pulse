@@ -708,6 +708,146 @@ async def run_multi_agent_synthesis(
             )
         )
 
+    # 4b. Mine Federated REST/OpenAPI Endpoints & External MCP Server Tools (Keep Data In Place)
+    api_endpoints = [a for a in assets if a.kind == AssetKind.API_ENDPOINT and a.is_active]
+    api_contracts = {
+        a.name.lower(): a for a in assets if a.kind == AssetKind.API_CONTRACT and a.is_active
+    }
+    for ep in api_endpoints:
+        if not ep.metadata_json.get("read_only", True):
+            continue
+        path_str = str(ep.metadata_json.get("path", ""))
+        # Derive clean entity name from response_schema_ref or last static path segment
+        schema_ref = str(ep.metadata_json.get("response_schema_ref", ""))
+        raw_ent = schema_ref.rsplit("/", 1)[-1] if "/" in schema_ref else ""
+        if not raw_ent:
+            segs = [s for s in path_str.split("/") if s and not s.startswith("{")]
+            raw_ent = segs[-1] if segs else ep.name
+        cls_name = _camel_class_name(raw_ent)
+        if cls_name in pinned_class_names or any(
+            p.entity_kind == "class" and p.payload.get("name") == cls_name for p in bundle.proposals
+        ):
+            continue
+
+        contract = api_contracts.get(raw_ent.lower())
+        prop_specs = []
+        if contract is not None:
+            for p_def in contract.metadata_json.get("properties") or []:
+                prop_specs.append(
+                    {
+                        "name": str(p_def["name"]),
+                        "xsd_type": sql_type_to_xsd(str(p_def.get("type", "string"))),
+                        "description": str(p_def.get("description") or f"API field `{p_def['name']}`"),
+                        "enum_values": {str(v): {"label": str(v)} for v in (p_def.get("enum") or [])},
+                        "is_required": bool(p_def.get("required", False)),
+                        "is_pii": False,
+                    }
+                )
+
+        domain_tag = _infer_domain(cls_name, f"{path_str} {ep.description}")
+        bundle.proposals.append(
+            MinedProposal(
+                operation="create",
+                entity_kind="class",
+                domain_tag=domain_tag,
+                triage_bucket=TriageBucket.P1_CORE,
+                payload={
+                    "iri": f"{base_iri}{cls_name}",
+                    "name": cls_name,
+                    "display_name": f"{cls_name} (REST API)",
+                    "description": ep.description or f"Federated REST API entity served by GET {path_str}",
+                    "domain_tag": domain_tag,
+                    "synonyms": [ep.name, path_str],
+                    "properties": prop_specs,
+                    "groundings": [
+                        {
+                            "asset_id": str(ep.id),
+                            "link_type": "api_endpoint",
+                            "mapping_spec": {
+                                "method": "GET",
+                                "path": path_str,
+                                "base_url": ep.metadata_json.get("base_url", ""),
+                                "parameters": ep.metadata_json.get("parameters") or [],
+                            },
+                        }
+                    ],
+                },
+                dossier=DecisionDossier(
+                    rationale=f"从 OpenAPI 契约只读端点 `GET {path_str}` 归纳出联邦本体类 `{cls_name}`，运行时采用 Keep-Data-In-Place 直连查询，不搬运实例数据。",
+                    confidence=0.86,
+                    evidences=[
+                        EvidenceAnchor(
+                            type="code_ast",
+                            ref=ep.source_anchor,
+                            summary=f"REST API 端点 `GET {path_str}`: {ep.description}",
+                        )
+                    ],
+                ),
+            )
+        )
+
+    mcp_tools = [a for a in assets if a.kind == AssetKind.MCP_TOOL and a.is_active]
+    for mt in mcp_tools:
+        if not mt.metadata_json.get("read_only", True):
+            continue
+        cls_name = _camel_class_name(mt.name)
+        if cls_name in pinned_class_names or any(
+            p.entity_kind == "class" and p.payload.get("name") == cls_name for p in bundle.proposals
+        ):
+            continue
+        schema_props = (mt.metadata_json.get("input_schema") or {}).get("properties") or {}
+        prop_specs = [
+            {
+                "name": str(k),
+                "xsd_type": sql_type_to_xsd(str(v.get("type", "string"))) if isinstance(v, dict) else "xsd:string",
+                "description": str(v.get("description", "")) if isinstance(v, dict) else "",
+                "enum_values": {},
+                "is_required": False,
+                "is_pii": False,
+            }
+            for k, v in schema_props.items()
+        ]
+        domain_tag = _infer_domain(cls_name, mt.description)
+        bundle.proposals.append(
+            MinedProposal(
+                operation="create",
+                entity_kind="class",
+                domain_tag=domain_tag,
+                triage_bucket=TriageBucket.P1_CORE,
+                payload={
+                    "iri": f"{base_iri}{cls_name}",
+                    "name": cls_name,
+                    "display_name": f"{cls_name} (MCP Tool)",
+                    "description": mt.description or f"Federated MCP capability `{mt.name}`",
+                    "domain_tag": domain_tag,
+                    "synonyms": [mt.name],
+                    "properties": prop_specs,
+                    "groundings": [
+                        {
+                            "asset_id": str(mt.id),
+                            "link_type": "mcp_tool",
+                            "mapping_spec": {
+                                "tool_name": mt.name,
+                                "endpoint_url": mt.metadata_json.get("endpoint_url", ""),
+                                "input_schema": mt.metadata_json.get("input_schema") or {},
+                            },
+                        }
+                    ],
+                },
+                dossier=DecisionDossier(
+                    rationale=f"从外部 MCP Server 只读工具 `{mt.name}` 归纳出联邦能力本体类 `{cls_name}`，运行时动态转发查询至上游 MCP 服务。",
+                    confidence=0.85,
+                    evidences=[
+                        EvidenceAnchor(
+                            type="code_ast",
+                            ref=mt.source_anchor,
+                            summary=f"外部 MCP 工具 `{mt.name}`: {mt.description}",
+                        )
+                    ],
+                ),
+            )
+        )
+
     # 5. Optional LLM Semantic Polish (when API key or local Ollama/vLLM is configured)
     llm = get_llm_client()
     if llm.is_configured and bundle.proposals:

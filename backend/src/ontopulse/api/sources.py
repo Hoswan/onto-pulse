@@ -1,10 +1,12 @@
 """Data source registration, connectivity testing, scanning, asset browsing, and live probing."""
 
 import asyncio
+import re
 import uuid
+from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -12,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ontopulse.api.deps import get_namespace_or_404
 from ontopulse.connectors.registry import build_connector
 from ontopulse.connectors.service import sync_data_source
+from ontopulse.core.config import get_settings
 from ontopulse.core.database import get_db_session
 from ontopulse.core.security import decrypt_config, encrypt_config, redact_config
 from ontopulse.models.enums import AssetKind, DataSourceKind, JobType, SyncStatus
@@ -54,6 +57,80 @@ async def _get_source_or_404(
     if src is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Data source not found")
     return src
+
+
+class ConnectionTestConfigRequest(BaseModel):
+    kind: DataSourceKind
+    config: dict[str, Any]
+    scope_filter: dict[str, Any] = Field(default_factory=dict)
+
+
+@router.post("/test-config", response_model=ConnectionTestResponse)
+async def test_unsaved_source_config(
+    slug: str,
+    body: ConnectionTestConfigRequest,
+    session: AsyncSession = Depends(get_db_session),
+) -> ConnectionTestResponse:
+    """Test connectivity for a candidate DataSource config before saving it."""
+    await get_namespace_or_404(session, slug)
+    connector = build_connector(body.kind, config=body.config, scope_filter=body.scope_filter)
+    ok, message, details = await asyncio.to_thread(connector.test_connection)
+    return ConnectionTestResponse(ok=ok, message=message, details=details)
+
+
+def _save_uploaded_files_sync(dest_dir: Path, file_blobs: list[tuple[str, bytes]]) -> list[str]:
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    saved: list[str] = []
+    for raw_name, data in file_blobs:
+        safe_name = re.sub(r"[^a-zA-Z0-9._\u4e00-\u9fff-]", "_", Path(raw_name).name)
+        target = dest_dir / safe_name
+        target.write_bytes(data)
+        saved.append(safe_name)
+    return saved
+
+
+@router.post("/upload-docs", status_code=status.HTTP_201_CREATED)
+async def upload_document_source(
+    slug: str,
+    name: str = Form(...),
+    description: str = Form(default="Uploaded enterprise documents"),
+    files: list[UploadFile] = File(...),
+    session: AsyncSession = Depends(get_db_session),
+) -> dict[str, Any]:
+    """Upload PDF/DOCX/MD/TXT files directly from Web Studio, register DataSource, and scan immediately."""
+    ns = await get_namespace_or_404(session, slug)
+    safe_dir_name = re.sub(r"[^a-zA-Z0-9_-]", "_", name)
+    dest_dir = Path(get_settings().data_dir) / "uploads" / ns.slug / safe_dir_name
+
+    blobs: list[tuple[str, bytes]] = []
+    for f in files:
+        content = await f.read()
+        blobs.append((f.filename or "document.txt", content))
+
+    saved_names = await asyncio.to_thread(_save_uploaded_files_sync, dest_dir, blobs)
+
+    src = await session.scalar(
+        select(DataSource).where(DataSource.namespace_id == ns.id, DataSource.name == name)
+    )
+    if src is None:
+        src = DataSource(
+            namespace_id=ns.id,
+            name=name,
+            kind=DataSourceKind.DOCUMENTS,
+            description=description,
+            encrypted_config=encrypt_config({"path": str(dest_dir)}),
+            scope_filter_json={},
+            sync_status=SyncStatus.IDLE,
+        )
+        session.add(src)
+        await session.flush()
+
+    summary = await sync_data_source(session, src.id)
+    return {
+        "source": _to_source_read(src).model_dump(mode="json"),
+        "uploaded_files": saved_names,
+        "scan_summary": summary.model_dump(mode="json"),
+    }
 
 
 @router.post("", response_model=DataSourceRead, status_code=status.HTTP_201_CREATED)

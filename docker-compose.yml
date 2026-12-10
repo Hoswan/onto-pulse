@@ -30,13 +30,22 @@ services:
       ONTOPULSE_DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-ontopulse}:${POSTGRES_PASSWORD:-ontopulse}@postgres:5432/${POSTGRES_DB:-ontopulse}
       ONTOPULSE_DATABASE_SYNC_URL: postgresql+psycopg://${POSTGRES_USER:-ontopulse}:${POSTGRES_PASSWORD:-ontopulse}@postgres:5432/${POSTGRES_DB:-ontopulse}
       ONTOPULSE_SECRET_KEY: ${ONTOPULSE_SECRET_KEY:-dev-secret-key-change-in-production-32chars}
+      ONTOPULSE_ADMIN_TOKEN: ${ONTOPULSE_ADMIN_TOKEN:-}
+      ONTOPULSE_DATA_DIR: /var/lib/ontopulse
       ONTOPULSE_LLM_BASE_URL: ${ONTOPULSE_LLM_BASE_URL:-https://api.openai.com/v1}
       ONTOPULSE_LLM_API_KEY: ${ONTOPULSE_LLM_API_KEY:-}
       ONTOPULSE_LLM_MODEL: ${ONTOPULSE_LLM_MODEL:-gpt-4o}
+      ONTOPULSE_EMBEDDING_MODEL: ${ONTOPULSE_EMBEDDING_MODEL:-text-embedding-3-small}
     ports:
       - "${API_PORT:-8000}:8000"
     volumes:
       - ./examples:/workspace/examples:ro
+      - ontopulse_data:/var/lib/ontopulse
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:8000/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
     restart: unless-stopped
 
   worker:
@@ -44,19 +53,23 @@ services:
       context: ./backend
       dockerfile: Dockerfile
     container_name: ontopulse-worker
-    command: ["uv", "run", "ontopulse-worker"]
+    command: ["uv", "run", "--no-sync", "ontopulse-worker"]
     depends_on:
-      postgres:
+      api:
         condition: service_healthy
     environment:
+      ONTOPULSE_AUTO_MIGRATE: "false"
       ONTOPULSE_DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-ontopulse}:${POSTGRES_PASSWORD:-ontopulse}@postgres:5432/${POSTGRES_DB:-ontopulse}
       ONTOPULSE_DATABASE_SYNC_URL: postgresql+psycopg://${POSTGRES_USER:-ontopulse}:${POSTGRES_PASSWORD:-ontopulse}@postgres:5432/${POSTGRES_DB:-ontopulse}
       ONTOPULSE_SECRET_KEY: ${ONTOPULSE_SECRET_KEY:-dev-secret-key-change-in-production-32chars}
+      ONTOPULSE_DATA_DIR: /var/lib/ontopulse
       ONTOPULSE_LLM_BASE_URL: ${ONTOPULSE_LLM_BASE_URL:-https://api.openai.com/v1}
       ONTOPULSE_LLM_API_KEY: ${ONTOPULSE_LLM_API_KEY:-}
       ONTOPULSE_LLM_MODEL: ${ONTOPULSE_LLM_MODEL:-gpt-4o}
+      ONTOPULSE_EMBEDDING_MODEL: ${ONTOPULSE_EMBEDDING_MODEL:-text-embedding-3-small}
     volumes:
       - ./examples:/workspace/examples:ro
+      - ontopulse_data:/var/lib/ontopulse
     restart: unless-stopped
 
   web:
@@ -65,10 +78,12 @@ services:
       dockerfile: Dockerfile
     container_name: ontopulse-studio
     depends_on:
-      - api
+      api:
+        condition: service_healthy
     ports:
       - "${WEB_PORT:-5173}:80"
     restart: unless-stopped
 
 volumes:
   ontopulse_pgdata:
+  ontopulse_data:

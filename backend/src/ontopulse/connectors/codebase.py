@@ -107,13 +107,51 @@ class CodebaseConnector(BaseConnector):
 
     kind = DataSourceKind.CODEBASE
 
+    def _resolve_root(self) -> Path:
+        """Resolve local path or shallow-clone/pull a remote Git URL into persistent repo cache."""
+        if path_str := self.config.get("path"):
+            root = Path(str(path_str))
+            if not root.exists() or not root.is_dir():
+                raise FileNotFoundError(f"Codebase directory does not exist: {root}")
+            return root
+
+        git_url = str(self.config.get("git_url") or "").strip()
+        if not git_url:
+            raise ValueError("Codebase connector requires either `path` or `git_url`")
+
+        import base64
+        import hashlib
+
+        repo_hash = hashlib.sha256(git_url.encode("utf-8")).hexdigest()[:16]
+        cache_dir = Path(get_settings().data_dir) / "repos" / repo_hash
+        cache_dir.parent.mkdir(parents=True, exist_ok=True)
+
+        branch = str(self.config.get("branch") or "").strip()
+        token = str(self.config.get("token") or "").strip()
+        git_prefix = ["git"]
+        if token:
+            b64 = base64.b64encode(f"oauth2:{token}".encode()).decode("ascii")
+            git_prefix.extend(["-c", f"http.extraHeader=Authorization: Basic {b64}"])
+
+        if (cache_dir / ".git").exists():
+            subprocess.run(
+                [*git_prefix, "-C", str(cache_dir), "pull", "--ff-only"],
+                check=False,
+                capture_output=True,
+                timeout=60,
+            )
+        else:
+            cmd = [*git_prefix, "clone", "--depth", "1"]
+            if branch:
+                cmd.extend(["--branch", branch])
+            cmd.extend([git_url, str(cache_dir)])
+            proc = subprocess.run(cmd, check=False, capture_output=True, text=True, timeout=120)
+            if proc.returncode != 0:
+                raise RuntimeError(f"git clone failed: {proc.stderr.strip()}")
+        return cache_dir
+
     def _collect_files(self) -> tuple[Path, list[Path]]:
-        root_str = self.config.get("path")
-        if not root_str:
-            raise ValueError("Codebase connector requires `path`")
-        root = Path(root_str)
-        if not root.exists() or not root.is_dir():
-            raise FileNotFoundError(f"Codebase directory does not exist: {root}")
+        root = self._resolve_root()
 
         max_bytes = min(get_settings().max_file_size_mb, 5) * 1024 * 1024
         extra_ignore = set(self.scope_filter.get("ignore_dirs", []))
