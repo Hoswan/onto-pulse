@@ -265,6 +265,30 @@ export function GovernanceCenter({
               <div className="card">
                 <div className="card-header">
                   <div>
+                    <h2 className="card-title">Webhook 即时增量触发（可选）</h2>
+                    <p className="card-desc">
+                      系统已按数据源类型默认开启定时自动增量巡检，无需配置 Webhook；如需 Git Push 或 CI 发版秒级触发，可按需填入下方单一地址
+                    </p>
+                  </div>
+                  <button
+                    className="btn btn-sm"
+                    onClick={() => {
+                      const url = `${window.location.origin}/api/v1/namespaces/${namespaceSlug}/sources/webhook`;
+                      void navigator.clipboard.writeText(url);
+                      onBanner("已复制 Webhook 触发地址到剪贴板。");
+                    }}
+                  >
+                    <Copy size={14} strokeWidth={1.5} /> 复制地址
+                  </button>
+                </div>
+                <pre className="code-block">
+                  {`POST ${window.location.origin}/api/v1/namespaces/${namespaceSlug}/sources/webhook`}
+                </pre>
+              </div>
+
+              <div className="card">
+                <div className="card-header">
+                  <div>
                     <h2 className="card-title">访问凭证与 SQL 防火墙授权 (Grant Profiles)</h2>
                     <p className="card-desc">
                       为不同消费 Agent 签发细粒度 X-Grant-Key，按表白名单与敏感列黑名单自动拦截越权查询

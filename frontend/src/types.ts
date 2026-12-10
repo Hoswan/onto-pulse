@@ -17,6 +17,11 @@ export interface DataSource {
   sync_status: string;
   last_sync_error: string | null;
   last_synced_at: string | null;
+  auto_sync_enabled: boolean;
+  sync_interval_minutes: number;
+  auto_mine_on_drift: boolean;
+  next_sync_at: string | null;
+  last_change_summary: Record<string, unknown>;
 }
 
 export interface EvidenceAnchor {

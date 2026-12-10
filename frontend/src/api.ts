@@ -68,6 +68,19 @@ export const api = {
     req<Record<string, unknown>>(`/namespaces/${slug}/sources/${sourceId}/scan`, {
       method: "POST",
     }),
+  updateSourceSchedule: (
+    slug: string,
+    sourceId: string,
+    body: {
+      auto_sync_enabled?: boolean;
+      sync_interval_minutes?: number;
+      auto_mine_on_drift?: boolean;
+    }
+  ) =>
+    req<DataSource>(`/namespaces/${slug}/sources/${sourceId}/schedule`, {
+      method: "PATCH",
+      body: JSON.stringify(body),
+    }),
 
   runMining: (slug: string, ontology_slug = "enterprise-domain", ontology_name = "Enterprise Domain Ontology") =>
     req<ChangesetSummary>(`/namespaces/${slug}/mining/run`, {

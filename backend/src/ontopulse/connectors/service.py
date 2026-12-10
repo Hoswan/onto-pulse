@@ -1,11 +1,12 @@
-"""Transactional ingestion service syncing connector ScanResults into PostgreSQL."""
+"""Transactional ingestion service syncing connector ScanResults into PostgreSQL with semantic diffing."""
 
 from __future__ import annotations
 
 import asyncio
 import time
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
+from typing import Any
 
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -13,15 +14,89 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ontopulse.connectors.registry import build_connector
 from ontopulse.core.logging import get_logger
 from ontopulse.core.security import decrypt_config, sha256_json, sha256_text
-from ontopulse.models.enums import SyncStatus
+from ontopulse.models.enums import DataSourceKind, SyncStatus
 from ontopulse.models.orm import DataSource, DocumentChunk, PhysicalAsset
 from ontopulse.models.schemas import ScanSummaryResponse
 
 logger = get_logger(__name__)
 
 
+def default_sync_interval_minutes(kind: str, config: dict[str, Any] | None = None) -> int:
+    """Zero-config smart default polling interval by source type.
+
+    Uploaded static docs have no external upstream to poll (0 = manual).
+    Local analytical files/dirs use a cheap 5-minute check.
+    Git/local codebases check every 15 minutes; remote RDBMS/API/MCP check every 30 minutes.
+    """
+    cfg = config or {}
+    if kind == DataSourceKind.DOCUMENTS:
+        path_str = str(cfg.get("path", ""))
+        if "/uploads/" in path_str or "\\uploads\\" in path_str:
+            return 0
+        return 5
+    if kind in (DataSourceKind.DUCKDB, DataSourceKind.SQLITE):
+        return 5
+    if kind == DataSourceKind.CODEBASE:
+        return 15
+    return 30
+
+
+_ENUM_COL_HINTS = (
+    "status",
+    "state",
+    "type",
+    "kind",
+    "tier",
+    "category",
+    "stage",
+    "level",
+    "mode",
+    "channel",
+    "role",
+    "flag",
+)
+
+
+def _semantic_stats_fingerprint(
+    name: str, metadata: dict[str, Any], stats: dict[str, Any]
+) -> dict[str, Any]:
+    """Extract only semantically meaningful stats (enum/category value sets), ignoring volatile row counts
+    and unique identifier/PK columns on small tables.
+    """
+    if not stats:
+        return {}
+    if metadata.get("primary_key"):
+        return {}
+
+    lname = name.lower()
+    is_named_enum = any(hint in lname for hint in _ENUM_COL_HINTS)
+    row_count = int(stats.get("row_count") or stats.get("non_null_count") or 0)
+    distinct_count = int(stats.get("distinct_count") or 0)
+    # Ignore 100% unique identifier columns (e.g. order_no, uuid, email) unless explicitly enum-named
+    is_unique_identifier = row_count > 0 and distinct_count >= row_count
+    if not is_named_enum and is_unique_identifier:
+        return {}
+
+    fp: dict[str, Any] = {}
+    top_vals = stats.get("top_values")
+    if isinstance(top_vals, list) and (is_named_enum or (0 < distinct_count <= 25 and row_count >= 5)):
+        fp["top_value_keys"] = sorted(
+            str(entry.get("value")) for entry in top_vals if isinstance(entry, dict) and "value" in entry
+        )
+    return fp
+
+
+def compute_next_sync_at(
+    enabled: bool, interval_minutes: int, now: datetime | None = None
+) -> datetime | None:
+    if not enabled or interval_minutes <= 0:
+        return None
+    base = now or datetime.now(UTC)
+    return base + timedelta(minutes=interval_minutes)
+
+
 async def sync_data_source(session: AsyncSession, data_source_id: uuid.UUID) -> ScanSummaryResponse:
-    """Run connector scan in a worker thread and transactionally upsert assets & chunks."""
+    """Run connector scan in a worker thread and transactionally upsert assets & chunks with diff tracking."""
     source = await session.get(DataSource, data_source_id)
     if source is None:
         raise ValueError(f"DataSource not found: {data_source_id}")
@@ -38,20 +113,29 @@ async def sync_data_source(session: AsyncSession, data_source_id: uuid.UUID) -> 
         # Execute synchronous C++/IO connector scan off the event loop
         scan_result = await asyncio.to_thread(connector.scan)
     except Exception as exc:
+        now_err = datetime.now(UTC)
         source.sync_status = SyncStatus.ERROR
         source.last_sync_error = str(exc)
+        source.next_sync_at = compute_next_sync_at(
+            source.auto_sync_enabled, source.sync_interval_minutes, now_err
+        )
         await session.flush()
         logger.error("source_scan_failed", source_id=str(source.id), error=str(exc))
         raise
 
-    # Load existing assets for idempotent upsert + drift deactivation
+    # Load existing assets for idempotent upsert + semantic delta tracking
     existing_rows = (
         await session.scalars(select(PhysicalAsset).where(PhysicalAsset.data_source_id == source.id))
     ).all()
     existing_by_qname: dict[str, PhysicalAsset] = {a.qualified_name: a for a in existing_rows}
+    had_prior_scan = source.last_synced_at is not None or len(existing_rows) > 0
 
     qname_to_asset: dict[str, PhysicalAsset] = {}
     seen_qnames: set[str] = set()
+
+    assets_added = 0
+    assets_modified = 0
+    assets_removed = 0
 
     # Pass 1: Upsert all assets without parent_id links first (order-independent)
     for item in scan_result.assets:
@@ -63,11 +147,14 @@ async def sync_data_source(session: AsyncSession, data_source_id: uuid.UUID) -> 
                 "anchor": item.source_anchor,
                 "desc": item.description,
                 "meta": item.metadata,
-                "stats": item.stats,
+                "semantic_stats": _semantic_stats_fingerprint(
+                    item.name, item.metadata, item.stats
+                ),
             }
         )
         asset = existing_by_qname.get(item.qualified_name)
         if asset is None:
+            assets_added += 1
             asset = PhysicalAsset(
                 namespace_id=source.namespace_id,
                 data_source_id=source.id,
@@ -83,6 +170,10 @@ async def sync_data_source(session: AsyncSession, data_source_id: uuid.UUID) -> 
             )
             session.add(asset)
         else:
+            if not asset.is_active:
+                assets_added += 1
+            elif asset.content_hash != item_hash:
+                assets_modified += 1
             asset.kind = item.kind
             asset.name = item.name
             asset.source_anchor = item.source_anchor
@@ -106,57 +197,105 @@ async def sync_data_source(session: AsyncSession, data_source_id: uuid.UUID) -> 
 
     # Mark disappeared assets inactive (supports upstream drift detection)
     for qname, old_asset in existing_by_qname.items():
-        if qname not in seen_qnames:
+        if qname not in seen_qnames and old_asset.is_active:
             old_asset.is_active = False
+            assets_removed += 1
 
-    # Refresh chunks for assets that emitted chunks in this scan
-    chunk_asset_ids = {
-        qname_to_asset[ch.asset_qualified_name].id
-        for ch in scan_result.chunks
-        if ch.asset_qualified_name in qname_to_asset
-    }
-    if chunk_asset_ids:
-        await session.execute(delete(DocumentChunk).where(DocumentChunk.asset_id.in_(chunk_asset_ids)))
-
-    chunks_upserted = 0
+    # Compare document chunks before re-embedding to skip redundant vector calls when unchanged
     valid_chunks = [
         (ch, qname_to_asset[ch.asset_qualified_name])
         for ch in scan_result.chunks
         if ch.asset_qualified_name in qname_to_asset
     ]
+    chunk_asset_ids = {parent_asset.id for _, parent_asset in valid_chunks}
 
-    # Populate pgvector dense embeddings automatically if an LLM/Embedding provider is configured
-    embeddings: list[list[float]] | None = None
-    if valid_chunks:
-        from ontopulse.core.llm import get_llm_client
-
-        llm = get_llm_client()
-        if llm.is_configured:
-            embeddings = await llm.embed_texts(
-                [f"{ch.heading_path}\n{ch.content}" for ch, _ in valid_chunks]
+    existing_chunk_hashes: dict[tuple[uuid.UUID, int], str] = {}
+    if chunk_asset_ids:
+        existing_chunks = (
+            await session.scalars(
+                select(DocumentChunk).where(DocumentChunk.asset_id.in_(chunk_asset_ids))
             )
+        ).all()
+        existing_chunk_hashes = {
+            (c.asset_id, c.chunk_index): c.content_hash for c in existing_chunks
+        }
 
-    for idx, (ch, parent_asset) in enumerate(valid_chunks):
-        session.add(
-            DocumentChunk(
-                namespace_id=source.namespace_id,
-                asset_id=parent_asset.id,
-                chunk_index=ch.chunk_index,
-                heading_path=ch.heading_path,
-                page_number=ch.page_number,
-                source_anchor=ch.source_anchor,
-                content=ch.content,
-                content_hash=sha256_text(ch.content),
-                embedding=embeddings[idx] if embeddings and idx < len(embeddings) else None,
-                acl_tags=ch.acl_tags,
-            )
+    chunks_added = 0
+    chunks_modified = 0
+    for ch, parent_asset in valid_chunks:
+        new_hash = sha256_text(ch.content)
+        old_hash = existing_chunk_hashes.get((parent_asset.id, ch.chunk_index))
+        if old_hash is None:
+            chunks_added += 1
+        elif old_hash != new_hash:
+            chunks_modified += 1
+
+    chunks_upserted = 0
+    chunks_changed = (chunks_added + chunks_modified > 0) or (
+        len(valid_chunks) != len(existing_chunk_hashes)
+    )
+
+    if chunk_asset_ids and chunks_changed:
+        await session.execute(
+            delete(DocumentChunk).where(DocumentChunk.asset_id.in_(chunk_asset_ids))
         )
-        chunks_upserted += 1
 
-    # Update DataSource summary metadata
+        # Populate pgvector dense embeddings automatically if an LLM/Embedding provider is configured
+        embeddings: list[list[float]] | None = None
+        if valid_chunks:
+            from ontopulse.core.llm import get_llm_client
+
+            llm = get_llm_client()
+            if llm.is_configured:
+                embeddings = await llm.embed_texts(
+                    [f"{ch.heading_path}\n{ch.content}" for ch, _ in valid_chunks]
+                )
+
+        for idx, (ch, parent_asset) in enumerate(valid_chunks):
+            session.add(
+                DocumentChunk(
+                    namespace_id=source.namespace_id,
+                    asset_id=parent_asset.id,
+                    chunk_index=ch.chunk_index,
+                    heading_path=ch.heading_path,
+                    page_number=ch.page_number,
+                    source_anchor=ch.source_anchor,
+                    content=ch.content,
+                    content_hash=sha256_text(ch.content),
+                    embedding=embeddings[idx] if embeddings and idx < len(embeddings) else None,
+                    acl_tags=ch.acl_tags,
+                )
+            )
+            chunks_upserted += 1
+    else:
+        chunks_upserted = len(valid_chunks)
+
+    now = datetime.now(UTC)
+    new_source_hash = sha256_json(sorted(a.content_hash for a in qname_to_asset.values()))
+    has_meaningful_changes = (
+        (assets_added + assets_modified + assets_removed + chunks_added + chunks_modified) > 0
+        if had_prior_scan
+        else False
+    )
+
+    change_summary: dict[str, Any] = {
+        "assets_added": assets_added,
+        "assets_modified": assets_modified,
+        "assets_removed": assets_removed,
+        "chunks_added": chunks_added,
+        "chunks_modified": chunks_modified,
+        "has_meaningful_changes": has_meaningful_changes,
+        "checked_at": now.isoformat(),
+    }
+
+    # Update DataSource summary metadata and schedule next automatic incremental check
     source.sync_status = SyncStatus.READY
-    source.last_synced_at = datetime.now(UTC)
-    source.content_hash = sha256_json(sorted(a.content_hash for a in qname_to_asset.values()))
+    source.last_synced_at = now
+    source.content_hash = new_source_hash
+    source.last_change_summary_json = change_summary
+    source.next_sync_at = compute_next_sync_at(
+        source.auto_sync_enabled, source.sync_interval_minutes, now
+    )
     await session.flush()
 
     duration_ms = int((time.monotonic() - t0) * 1000)
@@ -166,6 +305,10 @@ async def sync_data_source(session: AsyncSession, data_source_id: uuid.UUID) -> 
         kind=source.kind,
         assets=len(qname_to_asset),
         chunks=chunks_upserted,
+        assets_added=assets_added,
+        assets_modified=assets_modified,
+        assets_removed=assets_removed,
+        has_meaningful_changes=has_meaningful_changes,
         implicit_fks=scan_result.implicit_fks_found,
         duration_ms=duration_ms,
     )
@@ -177,5 +320,12 @@ async def sync_data_source(session: AsyncSession, data_source_id: uuid.UUID) -> 
         chunks_upserted=chunks_upserted,
         implicit_fks_found=scan_result.implicit_fks_found,
         duration_ms=duration_ms,
+        assets_added=assets_added,
+        assets_modified=assets_modified,
+        assets_removed=assets_removed,
+        chunks_added=chunks_added,
+        chunks_modified=chunks_modified,
+        has_meaningful_changes=has_meaningful_changes,
+        skipped_unchanged=had_prior_scan and not has_meaningful_changes,
         warnings=scan_result.warnings,
     )

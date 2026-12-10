@@ -97,6 +97,27 @@ export function App() {
     }
   }, [activeNs, loadWorkspace]);
 
+  // Gently poll sources & changesets every 30s so background worker auto-drift drafts appear live
+  useEffect(() => {
+    if (!activeNs) return;
+    const timer = window.setInterval(async () => {
+      if (document.visibilityState !== "visible" || busy) return;
+      try {
+        const [srcList, csList, driftRes] = await Promise.all([
+          api.listSources(activeNs),
+          api.listChangesets(activeNs),
+          api.getDrift(activeNs),
+        ]);
+        setSources(srcList);
+        setChangesets(csList);
+        setDrift(driftRes);
+      } catch {
+        // silent background poll
+      }
+    }, 30_000);
+    return () => window.clearInterval(timer);
+  }, [activeNs, busy]);
+
   const refreshChangeset = async (csId = activeCsId) => {
     if (!activeNs || !csId) return;
     const detail = await api.getChangesetDetail(activeNs, csId);
@@ -205,6 +226,13 @@ export function App() {
 
   const p2Pending = csDetail?.agenda.buckets.p2_batch?.pending ?? 0;
   const isPublished = csDetail?.changeset.status === "published";
+  const openAutoDrafts = useMemo(
+    () =>
+      changesets.filter(
+        (c) => c.origin === "drift_reinduce" && c.status !== "published"
+      ).length,
+    [changesets]
+  );
 
   const driftEvents = (drift?.drifts as Array<Record<string, unknown>> | undefined) || [];
   const driftHasChanges = Boolean(drift?.has_drift) || driftEvents.length > 0;
@@ -253,6 +281,15 @@ export function App() {
           >
             <Layers size={16} strokeWidth={1.5} />
             <span>审阅工作台</span>
+            {openAutoDrafts > 0 && (
+              <span
+                className="tag tag-accent mono tabular"
+                style={{ padding: "0 5px", fontSize: 11 }}
+                title="检测到上游漂移，已自动生成待审增量提案"
+              >
+                +{openAutoDrafts}
+              </span>
+            )}
           </button>
           <button
             className={`nav-tab ${tab === "sources" ? "active" : ""}`}
@@ -607,61 +644,128 @@ export function App() {
                     <tr>
                       <th>名称</th>
                       <th>类型</th>
-                      <th>说明</th>
+                      <th>自动增量巡检</th>
+                      <th>上次变更</th>
                       <th>状态</th>
                       <th style={{ textAlign: "right" }}>操作</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {sources.map((s) => (
-                      <tr key={s.id}>
-                        <td style={{ fontWeight: 500 }}>{s.name}</td>
-                        <td>
-                          <span className="tag mono">{s.kind}</span>
-                        </td>
-                        <td style={{ color: "var(--ink-secondary)" }}>{s.description || "-"}</td>
-                        <td>
-                          <span
-                            className={`tag ${
-                              s.sync_status === "ready"
-                                ? "tag-positive"
-                                : s.sync_status === "failed"
-                                ? "tag-negative"
-                                : ""
-                            }`}
-                          >
+                    {sources.map((s) => {
+                      const chg = s.last_change_summary || {};
+                      const added = Number(chg.assets_added || 0) + Number(chg.chunks_added || 0);
+                      const mod = Number(chg.assets_modified || 0) + Number(chg.chunks_modified || 0);
+                      const rem = Number(chg.assets_removed || 0);
+                      const hasChg = Boolean(chg.has_meaningful_changes);
+                      const currentInterval = s.auto_sync_enabled ? s.sync_interval_minutes : 0;
+
+                      return (
+                        <tr key={s.id}>
+                          <td>
+                            <div style={{ fontWeight: 500 }}>{s.name}</div>
+                            {s.description && (
+                              <div style={{ fontSize: 12, color: "var(--ink-muted)" }}>
+                                {s.description}
+                              </div>
+                            )}
+                          </td>
+                          <td>
+                            <span className="tag mono">{s.kind}</span>
+                          </td>
+                          <td>
+                            <select
+                              className="ns-select"
+                              style={{ height: 28, fontSize: 12, maxWidth: 136 }}
+                              aria-label={`${s.name} 自动同步周期`}
+                              value={String(currentInterval)}
+                              disabled={busy}
+                              onChange={async (e) => {
+                                const mins = Number(e.target.value);
+                                setBusy(true);
+                                try {
+                                  await api.updateSourceSchedule(activeNs, s.id, {
+                                    auto_sync_enabled: mins > 0,
+                                    sync_interval_minutes: mins,
+                                  });
+                                  await loadWorkspace(activeNs);
+                                  setStatusBanner(
+                                    mins > 0
+                                      ? `已将 ${s.name} 自动增量巡检调整为每 ${mins} 分钟。`
+                                      : `已将 ${s.name} 设为仅手动扫描。`
+                                  );
+                                } finally {
+                                  setBusy(false);
+                                }
+                              }}
+                            >
+                              <option value="5">每 5 分钟</option>
+                              <option value="15">每 15 分钟</option>
+                              <option value="30">每 30 分钟</option>
+                              <option value="60">每小时</option>
+                              <option value="360">每 6 小时</option>
+                              <option value="1440">每天</option>
+                              <option value="0">仅手动</option>
+                            </select>
+                          </td>
+                          <td className="tabular" style={{ fontSize: 12, color: "var(--ink-secondary)" }}>
+                            {!s.last_synced_at ? (
+                              <span style={{ color: "var(--ink-muted)" }}>未扫描</span>
+                            ) : hasChg ? (
+                              <span className="tag tag-accent mono tabular">
+                                +{added} / ~{mod}
+                                {rem > 0 ? ` / -${rem}` : ""}
+                              </span>
+                            ) : (
+                              <span style={{ color: "var(--ink-muted)" }}>结构无变化</span>
+                            )}
+                          </td>
+                          <td>
                             <span
-                              className={`status-dot ${
+                              className={`tag ${
                                 s.sync_status === "ready"
-                                  ? "positive"
-                                  : s.sync_status === "failed"
-                                  ? "negative"
-                                  : "neutral"
+                                  ? "tag-positive"
+                                  : s.sync_status === "error" || s.sync_status === "failed"
+                                  ? "tag-negative"
+                                  : ""
                               }`}
-                            />
-                            {s.sync_status}
-                          </span>
-                        </td>
-                        <td style={{ textAlign: "right" }}>
-                          <button
-                            className="btn btn-sm"
-                            disabled={busy}
-                            onClick={async () => {
-                              setBusy(true);
-                              try {
-                                await api.scanSource(activeNs, s.id);
-                                await loadWorkspace(activeNs);
-                                setStatusBanner(`数据源 ${s.name} 增量扫描完成。`);
-                              } finally {
-                                setBusy(false);
-                              }
-                            }}
-                          >
-                            <RefreshCw size={13} strokeWidth={1.5} /> 增量扫描
-                          </button>
-                        </td>
-                      </tr>
-                    ))}
+                            >
+                              <span
+                                className={`status-dot ${
+                                  s.sync_status === "ready"
+                                    ? "positive"
+                                    : s.sync_status === "error" || s.sync_status === "failed"
+                                    ? "negative"
+                                    : "neutral"
+                                }`}
+                              />
+                              {s.sync_status}
+                            </span>
+                          </td>
+                          <td style={{ textAlign: "right" }}>
+                            <button
+                              className="btn btn-sm"
+                              disabled={busy}
+                              onClick={async () => {
+                                setBusy(true);
+                                try {
+                                  const res = await api.scanSource(activeNs, s.id);
+                                  await loadWorkspace(activeNs);
+                                  setStatusBanner(
+                                    res.has_meaningful_changes
+                                      ? `数据源 ${s.name} 检测到上游变化，已自动生成增量提案。`
+                                      : `数据源 ${s.name} 扫描完成，结构无变化。`
+                                  );
+                                } finally {
+                                  setBusy(false);
+                                }
+                              }}
+                            >
+                              <RefreshCw size={13} strokeWidth={1.5} /> 立即扫描
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               )}

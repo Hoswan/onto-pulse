@@ -1,4 +1,4 @@
-"""Data source registration, connectivity testing, scanning, asset browsing, and live probing."""
+"""Data source registration, connectivity testing, automatic incremental sync schedules, webhooks, scanning, and live probing."""
 
 import asyncio
 import re
@@ -6,14 +6,18 @@ import uuid
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
+from fastapi import APIRouter, Body, Depends, File, Form, HTTPException, Query, UploadFile, status
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ontopulse.api.deps import get_namespace_or_404
 from ontopulse.connectors.registry import build_connector
-from ontopulse.connectors.service import sync_data_source
+from ontopulse.connectors.service import (
+    compute_next_sync_at,
+    default_sync_interval_minutes,
+    sync_data_source,
+)
 from ontopulse.core.config import get_settings
 from ontopulse.core.database import get_db_session
 from ontopulse.core.security import decrypt_config, encrypt_config, redact_config
@@ -24,10 +28,12 @@ from ontopulse.models.schemas import (
     ConnectionTestResponse,
     DataSourceCreate,
     DataSourceRead,
+    DataSourceScheduleUpdate,
     PhysicalAssetRead,
     ScanSummaryResponse,
 )
 from ontopulse.worker.queue import enqueue_job
+from ontopulse.worker.scheduler import maybe_trigger_auto_drift_mining
 
 router = APIRouter(prefix="/api/v1/namespaces/{slug}/sources", tags=["sources"])
 
@@ -44,6 +50,11 @@ def _to_source_read(src: DataSource) -> DataSourceRead:
         sync_status=SyncStatus(src.sync_status),
         last_sync_error=src.last_sync_error,
         last_synced_at=src.last_synced_at,
+        auto_sync_enabled=src.auto_sync_enabled,
+        sync_interval_minutes=src.sync_interval_minutes,
+        auto_mine_on_drift=src.auto_mine_on_drift,
+        next_sync_at=src.next_sync_at,
+        last_change_summary=src.last_change_summary_json or {},
         created_at=src.created_at,
     )
 
@@ -113,23 +124,101 @@ async def upload_document_source(
         select(DataSource).where(DataSource.namespace_id == ns.id, DataSource.name == name)
     )
     if src is None:
+        cfg = {"path": str(dest_dir)}
+        interval = default_sync_interval_minutes(DataSourceKind.DOCUMENTS, cfg)
         src = DataSource(
             namespace_id=ns.id,
             name=name,
             kind=DataSourceKind.DOCUMENTS,
             description=description,
-            encrypted_config=encrypt_config({"path": str(dest_dir)}),
+            encrypted_config=encrypt_config(cfg),
             scope_filter_json={},
             sync_status=SyncStatus.IDLE,
+            auto_sync_enabled=interval > 0,
+            sync_interval_minutes=interval,
+            auto_mine_on_drift=True,
+            next_sync_at=compute_next_sync_at(interval > 0, interval),
         )
         session.add(src)
         await session.flush()
 
     summary = await sync_data_source(session, src.id)
+    auto_cs = await maybe_trigger_auto_drift_mining(session, src, summary, trigger="doc_upload")
     return {
         "source": _to_source_read(src).model_dump(mode="json"),
         "uploaded_files": saved_names,
         "scan_summary": summary.model_dump(mode="json"),
+        "auto_drift_changeset_id": str(auto_cs.id) if auto_cs else None,
+    }
+
+
+@router.post("/webhook", status_code=status.HTTP_202_ACCEPTED)
+async def trigger_webhook_incremental_sync(
+    slug: str,
+    payload: dict[str, Any] = Body(default_factory=dict),
+    session: AsyncSession = Depends(get_db_session),
+) -> dict[str, Any]:
+    """Optional zero-config single-URL webhook for GitHub/GitLab Push or CI/DDL events.
+
+    Matches target sources automatically via source_name or git repository URL in payload;
+    when no specific source matches, queues incremental scans for all auto-sync sources in the namespace.
+    """
+    ns = await get_namespace_or_404(session, slug)
+    sources = list(
+        (
+            await session.scalars(
+                select(DataSource)
+                .where(DataSource.namespace_id == ns.id)
+                .order_by(DataSource.created_at.asc())
+            )
+        ).all()
+    )
+    if not sources:
+        return {"ok": True, "enqueued": 0, "matched_sources": [], "job_ids": []}
+
+    requested_name = str(payload.get("source_name") or "").strip().lower()
+    repo_urls: set[str] = set()
+    for key in ("repository", "project"):
+        sub = payload.get(key)
+        if isinstance(sub, dict):
+            for ukey in ("clone_url", "html_url", "git_http_url", "http_url", "web_url"):
+                val = sub.get(ukey)
+                if isinstance(val, str) and val.strip():
+                    repo_urls.add(val.strip().rstrip("/").removesuffix(".git").lower())
+
+    matched: list[DataSource] = []
+    for src in sources:
+        if requested_name and src.name.lower() == requested_name:
+            matched.append(src)
+            continue
+        if repo_urls:
+            cfg = decrypt_config(src.encrypted_config)
+            git_url = str(cfg.get("git_url") or "").strip().rstrip("/").removesuffix(".git").lower()
+            if git_url and git_url in repo_urls:
+                matched.append(src)
+
+    if not matched:
+        matched = [s for s in sources if s.auto_sync_enabled] or sources
+
+    job_ids: list[str] = []
+    for src in matched:
+        job = await enqueue_job(
+            session,
+            namespace_id=ns.id,
+            job_type=JobType.SOURCE_SCAN,
+            payload={
+                "data_source_id": str(src.id),
+                "trigger": "webhook",
+                "auto_drift": True,
+            },
+        )
+        job_ids.append(str(job.id))
+
+    return {
+        "ok": True,
+        "enqueued": len(job_ids),
+        "matched_sources": [s.name for s in matched],
+        "job_ids": job_ids,
     }
 
 
@@ -149,6 +238,14 @@ async def create_data_source(
             detail=f"Data source '{body.name}' already exists in namespace '{slug}'",
         )
 
+    interval = (
+        body.sync_interval_minutes
+        if body.sync_interval_minutes is not None
+        else default_sync_interval_minutes(body.kind, body.config)
+    )
+    auto_enabled = body.auto_sync_enabled if body.auto_sync_enabled is not None else (interval > 0)
+    auto_drift = body.auto_mine_on_drift if body.auto_mine_on_drift is not None else True
+
     src = DataSource(
         namespace_id=ns.id,
         name=body.name,
@@ -157,6 +254,10 @@ async def create_data_source(
         encrypted_config=encrypt_config(body.config),
         scope_filter_json=body.scope_filter,
         sync_status=SyncStatus.IDLE,
+        auto_sync_enabled=auto_enabled,
+        sync_interval_minutes=interval,
+        auto_mine_on_drift=auto_drift,
+        next_sync_at=compute_next_sync_at(auto_enabled, interval),
     )
     session.add(src)
     await session.flush()
@@ -177,6 +278,31 @@ async def list_data_sources(
         )
     ).all()
     return [_to_source_read(r) for r in rows]
+
+
+@router.patch("/{source_id}/schedule", response_model=DataSourceRead)
+async def update_data_source_schedule(
+    slug: str,
+    source_id: uuid.UUID,
+    body: DataSourceScheduleUpdate,
+    session: AsyncSession = Depends(get_db_session),
+) -> DataSourceRead:
+    """One-click update of automatic incremental sync cadence and auto-drift proposal setting."""
+    ns = await get_namespace_or_404(session, slug)
+    src = await _get_source_or_404(session, ns.id, source_id)
+
+    if body.sync_interval_minutes is not None:
+        src.sync_interval_minutes = body.sync_interval_minutes
+        if body.auto_sync_enabled is None:
+            src.auto_sync_enabled = body.sync_interval_minutes > 0
+    if body.auto_sync_enabled is not None:
+        src.auto_sync_enabled = body.auto_sync_enabled
+    if body.auto_mine_on_drift is not None:
+        src.auto_mine_on_drift = body.auto_mine_on_drift
+
+    src.next_sync_at = compute_next_sync_at(src.auto_sync_enabled, src.sync_interval_minutes)
+    await session.flush()
+    return _to_source_read(src)
 
 
 @router.post("/{source_id}/test", response_model=ConnectionTestResponse)
@@ -202,6 +328,7 @@ async def scan_data_source(
     slug: str,
     source_id: uuid.UUID,
     async_job: bool = Query(default=False, description="If true, enqueue on PostgreSQL background worker"),
+    auto_drift: bool = Query(default=True, description="Automatically generate incremental draft if drift detected"),
     session: AsyncSession = Depends(get_db_session),
 ) -> ScanSummaryResponse | BackgroundJobRead:
     ns = await get_namespace_or_404(session, slug)
@@ -212,12 +339,15 @@ async def scan_data_source(
             session,
             namespace_id=ns.id,
             job_type=JobType.SOURCE_SCAN,
-            payload={"data_source_id": str(src.id)},
+            payload={"data_source_id": str(src.id), "trigger": "manual_async", "auto_drift": auto_drift},
         )
         return BackgroundJobRead.model_validate(job)
 
     try:
-        return await sync_data_source(session, src.id)
+        summary = await sync_data_source(session, src.id)
+        if auto_drift and summary.has_meaningful_changes:
+            await maybe_trigger_auto_drift_mining(session, src, summary, trigger="manual_scan")
+        return summary
     except Exception as exc:
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,

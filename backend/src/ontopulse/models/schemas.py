@@ -98,6 +98,15 @@ class DataSourceCreate(BaseModel):
     description: str = ""
     config: dict[str, Any] = Field(..., description="Connector-specific configuration")
     scope_filter: dict[str, Any] = Field(default_factory=dict)
+    auto_sync_enabled: bool | None = None
+    sync_interval_minutes: int | None = Field(default=None, ge=0, le=10080)
+    auto_mine_on_drift: bool | None = None
+
+
+class DataSourceScheduleUpdate(BaseModel):
+    auto_sync_enabled: bool | None = None
+    sync_interval_minutes: int | None = Field(default=None, ge=0, le=10080)
+    auto_mine_on_drift: bool | None = None
 
 
 class DataSourceRead(BaseModel):
@@ -111,6 +120,11 @@ class DataSourceRead(BaseModel):
     sync_status: SyncStatus
     last_sync_error: str | None
     last_synced_at: datetime | None
+    auto_sync_enabled: bool = True
+    sync_interval_minutes: int = 30
+    auto_mine_on_drift: bool = True
+    next_sync_at: datetime | None = None
+    last_change_summary: dict[str, Any] = Field(default_factory=dict)
     created_at: datetime
 
 
@@ -143,6 +157,13 @@ class ScanSummaryResponse(BaseModel):
     chunks_upserted: int
     implicit_fks_found: int
     duration_ms: int
+    assets_added: int = 0
+    assets_modified: int = 0
+    assets_removed: int = 0
+    chunks_added: int = 0
+    chunks_modified: int = 0
+    has_meaningful_changes: bool = False
+    skipped_unchanged: bool = False
     warnings: list[str] = Field(default_factory=list)
 
 

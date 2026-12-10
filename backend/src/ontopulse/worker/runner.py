@@ -1,4 +1,4 @@
-"""Async worker runner processing PostgreSQL SKIP LOCKED background jobs."""
+"""Async worker runner processing PostgreSQL SKIP LOCKED background jobs and zero-config auto-sync schedules."""
 
 from __future__ import annotations
 
@@ -7,17 +7,22 @@ import contextlib
 import os
 import signal
 import socket
+import time
 import uuid
+from typing import Any
 
 from ontopulse.connectors.service import sync_data_source
 from ontopulse.core.config import get_settings
 from ontopulse.core.database import dispose_engine, get_session_factory
 from ontopulse.core.logging import configure_logging, get_logger
 from ontopulse.models.enums import JobStatus, JobType
-from ontopulse.models.orm import BackgroundJob
+from ontopulse.models.orm import BackgroundJob, DataSource
 from ontopulse.worker.queue import claim_next_job
+from ontopulse.worker.scheduler import enqueue_due_source_scans, maybe_trigger_auto_drift_mining
 
 logger = get_logger(__name__)
+
+SCHEDULER_TICK_SECONDS = 15.0
 
 
 async def process_one_job(worker_id: str) -> bool:
@@ -25,7 +30,7 @@ async def process_one_job(worker_id: str) -> bool:
     factory = get_session_factory()
     job_id: uuid.UUID | None = None
     job_type: str = ""
-    payload: dict = {}
+    payload: dict[str, Any] = {}
 
     async with factory() as session:
         job = await claim_next_job(session, worker_id=worker_id)
@@ -50,7 +55,25 @@ async def process_one_job(worker_id: str) -> bool:
 
                 source_id = uuid.UUID(str(payload["data_source_id"]))
                 summary = await sync_data_source(session, source_id)
-                job.result_json = summary.model_dump(mode="json")
+                result_data: dict[str, Any] = summary.model_dump(mode="json")
+
+                # Automatic drift detection -> deduplicated incremental Draft Changeset
+                if payload.get("auto_drift", True):
+                    source = await session.get(DataSource, source_id)
+                    if source is not None:
+                        job.progress_stage = "checking_drift"
+                        job.progress_pct = 75
+                        await session.flush()
+                        auto_cs = await maybe_trigger_auto_drift_mining(
+                            session,
+                            source,
+                            summary,
+                            trigger=str(payload.get("trigger", "scheduled_auto")),
+                        )
+                        if auto_cs is not None:
+                            result_data["auto_drift_changeset_id"] = str(auto_cs.id)
+
+                job.result_json = result_data
                 job.status = JobStatus.COMPLETED
                 job.progress_stage = "completed"
                 job.progress_pct = 100
@@ -98,8 +121,17 @@ async def process_one_job(worker_id: str) -> bool:
     return True
 
 
+async def run_scheduler_tick() -> int:
+    """Check for due DataSources and enqueue incremental scans. Returns count enqueued."""
+    factory = get_session_factory()
+    async with factory() as session:
+        jobs = await enqueue_due_source_scans(session)
+        await session.commit()
+        return len(jobs)
+
+
 async def worker_loop() -> None:
-    """Main polling loop with graceful shutdown on SIGINT/SIGTERM."""
+    """Main polling loop with built-in auto-sync scheduler and graceful SIGINT/SIGTERM shutdown."""
     settings = get_settings()
     worker_id = f"{socket.gethostname()}-{os.getpid()}"
     stop_event = asyncio.Event()
@@ -109,9 +141,23 @@ async def worker_loop() -> None:
         with contextlib.suppress(NotImplementedError):
             loop.add_signal_handler(sig, stop_event.set)
 
-    logger.info("worker_started", worker_id=worker_id, poll_interval=settings.worker_poll_interval)
+    logger.info(
+        "worker_started",
+        worker_id=worker_id,
+        poll_interval=settings.worker_poll_interval,
+        scheduler_tick_seconds=SCHEDULER_TICK_SECONDS,
+    )
+    last_schedule_check = 0.0
     try:
         while not stop_event.is_set():
+            now_mono = time.monotonic()
+            if now_mono - last_schedule_check >= SCHEDULER_TICK_SECONDS:
+                try:
+                    await run_scheduler_tick()
+                except Exception as exc:
+                    logger.error("auto_sync_scheduler_tick_failed", error=str(exc))
+                last_schedule_check = now_mono
+
             did_work = await process_one_job(worker_id)
             if not did_work:
                 with contextlib.suppress(TimeoutError):

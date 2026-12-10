@@ -40,11 +40,16 @@ async def list_changesets(
     slug: str,
     session: AsyncSession = Depends(get_db_session),
 ) -> list[Changeset]:
+    from ontopulse.models.enums import ChangesetStatus
+
     ns = await get_namespace_or_404(session, slug)
     rows = (
         await session.scalars(
             select(Changeset)
-            .where(Changeset.namespace_id == ns.id)
+            .where(
+                Changeset.namespace_id == ns.id,
+                Changeset.status != ChangesetStatus.SUPPRESSED,
+            )
             .order_by(Changeset.created_at.desc())
         )
     ).all()

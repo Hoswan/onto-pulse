@@ -417,15 +417,21 @@ export function AddSourceModal({ namespaceSlug, onClose, onCreated }: Props) {
           )}
         </div>
 
-        <div className="modal-footer">
-          {!(kind === "documents" && docMode === "upload") && (
-            <button type="button" className="btn" disabled={busy} onClick={handleTest}>
-              <PlugZap size={15} strokeWidth={1.5} /> 测试连接
+        <div
+          className="modal-footer"
+          style={{ justifyContent: "space-between", alignItems: "center" }}
+        >
+          <span className="field-hint">已默认开启自动增量巡检，可在数据源列表一键调整周期</span>
+          <div style={{ display: "flex", gap: 8 }}>
+            {!(kind === "documents" && docMode === "upload") && (
+              <button type="button" className="btn" disabled={busy} onClick={handleTest}>
+                <PlugZap size={15} strokeWidth={1.5} /> 测试连接
+              </button>
+            )}
+            <button type="submit" className="btn btn-primary" disabled={busy}>
+              保存并扫描
             </button>
-          )}
-          <button type="submit" className="btn btn-primary" disabled={busy}>
-            保存并扫描
-          </button>
+          </div>
         </div>
       </form>
     </div>
