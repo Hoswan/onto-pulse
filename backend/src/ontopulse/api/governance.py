@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ontopulse.api.deps import get_namespace_or_404
 from ontopulse.core.database import get_db_session
 from ontopulse.core.security import sha256_text
-from ontopulse.evaluation.evaluator import run_evaluation_suite
+from ontopulse.evaluation.evaluator import auto_generate_eval_scenarios, run_evaluation_suite
 from ontopulse.evaluation.trace_miner import mine_traces_to_changeset, record_agent_trace
 from ontopulse.models.enums import LifecycleStatus, PersonaRole
 from ontopulse.models.orm import AgentTrace, EvalRun, EvalScenario, GovernedMetric, GrantProfile
@@ -283,7 +283,11 @@ async def list_eval_scenarios(
 ) -> list[dict[str, Any]]:
     ns = await get_namespace_or_404(session, slug)
     rows = (
-        await session.scalars(select(EvalScenario).where(EvalScenario.namespace_id == ns.id))
+        await session.scalars(
+            select(EvalScenario)
+            .where(EvalScenario.namespace_id == ns.id, EvalScenario.is_active.is_(True))
+            .order_by(EvalScenario.name.asc())
+        )
     ).all()
     return [
         {
@@ -295,6 +299,43 @@ async def list_eval_scenarios(
         }
         for s in rows
     ]
+
+
+@router.post("/evaluations/scenarios/auto-generate", status_code=status.HTTP_201_CREATED)
+async def api_auto_generate_eval_scenarios(
+    slug: str,
+    session: AsyncSession = Depends(get_db_session),
+) -> dict[str, Any]:
+    ns = await get_namespace_or_404(session, slug)
+    created = await auto_generate_eval_scenarios(session, ns.id)
+    return {
+        "created_count": len(created),
+        "scenarios": [
+            {
+                "id": str(s.id),
+                "name": s.name,
+                "question": s.question,
+                "expected_tier": s.expected_tier,
+                "assertions": s.assertions_json,
+            }
+            for s in created
+        ],
+    }
+
+
+@router.delete("/evaluations/scenarios/{scenario_id}")
+async def delete_eval_scenario(
+    slug: str,
+    scenario_id: uuid.UUID,
+    session: AsyncSession = Depends(get_db_session),
+) -> dict[str, Any]:
+    ns = await get_namespace_or_404(session, slug)
+    sc = await session.get(EvalScenario, scenario_id)
+    if sc is None or sc.namespace_id != ns.id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Eval scenario not found")
+    await session.delete(sc)
+    await session.flush()
+    return {"deleted": True, "id": str(scenario_id)}
 
 
 class EvalRunRequest(BaseModel):

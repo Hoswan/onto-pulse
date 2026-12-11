@@ -7,9 +7,31 @@ from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
-from ontopulse.models.orm import EvalRun, EvalScenario
+from ontopulse.models.enums import GroundingLinkType, GroundingTargetKind, LifecycleStatus
+from ontopulse.models.orm import (
+    EvalRun,
+    EvalScenario,
+    GovernedMetric,
+    GroundingLink,
+    OntologyClass,
+    OntologyRelation,
+)
 from ontopulse.retrieval.engine import agentic_retrieve
+
+_TIER_LABELS: dict[str, str] = {
+    "tier1_governed_metric": "治理指标直算",
+    "tier2_ontology_sql": "本体联邦 SQL",
+    "tier2_federated_api": "联邦 API 直连",
+    "tier2_federated_mcp": "外部 MCP 直连",
+    "tier3_agentic_graphrag": "图谱与文档检索",
+}
+
+
+def _tier_label(tier: Any) -> str:
+    s = str(tier or "")
+    return _TIER_LABELS.get(s, s or "未知")
 
 
 def _evaluate_assertion(assertion: dict[str, Any], retrieval_res: dict[str, Any]) -> tuple[bool, str]:
@@ -20,30 +42,188 @@ def _evaluate_assertion(assertion: dict[str, Any], retrieval_res: dict[str, Any]
 
     if a_type == "contains":
         ok = expected.lower() in answer.lower()
-        return ok, f"Answer contains '{expected}'" if ok else f"Expected '{expected}' in answer"
+        return ok, f"回答包含「{expected}」" if ok else f"期望回答包含「{expected}」，实际未命中"
     if a_type == "not_contains":
         ok = expected.lower() not in answer.lower()
-        return ok, f"Answer excludes '{expected}'" if ok else f"Forbidden '{expected}' found in answer"
+        return ok, f"回答已排除「{expected}」" if ok else f"回答中出现禁止词「{expected}」"
     if a_type == "tier_equals":
         actual_tier = str(retrieval_res.get("tier", ""))
         ok = actual_tier == expected
-        return ok, f"Tier matched '{expected}'" if ok else f"Expected tier '{expected}', got '{actual_tier}'"
+        return (
+            ok,
+            f"路由命中「{_tier_label(expected)}」"
+            if ok
+            else f"期望路由「{_tier_label(expected)}」，实际为「{_tier_label(actual_tier)}」",
+        )
     if a_type == "cites_anchor":
         cite_blob = " ".join(f"{c.get('ref', '')} {c.get('summary', '')}" for c in citations).lower()
         ok = expected.lower() in cite_blob
-        return ok, f"Citations include '{expected}'" if ok else f"Expected citation anchor '{expected}'"
+        return ok, f"引用锚点包含「{expected}」" if ok else f"期望引用锚点包含「{expected}」"
     if a_type == "has_data":
         rows = retrieval_res.get("data") or []
         ok = len(rows) > 0
-        return ok, f"Returned {len(rows)} rows" if ok else "Expected non-empty structured data rows"
+        return ok, f"返回 {len(rows)} 行实时数据" if ok else "期望返回非空结构化数据，实际为空"
 
-    return False, f"Unknown assertion type: {a_type}"
+    return False, f"未知断言类型: {a_type}"
+
+
+async def auto_generate_eval_scenarios(
+    session: AsyncSession,
+    namespace_id: uuid.UUID,
+) -> list[EvalScenario]:
+    """Derive concrete, verifiable EvalScenarios from PUBLISHED metrics, mapped classes, and relations."""
+    existing_names = {
+        s.name
+        for s in (
+            await session.scalars(select(EvalScenario).where(EvalScenario.namespace_id == namespace_id))
+        ).all()
+    }
+    created: list[EvalScenario] = []
+
+    # 1. Up to 2 published Governed Metrics -> deterministic metric calculation scenarios
+    metrics = list(
+        (
+            await session.scalars(
+                select(GovernedMetric)
+                .where(
+                    GovernedMetric.namespace_id == namespace_id,
+                    GovernedMetric.status == LifecycleStatus.PUBLISHED,
+                )
+                .order_by(GovernedMetric.name.asc())
+            )
+        ).all()
+    )
+    for m in metrics[:2]:
+        sc_name = f"metric_{m.name}"
+        if sc_name in existing_names:
+            continue
+        label = (m.synonyms[0] if m.synonyms else m.name)
+        sc = EvalScenario(
+            namespace_id=namespace_id,
+            name=sc_name,
+            question=f"帮我查一下当前{label}是多少？",
+            expected_tier="tier1_governed_metric",
+            assertions_json=[
+                {"type": "has_data", "value": "true"},
+                {"type": "cites_anchor", "value": f"metric:{m.name}"},
+            ],
+        )
+        session.add(sc)
+        created.append(sc)
+        existing_names.add(sc_name)
+
+    # 2. Up to 2 published mapped OntologyClasses with physical table grounding
+    mapped_classes = list(
+        (
+            await session.scalars(
+                select(OntologyClass)
+                .where(
+                    OntologyClass.namespace_id == namespace_id,
+                    OntologyClass.status == LifecycleStatus.PUBLISHED,
+                    OntologyClass.is_mapped.is_(True),
+                )
+                .options(selectinload(OntologyClass.properties))
+                .order_by(OntologyClass.name.asc())
+            )
+        ).all()
+    )
+    cls_by_id = {c.id: c for c in mapped_classes}
+    table_by_cls: dict[uuid.UUID, str] = {}
+    if mapped_classes:
+        g_links = list(
+            (
+                await session.scalars(
+                    select(GroundingLink).where(
+                        GroundingLink.namespace_id == namespace_id,
+                        GroundingLink.target_kind == GroundingTargetKind.CLASS,
+                        GroundingLink.target_id.in_(list(cls_by_id.keys())),
+                        GroundingLink.link_type == GroundingLinkType.R2RML_TABLE,
+                        GroundingLink.status == LifecycleStatus.PUBLISHED,
+                    )
+                )
+            ).all()
+        )
+        for gl in g_links:
+            tbl = str((gl.mapping_spec or {}).get("table") or "")
+            if tbl and gl.target_id not in table_by_cls:
+                table_by_cls[gl.target_id] = tbl
+
+    sql_scenarios_added = 0
+    for cls in mapped_classes:
+        if sql_scenarios_added >= 2:
+            break
+        tbl = table_by_cls.get(cls.id)
+        if not tbl:
+            continue
+        sc_name = f"class_{cls.name.lower()}_sql"
+        if sc_name in existing_names:
+            continue
+        prop_names = {p.name.lower() for p in cls.properties}
+        if "status" in prop_names:
+            q_text = f"统计 {cls.name} 的 status 分布"
+        else:
+            q_text = f"查询 {cls.name} 的总数有多少"
+        sc = EvalScenario(
+            namespace_id=namespace_id,
+            name=sc_name,
+            question=q_text,
+            expected_tier="tier2_ontology_sql",
+            assertions_json=[
+                {"type": "has_data", "value": "true"},
+                {"type": "cites_anchor", "value": tbl},
+            ],
+        )
+        session.add(sc)
+        created.append(sc)
+        existing_names.add(sc_name)
+        sql_scenarios_added += 1
+
+    # 3. Up to 1 published Relation connecting mapped classes -> GraphRAG scenario
+    if cls_by_id:
+        rels = list(
+            (
+                await session.scalars(
+                    select(OntologyRelation)
+                    .where(
+                        OntologyRelation.namespace_id == namespace_id,
+                        OntologyRelation.status == LifecycleStatus.PUBLISHED,
+                        OntologyRelation.source_class_id.in_(list(cls_by_id.keys())),
+                        OntologyRelation.target_class_id.in_(list(cls_by_id.keys())),
+                    )
+                    .order_by(OntologyRelation.name.asc())
+                )
+            ).all()
+        )
+        for rel in rels[:1]:
+            src_c = cls_by_id[rel.source_class_id]
+            tgt_c = cls_by_id[rel.target_class_id]
+            sc_name = f"graph_rel_{src_c.name.lower()}_{tgt_c.name.lower()}"
+            if sc_name in existing_names:
+                continue
+            sc = EvalScenario(
+                namespace_id=namespace_id,
+                name=sc_name,
+                question=f"{src_c.name} 和 {tgt_c.name} 之间的业务关系是什么？",
+                expected_tier="tier3_agentic_graphrag",
+                assertions_json=[
+                    {"type": "contains", "value": src_c.name},
+                    {"type": "contains", "value": rel.name},
+                ],
+            )
+            session.add(sc)
+            created.append(sc)
+            existing_names.add(sc_name)
+
+    if created:
+        await session.flush()
+    return created
 
 
 async def run_evaluation_suite(
     session: AsyncSession,
     namespace_id: uuid.UUID,
     changeset_id: uuid.UUID | None = None,
+    auto_generate_if_empty: bool = True,
 ) -> EvalRun:
     """Run all active EvalScenarios for a namespace and compute score delta vs latest baseline."""
     scenarios = list(
@@ -55,6 +235,18 @@ async def run_evaluation_suite(
             )
         ).all()
     )
+
+    if not scenarios and auto_generate_if_empty:
+        await auto_generate_eval_scenarios(session, namespace_id)
+        scenarios = list(
+            (
+                await session.scalars(
+                    select(EvalScenario)
+                    .where(EvalScenario.namespace_id == namespace_id, EvalScenario.is_active.is_(True))
+                    .order_by(EvalScenario.name.asc())
+                )
+            ).all()
+        )
 
     prev_baseline = await session.scalar(
         select(EvalRun)
@@ -71,13 +263,19 @@ async def run_evaluation_suite(
         assertion_checks: list[dict[str, Any]] = []
 
         all_ok = True
-        if sc.expected_tier and ret.get("tier") != sc.expected_tier:
-            all_ok = False
+        if sc.expected_tier:
+            tier_ok = ret.get("tier") == sc.expected_tier
+            if not tier_ok:
+                all_ok = False
             assertion_checks.append(
                 {
                     "type": "expected_tier",
-                    "passed": False,
-                    "detail": f"Expected {sc.expected_tier}, got {ret.get('tier')}",
+                    "passed": tier_ok,
+                    "detail": (
+                        f"路由命中「{_tier_label(sc.expected_tier)}」"
+                        if tier_ok
+                        else f"期望路由「{_tier_label(sc.expected_tier)}」，实际为「{_tier_label(ret.get('tier'))}」"
+                    ),
                 }
             )
 
@@ -90,22 +288,36 @@ async def run_evaluation_suite(
         if all_ok:
             passed_count += 1
 
+        data_rows = ret.get("data")
+        row_count = len(data_rows) if isinstance(data_rows, list) else 0
         results.append(
             {
                 "scenario_id": str(sc.id),
                 "name": sc.name,
                 "question": sc.question,
+                "expected_tier": sc.expected_tier,
                 "passed": all_ok,
                 "tier_used": ret.get("tier"),
-                "latency_ms": ret.get("latency_ms"),
+                "execution_mode": ret.get("execution_mode"),
+                "data_source_name": ret.get("data_source_name"),
+                "sql": ret.get("sql"),
+                "row_count": row_count,
+                "llm_calls": ret.get("llm_calls", 0),
+                "latency_ms": ret.get("latency_ms", 0),
+                "citations_count": len(ret.get("citations") or []),
                 "assertions": assertion_checks,
-                "answer_preview": str(ret.get("answer", ""))[:300],
+                "answer_preview": str(ret.get("answer", ""))[:360],
             }
         )
 
     total = len(scenarios)
-    score = round(passed_count / total, 4) if total > 0 else 1.0
-    delta = round(score - prev_baseline.score, 4) if prev_baseline is not None else None
+    # Never report fake 100% when zero scenarios ran
+    score = round(passed_count / total, 4) if total > 0 else 0.0
+    delta = (
+        round(score - prev_baseline.score, 4)
+        if (prev_baseline is not None and total > 0 and prev_baseline.total_scenarios > 0)
+        else None
+    )
 
     run = EvalRun(
         namespace_id=namespace_id,

@@ -3,6 +3,7 @@ import type {
   ChangesetSummary,
   DataSource,
   EvalRun,
+  EvalScenario,
   LivingGraphResponse,
   Namespace,
   OntologyInfo,
@@ -177,6 +178,31 @@ export const api = {
       body: JSON.stringify(body),
     }),
 
+  listEvalScenarios: (slug: string) =>
+    req<EvalScenario[]>(`/namespaces/${slug}/evaluations/scenarios`),
+  createEvalScenario: (
+    slug: string,
+    body: {
+      name: string;
+      question: string;
+      expected_tier?: string | null;
+      assertions: Array<{ type: string; value: string }>;
+    }
+  ) =>
+    req<{ id: string; name: string; question: string }>(
+      `/namespaces/${slug}/evaluations/scenarios`,
+      { method: "POST", body: JSON.stringify(body) }
+    ),
+  autoGenerateEvalScenarios: (slug: string) =>
+    req<{ created_count: number; scenarios: EvalScenario[] }>(
+      `/namespaces/${slug}/evaluations/scenarios/auto-generate`,
+      { method: "POST" }
+    ),
+  deleteEvalScenario: (slug: string, scenarioId: string) =>
+    req<{ deleted: boolean; id: string }>(
+      `/namespaces/${slug}/evaluations/scenarios/${scenarioId}`,
+      { method: "DELETE" }
+    ),
   listEvalRuns: (slug: string) => req<EvalRun[]>(`/namespaces/${slug}/evaluations/runs`),
   runEvaluation: (slug: string) =>
     req<EvalRun>(`/namespaces/${slug}/evaluations/runs`, {

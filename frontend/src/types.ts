@@ -147,20 +147,47 @@ export interface W3CExport {
   };
 }
 
+export interface RetrievalTraceStep {
+  step: string;
+  label: string;
+  status: "ok" | "skipped" | "blocked";
+  detail: string;
+  duration_ms: number;
+}
+
+export interface EvalScenario {
+  id: string;
+  name: string;
+  question: string;
+  expected_tier: string | null;
+  assertions: Array<{ type: string; value: string }>;
+}
+
+export interface EvalRunResultItem {
+  scenario_id?: string;
+  name: string;
+  question: string;
+  expected_tier?: string | null;
+  passed: boolean;
+  tier_used: string;
+  execution_mode?: string | null;
+  data_source_name?: string | null;
+  sql?: string | null;
+  row_count?: number;
+  llm_calls?: number;
+  latency_ms: number;
+  citations_count?: number;
+  answer_preview?: string;
+  assertions: Array<{ type: string; passed: boolean; detail: string }>;
+}
+
 export interface EvalRun {
   id: string;
   total_scenarios: number;
   passed_scenarios: number;
   score: number;
   delta_score: number | null;
-  results: Array<{
-    name: string;
-    question: string;
-    passed: boolean;
-    tier_used: string;
-    latency_ms: number;
-    assertions: Array<{ type: string; passed: boolean; detail: string }>;
-  }>;
+  results: EvalRunResultItem[];
   created_at: string;
 }
 

@@ -2,16 +2,77 @@ import { useCallback, useEffect, useState } from "react";
 import {
   CheckCircle2,
   Copy,
+  Database,
   KeyRound,
   Play,
   PlugZap,
   Plus,
+  Sparkles,
+  Trash2,
   Upload,
+  XCircle,
 } from "lucide-react";
 import { api } from "../api";
-import type { EvalRun, OntologyInfo, W3CExport } from "../types";
+import type { EvalRun, EvalScenario, OntologyInfo, W3CExport } from "../types";
 
 export type GovernanceSection = "ontologies" | "metrics" | "serving" | "eval" | "settings";
+
+const EVAL_ROUTE_LABEL: Record<string, string> = {
+  tier1_governed_metric: "治理指标直算",
+  tier2_ontology_sql: "本体联邦 SQL",
+  tier2_federated_api: "联邦 API 直连",
+  tier2_federated_mcp: "外部 MCP 直连",
+  tier3_agentic_graphrag: "图谱与文档检索",
+};
+
+const EVAL_ENGINE_LABEL: Record<string, string> = {
+  direct_readonly_postgres: "PostgreSQL 只读直连",
+  direct_readonly_mysql: "MySQL 只读直连",
+  duckdb_federated: "DuckDB 联邦引擎",
+  federated_api: "REST API 直连",
+  federated_mcp: "外部 MCP 直连",
+  graph_and_docs: "本体图谱与文档索引",
+};
+
+const ASSERTION_TYPE_LABEL: Record<string, string> = {
+  expected_tier: "路由校验",
+  has_data: "非空数据",
+  contains: "包含关键词",
+  not_contains: "排除词",
+  cites_anchor: "引用锚点",
+  tier_equals: "路由匹配",
+};
+
+function renderInlineText(text: string) {
+  const parts = text.split(/(\*\*[^*]+\*\*|`[^`]+`)/g);
+  return parts.map((part, i) => {
+    if (part.startsWith("**") && part.endsWith("**") && part.length > 4) {
+      return (
+        <strong key={i} style={{ fontWeight: 600, color: "var(--ink-primary)" }}>
+          {part.slice(2, -2)}
+        </strong>
+      );
+    }
+    if (part.startsWith("`") && part.endsWith("`") && part.length > 2) {
+      return (
+        <code
+          key={i}
+          className="mono"
+          style={{
+            fontSize: "0.9em",
+            padding: "1px 4px",
+            borderRadius: "var(--radius-xs)",
+            background: "var(--bg-raised)",
+            color: "var(--ink-primary)",
+          }}
+        >
+          {part.slice(1, -1)}
+        </code>
+      );
+    }
+    return <span key={i}>{part}</span>;
+  });
+}
 
 interface Props {
   section: GovernanceSection;
@@ -54,6 +115,16 @@ export function GovernanceCenter({
   const [gDenyCols, setGDenyCols] = useState("");
   const [latestApiKey, setLatestApiKey] = useState("");
 
+  // Eval Scenarios & Selected Run state
+  const [evalScenarios, setEvalScenarios] = useState<EvalScenario[]>([]);
+  const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
+  const [showNewScenarioForm, setShowNewScenarioForm] = useState(false);
+  const [scName, setScName] = useState("");
+  const [scQuestion, setScQuestion] = useState("");
+  const [scExpectedTier, setScExpectedTier] = useState("");
+  const [scAssertType, setScAssertType] = useState("has_data");
+  const [scAssertVal, setScAssertVal] = useState("true");
+
   // W3C Export & BYOO Import
   const [w3cExport, setW3CExport] = useState<W3CExport | null>(null);
   const [byooSlug, setByooSlug] = useState("");
@@ -61,10 +132,11 @@ export function GovernanceCenter({
   const [byooTurtle, setByooTurtle] = useState("");
 
   const loadGovernance = useCallback(async () => {
-    const [llmCfg, mList, gList] = await Promise.all([
+    const [llmCfg, mList, gList, scList] = await Promise.all([
       api.getLlmSettings(),
       api.listMetrics(namespaceSlug),
       api.listGrants(namespaceSlug),
+      api.listEvalScenarios(namespaceSlug),
     ]);
     setLlmBaseUrl(String(llmCfg.llm_base_url || ""));
     setLlmModel(String(llmCfg.llm_model || ""));
@@ -72,11 +144,22 @@ export function GovernanceCenter({
     setLlmConfigured(Boolean(llmCfg.is_configured));
     setMetrics(mList);
     setGrants(gList);
+    setEvalScenarios(scList);
   }, [namespaceSlug]);
 
   useEffect(() => {
     void loadGovernance();
   }, [loadGovernance]);
+
+  useEffect(() => {
+    if (evalRuns.length === 0) {
+      setSelectedRunId(null);
+      return;
+    }
+    if (!selectedRunId || !evalRuns.some((r) => r.id === selectedRunId)) {
+      setSelectedRunId(evalRuns[0].id);
+    }
+  }, [evalRuns, selectedRunId]);
 
   const mcpSnippet = JSON.stringify(
     {
@@ -641,100 +724,518 @@ export function GovernanceCenter({
         {/* ============================================================
             4. 质量评测 (Eval Gate & Trace Feedback Loop)
             ============================================================ */}
-        {section === "eval" && (
-          <>
-            <div className="page-header">
-              <div>
-                <h1 className="page-title">质量评测与反馈自学习</h1>
-                <p className="page-subtitle">
-                  通过断言式评测门禁对照基线监测本体质量回归，并从 Agent 纠偏 Trace 自动沉淀增量修订提案
-                </p>
-              </div>
-              <div style={{ display: "flex", gap: 8 }}>
-                <button
-                  className="btn"
-                  disabled={busy}
-                  onClick={async () => {
-                    setBusy(true);
-                    try {
-                      const res = await api.mineTraces(namespaceSlug);
-                      onBanner(
-                        `Trace 反馈挖掘完成：分析 ${String(res.analyzed_traces ?? 0)} 条，生成 ${String(
-                          res.proposals_created ?? 0
-                        )} 条提案。`
-                      );
-                      await onRefresh();
-                    } finally {
-                      setBusy(false);
-                    }
-                  }}
-                >
-                  挖掘 Trace 反馈
-                </button>
-                <button
-                  className="btn btn-primary"
-                  disabled={busy}
-                  onClick={async () => {
-                    setBusy(true);
-                    try {
-                      await api.runEvaluation(namespaceSlug);
-                      await onRefresh();
-                    } finally {
-                      setBusy(false);
-                    }
-                  }}
-                >
-                  <Play size={14} strokeWidth={1.5} /> 运行回归评测
-                </button>
-              </div>
-            </div>
-
-            <div className="card" style={{ padding: 0, overflow: "hidden" }}>
-              {evalRuns.length === 0 ? (
-                <div style={{ padding: "36px 24px", textAlign: "center", color: "var(--ink-muted)" }}>
-                  暂无评测记录，点击右上角「运行回归评测」建立基线。
+        {section === "eval" && (() => {
+          const selectedRun =
+            evalRuns.find((r) => r.id === selectedRunId) || evalRuns[0] || null;
+          return (
+            <>
+              <div className="page-header">
+                <div>
+                  <h1 className="page-title">质量评测与反馈自学习</h1>
+                  <p className="page-subtitle">
+                    针对已发布本体与物理数据源执行真实端到端检索测试，逐条核验路由、SQL 返回与断言结果
+                  </p>
                 </div>
-              ) : (
-                <table className="table-clean">
-                  <thead>
-                    <tr>
-                      <th>运行时间</th>
-                      <th>通过场景</th>
-                      <th>得分</th>
-                      <th>较基线变化</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {evalRuns.map((r) => (
-                      <tr key={r.id}>
-                        <td className="tabular" style={{ color: "var(--ink-secondary)" }}>
-                          {new Date(r.created_at).toLocaleString()}
-                        </td>
-                        <td className="mono tabular">
-                          {r.passed_scenarios} / {r.total_scenarios}
-                        </td>
-                        <td>
-                          <span
-                            className={`tag mono tabular ${
-                              r.score >= 0.8 ? "tag-positive" : r.score >= 0.5 ? "tag-warning" : "tag-negative"
-                            }`}
+                <div style={{ display: "flex", gap: 8, flexShrink: 0 }}>
+                  <button
+                    className="btn"
+                    disabled={busy}
+                    onClick={async () => {
+                      setBusy(true);
+                      try {
+                        const res = await api.mineTraces(namespaceSlug);
+                        onBanner(
+                          `Trace 反馈挖掘完成：分析 ${String(res.analyzed_traces ?? 0)} 条，生成 ${String(
+                            res.proposals_created ?? 0
+                          )} 条提案。`
+                        );
+                        await onRefresh();
+                      } finally {
+                        setBusy(false);
+                      }
+                    }}
+                  >
+                    挖掘 Trace 反馈
+                  </button>
+                  <button
+                    className="btn btn-primary"
+                    disabled={busy}
+                    onClick={async () => {
+                      setBusy(true);
+                      try {
+                        const run = await api.runEvaluation(namespaceSlug);
+                        await Promise.all([onRefresh(), loadGovernance()]);
+                        setSelectedRunId(run.id);
+                        if (run.total_scenarios === 0) {
+                          onBanner("当前工作空间尚无已发布的本体或指标，无法生成可执行评测场景。");
+                        } else {
+                          onBanner(
+                            `回归评测完成：共真实执行 ${run.total_scenarios} 个场景，通过 ${run.passed_scenarios} 个（${Math.round(
+                              run.score * 100
+                            )}%）。`
+                          );
+                        }
+                      } finally {
+                        setBusy(false);
+                      }
+                    }}
+                  >
+                    <Play size={14} strokeWidth={1.5} /> {busy ? "评测执行中..." : "运行回归评测"}
+                  </button>
+                </div>
+              </div>
+
+              {/* Card 1: Eval Scenario Suite */}
+              <div className="card">
+                <div className="card-header">
+                  <div>
+                    <h2 className="card-title">评测场景集（{evalScenarios.length}）</h2>
+                    <p className="card-desc">
+                      每条场景会真实触发一次检索请求并检验路由、返回数据与引用锚点；首次运行时若为空将自动基于当前已发布本体派生
+                    </p>
+                  </div>
+                  <div style={{ display: "flex", gap: 8, flexShrink: 0 }}>
+                    <button
+                      className="btn btn-sm"
+                      disabled={busy}
+                      onClick={async () => {
+                        setBusy(true);
+                        try {
+                          const res = await api.autoGenerateEvalScenarios(namespaceSlug);
+                          await loadGovernance();
+                          onBanner(
+                            res.created_count > 0
+                              ? `已根据当前已发布本体与指标自动生成 ${res.created_count} 条评测场景。`
+                              : "当前已发布本体对应的标准评测场景均已存在，无需重复生成。"
+                          );
+                        } finally {
+                          setBusy(false);
+                        }
+                      }}
+                    >
+                      <Sparkles size={13} strokeWidth={1.5} /> 自动生成场景
+                    </button>
+                    <button
+                      className="btn btn-sm"
+                      disabled={busy}
+                      onClick={() => setShowNewScenarioForm((v) => !v)}
+                    >
+                      <Plus size={13} strokeWidth={1.5} /> {showNewScenarioForm ? "收起表单" : "新增场景"}
+                    </button>
+                  </div>
+                </div>
+
+                {showNewScenarioForm && (
+                  <div
+                    style={{
+                      padding: 14,
+                      borderRadius: "var(--radius-md)",
+                      background: "var(--bg-raised)",
+                      border: "1px solid var(--border-hairline)",
+                      marginBottom: 14,
+                      display: "grid",
+                      gap: 10,
+                    }}
+                  >
+                    <div style={{ display: "grid", gridTemplateColumns: "1fr 1.6fr 1fr", gap: 10 }}>
+                      <div className="field">
+                        <label className="field-label">场景标识</label>
+                        <input
+                          className="input mono"
+                          placeholder="mrr_check"
+                          value={scName}
+                          onChange={(e) => setScName(e.target.value)}
+                        />
+                      </div>
+                      <div className="field">
+                        <label className="field-label">评测问题</label>
+                        <input
+                          className="input"
+                          placeholder="当前有效MRR是多少？"
+                          value={scQuestion}
+                          onChange={(e) => setScQuestion(e.target.value)}
+                        />
+                      </div>
+                      <div className="field">
+                        <label className="field-label">期望执行路径</label>
+                        <select
+                          className="input"
+                          value={scExpectedTier}
+                          onChange={(e) => setScExpectedTier(e.target.value)}
+                        >
+                          <option value="">不限定</option>
+                          <option value="tier1_governed_metric">治理指标直算</option>
+                          <option value="tier2_ontology_sql">本体联邦 SQL</option>
+                          <option value="tier3_agentic_graphrag">图谱与文档检索</option>
+                        </select>
+                      </div>
+                    </div>
+                    <div style={{ display: "grid", gridTemplateColumns: "200px 1fr auto", gap: 10, alignItems: "end" }}>
+                      <div className="field">
+                        <label className="field-label">断言规则</label>
+                        <select
+                          className="input"
+                          value={scAssertType}
+                          onChange={(e) => {
+                            setScAssertType(e.target.value);
+                            if (e.target.value === "has_data") setScAssertVal("true");
+                            else if (scAssertVal === "true") setScAssertVal("");
+                          }}
+                        >
+                          <option value="has_data">返回非空数据</option>
+                          <option value="contains">回答包含关键词</option>
+                          <option value="cites_anchor">引用指定锚点</option>
+                          <option value="not_contains">回答不包含词</option>
+                        </select>
+                      </div>
+                      <div className="field">
+                        <label className="field-label">断言目标值</label>
+                        <input
+                          className="input mono"
+                          placeholder={scAssertType === "has_data" ? "true" : "例如 t_sub_contract 或 16500"}
+                          value={scAssertVal}
+                          disabled={scAssertType === "has_data"}
+                          onChange={(e) => setScAssertVal(e.target.value)}
+                        />
+                      </div>
+                      <button
+                        className="btn btn-primary"
+                        disabled={busy || !scName.trim() || !scQuestion.trim()}
+                        onClick={async () => {
+                          setBusy(true);
+                          try {
+                            await api.createEvalScenario(namespaceSlug, {
+                              name: scName.trim(),
+                              question: scQuestion.trim(),
+                              expected_tier: scExpectedTier || null,
+                              assertions:
+                                scAssertType === "has_data" || scAssertVal.trim()
+                                  ? [{ type: scAssertType, value: scAssertVal.trim() || "true" }]
+                                  : [],
+                            });
+                            setScName("");
+                            setScQuestion("");
+                            setScExpectedTier("");
+                            setScAssertType("has_data");
+                            setScAssertVal("true");
+                            setShowNewScenarioForm(false);
+                            await loadGovernance();
+                            onBanner("评测场景已保存。");
+                          } finally {
+                            setBusy(false);
+                          }
+                        }}
+                      >
+                        保存场景
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {evalScenarios.length === 0 ? (
+                  <div style={{ padding: "18px 8px", textAlign: "center", color: "var(--ink-muted)", fontSize: 13 }}>
+                    尚未配置评测场景。点击「自动生成场景」或直接点击右上角「运行回归评测」，系统将基于当前已发布指标、映射表与关系自动创建真实用例。
+                  </div>
+                ) : (
+                  <div className="table-wrap">
+                    <table className="table-clean" style={{ tableLayout: "fixed", width: "100%" }}>
+                      <thead>
+                        <tr>
+                          <th style={{ width: "42%" }}>评测问题与场景标识</th>
+                          <th style={{ width: "16%" }}>期望路径</th>
+                          <th style={{ width: "35%" }}>断言条件</th>
+                          <th style={{ width: 52, textAlign: "right" }}>操作</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {evalScenarios.map((sc) => (
+                          <tr key={sc.id}>
+                            <td style={{ wordBreak: "break-word" }}>
+                              <div style={{ fontWeight: 500, color: "var(--ink-primary)" }}>
+                                {sc.question}
+                              </div>
+                              <div
+                                className="mono"
+                                style={{
+                                  fontSize: 11.5,
+                                  color: "var(--ink-muted)",
+                                  marginTop: 2,
+                                  wordBreak: "break-all",
+                                }}
+                              >
+                                {sc.name}
+                              </div>
+                            </td>
+                            <td>
+                              {sc.expected_tier ? (
+                                <span className="tag" style={{ whiteSpace: "nowrap" }}>
+                                  {EVAL_ROUTE_LABEL[sc.expected_tier] || sc.expected_tier}
+                                </span>
+                              ) : (
+                                <span style={{ color: "var(--ink-muted)", fontSize: 12 }}>自动</span>
+                              )}
+                            </td>
+                            <td>
+                              <div style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>
+                                {(sc.assertions || []).map((a, idx) => (
+                                  <span
+                                    key={idx}
+                                    className="tag mono"
+                                    style={{
+                                      fontSize: 11.5,
+                                      whiteSpace: "normal",
+                                      wordBreak: "break-all",
+                                      maxWidth: "100%",
+                                    }}
+                                  >
+                                    {ASSERTION_TYPE_LABEL[a.type] || a.type}
+                                    {a.type !== "has_data" && a.value ? `: ${a.value}` : ""}
+                                  </span>
+                                ))}
+                              </div>
+                            </td>
+                            <td style={{ textAlign: "right" }}>
+                              <button
+                                type="button"
+                                className="btn btn-sm"
+                                title="删除场景"
+                                disabled={busy}
+                                onClick={async () => {
+                                  setBusy(true);
+                                  try {
+                                    await api.deleteEvalScenario(namespaceSlug, sc.id);
+                                    await loadGovernance();
+                                  } finally {
+                                    setBusy(false);
+                                  }
+                                }}
+                              >
+                                <Trash2 size={13} strokeWidth={1.5} />
+                              </button>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+
+              {/* Card 2: Selected Run Per-Scenario Proof */}
+              {selectedRun && (
+                <div className="card">
+                  <div className="card-header">
+                    <div>
+                      <h2 className="card-title">
+                        逐场景执行与断言明细
+                        <span
+                          className="tabular"
+                          style={{ fontWeight: 400, fontSize: 12.5, color: "var(--ink-muted)", marginLeft: 8 }}
+                        >
+                          {new Date(selectedRun.created_at).toLocaleString()}
+                        </span>
+                      </h2>
+                      <p className="card-desc">
+                        每条记录均来自该次回归评测的真实接口返回、实际执行 SQL 与断言校验结果
+                      </p>
+                    </div>
+                    <span
+                      className={`tag mono tabular ${
+                        selectedRun.total_scenarios === 0
+                          ? "tag-warning"
+                          : selectedRun.score >= 0.8
+                          ? "tag-positive"
+                          : selectedRun.score >= 0.5
+                          ? "tag-warning"
+                          : "tag-negative"
+                      }`}
+                    >
+                      {selectedRun.passed_scenarios} / {selectedRun.total_scenarios} 通过（
+                      {selectedRun.total_scenarios === 0 ? "无场景" : `${Math.round(selectedRun.score * 100)}%`}）
+                    </span>
+                  </div>
+
+                  {selectedRun.results.length === 0 ? (
+                    <div style={{ padding: "20px 8px", textAlign: "center", color: "var(--ink-muted)", fontSize: 13 }}>
+                      该次运行未包含可执行场景（旧记录或尚未发布本体）。点击「运行回归评测」即可重新生成并真实执行。
+                    </div>
+                  ) : (
+                    <div className="eval-detail-list">
+                      {selectedRun.results.map((item, idx) => (
+                        <div
+                          key={`${item.name}-${idx}`}
+                          className={`eval-detail-card ${item.passed ? "passed" : "failed"}`}
+                        >
+                          <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                            {item.passed ? (
+                              <CheckCircle2
+                                size={16}
+                                strokeWidth={1.75}
+                                style={{ color: "var(--sem-positive)", flexShrink: 0 }}
+                              />
+                            ) : (
+                              <XCircle
+                                size={16}
+                                strokeWidth={1.75}
+                                style={{ color: "var(--sem-negative)", flexShrink: 0 }}
+                              />
+                            )}
+                            <span style={{ fontWeight: 500, color: "var(--ink-primary)" }}>
+                              {item.question}
+                            </span>
+                            <span className="mono" style={{ fontSize: 11.5, color: "var(--ink-muted)" }}>
+                              {item.name}
+                            </span>
+                          </div>
+                          <div
+                            style={{
+                              display: "flex",
+                              alignItems: "center",
+                              gap: 6,
+                              flexWrap: "wrap",
+                              marginTop: 8,
+                            }}
                           >
-                            {Math.round(r.score * 100)}%
-                          </span>
-                        </td>
-                        <td className="mono tabular" style={{ color: "var(--ink-secondary)" }}>
-                          {r.delta_score === null
-                            ? "基线"
-                            : `${r.delta_score >= 0 ? "+" : ""}${Math.round(r.delta_score * 100)}%`}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
+                            <span className="tag tag-accent">
+                              {EVAL_ROUTE_LABEL[item.tier_used] || item.tier_used}
+                            </span>
+                            {item.execution_mode && (
+                              <span className="tag">
+                                <Database size={11} strokeWidth={1.5} />
+                                {EVAL_ENGINE_LABEL[item.execution_mode] || item.execution_mode}
+                                {item.data_source_name ? ` · ${item.data_source_name}` : ""}
+                              </span>
+                            )}
+                            <span className="tag mono tabular">{item.latency_ms ?? 0} ms</span>
+                            {typeof item.row_count === "number" && item.row_count > 0 && (
+                              <span className="tag mono tabular">{item.row_count} 行</span>
+                            )}
+                          </div>
+
+                          {item.sql && (
+                            <pre className="code-block" style={{ marginTop: 8, marginBottom: 8, fontSize: 12 }}>
+                              {item.sql}
+                            </pre>
+                          )}
+
+                          {item.answer_preview && (
+                            <div className="eval-answer-preview">
+                              {item.answer_preview.split("\n").map((ln, li) => (
+                                <div key={li}>{renderInlineText(ln)}</div>
+                              ))}
+                            </div>
+                          )}
+
+                          <div className="eval-assertions">
+                            {(item.assertions || []).map((a, ai) => (
+                              <div key={ai} className={`eval-assertion-row ${a.passed ? "ok" : "fail"}`}>
+                                {a.passed ? (
+                                  <CheckCircle2 size={13} strokeWidth={1.75} />
+                                ) : (
+                                  <XCircle size={13} strokeWidth={1.75} />
+                                )}
+                                <span className="mono" style={{ fontSize: 11.5, opacity: 0.78 }}>
+                                  [{ASSERTION_TYPE_LABEL[a.type] || a.type}]
+                                </span>
+                                <span>{a.detail}</span>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
               )}
-            </div>
-          </>
-        )}
+
+              {/* Card 3: Historical Runs */}
+              <div className="card" style={{ padding: 0, overflow: "hidden" }}>
+                <div
+                  style={{
+                    padding: "14px 18px",
+                    borderBottom: "1px solid var(--border-hairline)",
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                  }}
+                >
+                  <span style={{ fontWeight: 500, fontSize: 14 }}>历史回归记录</span>
+                  <span className="tabular" style={{ fontSize: 12, color: "var(--ink-muted)" }}>
+                    点击任意一行可切换查看该次逐场景明细
+                  </span>
+                </div>
+                {evalRuns.length === 0 ? (
+                  <div style={{ padding: "32px 24px", textAlign: "center", color: "var(--ink-muted)" }}>
+                    暂无评测记录，点击右上角「运行回归评测」建立基线。
+                  </div>
+                ) : (
+                  <table className="table-clean">
+                    <thead>
+                      <tr>
+                        <th>运行时间</th>
+                        <th>通过场景</th>
+                        <th>总耗时</th>
+                        <th>得分</th>
+                        <th>较基线变化</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {evalRuns.map((r) => {
+                        const totalMs = (r.results || []).reduce(
+                          (acc, it) => acc + (Number(it.latency_ms) || 0),
+                          0
+                        );
+                        const isSelected = selectedRun?.id === r.id;
+                        return (
+                          <tr
+                            key={r.id}
+                            onClick={() => setSelectedRunId(r.id)}
+                            style={{
+                              cursor: "pointer",
+                              background: isSelected ? "var(--accent-soft)" : undefined,
+                            }}
+                          >
+                            <td className="tabular" style={{ color: "var(--ink-secondary)" }}>
+                              {new Date(r.created_at).toLocaleString()}
+                            </td>
+                            <td className="mono tabular">
+                              {r.passed_scenarios} / {r.total_scenarios}
+                            </td>
+                            <td className="mono tabular" style={{ color: "var(--ink-secondary)" }}>
+                              {totalMs} ms
+                            </td>
+                            <td>
+                              {r.total_scenarios === 0 ? (
+                                <span className="tag tag-warning">0 场景</span>
+                              ) : (
+                                <span
+                                  className={`tag mono tabular ${
+                                    r.score >= 0.8
+                                      ? "tag-positive"
+                                      : r.score >= 0.5
+                                      ? "tag-warning"
+                                      : "tag-negative"
+                                  }`}
+                                >
+                                  {Math.round(r.score * 100)}%
+                                </span>
+                              )}
+                            </td>
+                            <td className="mono tabular" style={{ color: "var(--ink-secondary)" }}>
+                              {r.delta_score === null
+                                ? "基线"
+                                : `${r.delta_score >= 0 ? "+" : ""}${Math.round(r.delta_score * 100)}%`}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                )}
+              </div>
+            </>
+          );
+        })()}
 
         {/* ============================================================
             5. 系统设置 (LLM & Embedding Engine Hot Config)

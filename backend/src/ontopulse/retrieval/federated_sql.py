@@ -274,6 +274,8 @@ async def execute_federated_sql(
                             "ok": True,
                             "blocked_by_firewall": False,
                             "execution_mode": f"direct_readonly_{dialect}",
+                            "data_source_name": sole_src.name,
+                            "data_sources": [sole_src.name],
                             "sanitized_sql": rdbms_verdict.sanitized_sql,
                             "tables_referenced": rdbms_verdict.tables_referenced,
                             "columns": cols,
@@ -286,6 +288,8 @@ async def execute_federated_sql(
                             "ok": False,
                             "blocked_by_firewall": False,
                             "execution_mode": f"direct_readonly_{dialect}",
+                            "data_source_name": sole_src.name,
+                            "data_sources": [sole_src.name],
                             "sanitized_sql": rdbms_verdict.sanitized_sql,
                             "tables_referenced": rdbms_verdict.tables_referenced,
                             "error": str(exc),
@@ -293,6 +297,7 @@ async def execute_federated_sql(
 
     # Cross-source or DuckDB/SQLite federated query
     sources_spec = [(s.name, s.kind, decrypt_config(s.encrypted_config)) for s in sources]
+    source_names = [s.name for s in sources]
     try:
         cols, rows = await asyncio.to_thread(
             _run_duckdb_federated_sync, sources_spec, verdict.sanitized_sql
@@ -301,6 +306,8 @@ async def execute_federated_sql(
             "ok": True,
             "blocked_by_firewall": False,
             "execution_mode": "duckdb_federated",
+            "data_source_name": ", ".join(source_names) if source_names else "DuckDB 联邦引擎",
+            "data_sources": source_names,
             "sanitized_sql": verdict.sanitized_sql,
             "tables_referenced": verdict.tables_referenced,
             "columns": cols,
@@ -313,6 +320,8 @@ async def execute_federated_sql(
             "ok": False,
             "blocked_by_firewall": False,
             "execution_mode": "duckdb_federated",
+            "data_source_name": ", ".join(source_names) if source_names else "DuckDB 联邦引擎",
+            "data_sources": source_names,
             "sanitized_sql": verdict.sanitized_sql,
             "tables_referenced": verdict.tables_referenced,
             "error": str(exc),
