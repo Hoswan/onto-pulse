@@ -97,6 +97,21 @@ async def detect_namespace_drift(
                 }
             )
 
+    # Auto-invalidate any ExecutionRecipes referencing broken/inactive assets
+    from ontopulse.retrieval.resolver import invalidate_drifted_recipes
+
+    inactive_asset_ids = {str(a.id) for a in all_assets if not a.is_active}
+    for link in published_links:
+        asset = asset_by_id.get(link.asset_id)
+        if asset is None or not asset.is_active:
+            inactive_asset_ids.add(str(link.asset_id))
+    stale_recipes_marked = await invalidate_drifted_recipes(
+        session,
+        namespace_id,
+        inactive_asset_ids,
+        reason="关联的底层表、接口或工具已下线或发生漂移，请重新验证该经验",
+    )
+
     drifts: list[dict[str, Any]] = [
         *[{"type": "broken_grounding", **b} for b in broken_groundings],
         *[{"type": "ungrounded_new_asset", **u} for u in ungrounded_new_assets],
@@ -109,6 +124,7 @@ async def detect_namespace_drift(
         "broken_groundings_count": len(broken_groundings),
         "ungrounded_new_assets_count": len(ungrounded_new_assets),
         "changed_sources_count": len(changed_sources),
+        "stale_recipes_marked": stale_recipes_marked,
         "broken_groundings": broken_groundings,
         "ungrounded_new_assets": ungrounded_new_assets,
         "changed_sources": changed_sources,

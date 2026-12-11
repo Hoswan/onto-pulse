@@ -256,3 +256,127 @@ async def publish_changeset_endpoint(
         auto_approve_p2=body.auto_approve_p2,
         approve_all_pending=body.approve_all_pending,
     )
+
+
+class ExternalProposalItem(BaseModel):
+    entity_kind: str = Field(..., pattern=r"^(class|relation|rule|metric|conflict)$")
+    operation: str = "upsert"
+    domain_tag: str = "general"
+    triage_bucket: str = TriageBucket.P1_CORE
+    payload: dict[str, Any] = Field(default_factory=dict)
+    rationale: str = ""
+    confidence: float = Field(default=0.85, ge=0.0, le=1.0)
+    evidences: list[dict[str, Any]] = Field(default_factory=list)
+    open_questions: list[str] = Field(default_factory=list)
+
+
+class ExternalProposalCreate(BaseModel):
+    title: str = Field(..., min_length=1, max_length=256)
+    ontology_slug: str = "enterprise-domain"
+    ontology_name: str = "Enterprise Domain Ontology"
+    agent_name: str = "external-coding-agent"
+    summary: str = ""
+    dry_run: bool = False
+    items: list[ExternalProposalItem] = Field(default_factory=list)
+
+
+@router.post("/propose", status_code=status.HTTP_201_CREATED)
+async def submit_external_proposal(
+    slug: str,
+    body: ExternalProposalCreate,
+    session: AsyncSession = Depends(get_db_session),
+) -> dict[str, Any]:
+    """Allow user-owned external Agents (Claude Code / Codex / Antigravity) to submit structured proposals into 变更评审."""
+    from ontopulse.models.enums import (
+        ChangesetOrigin,
+        ChangesetStatus,
+        LifecycleStatus,
+        OntologyKind,
+    )
+    from ontopulse.models.orm import Ontology
+
+    ns = await get_namespace_or_404(session, slug)
+    if not body.items:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Proposal must contain at least one item",
+        )
+
+    if body.dry_run:
+        return {
+            "ok": True,
+            "dry_run": True,
+            "title": body.title,
+            "items_count": len(body.items),
+            "kinds": {
+                k: sum(1 for it in body.items if it.entity_kind == k)
+                for k in sorted({it.entity_kind for it in body.items})
+            },
+        }
+
+    onto = await session.scalar(
+        select(Ontology).where(Ontology.namespace_id == ns.id, Ontology.slug == body.ontology_slug)
+    )
+    if onto is None:
+        onto = Ontology(
+            namespace_id=ns.id,
+            slug=body.ontology_slug,
+            name=body.ontology_name,
+            base_iri=f"https://ontopulse.dev/{ns.slug}/{body.ontology_slug}#",
+            description=f"由外部 Agent ({body.agent_name}) 协同构建的领域本体",
+            kind=OntologyKind.INDUCED,
+            status=LifecycleStatus.DRAFT,
+            version=1,
+        )
+        session.add(onto)
+        await session.flush()
+
+    cs = Changeset(
+        namespace_id=ns.id,
+        ontology_id=onto.id,
+        title=body.title,
+        origin=ChangesetOrigin.EXTERNAL_AGENT,
+        status=ChangesetStatus.IN_REVIEW,
+        summary_json={
+            "agent_name": body.agent_name,
+            "summary": body.summary,
+            "total_items": len(body.items),
+        },
+    )
+    session.add(cs)
+    await session.flush()
+
+    created_items: list[dict[str, Any]] = []
+    for it in body.items:
+        bucket = (
+            it.triage_bucket
+            if it.triage_bucket in (TriageBucket.P0_CONFLICT, TriageBucket.P1_CORE, TriageBucket.P2_BATCH)
+            else TriageBucket.P1_CORE
+        )
+        ci = ChangesetItem(
+            changeset_id=cs.id,
+            operation=it.operation,
+            entity_kind=it.entity_kind,
+            domain_tag=it.domain_tag,
+            triage_bucket=bucket,
+            decision_status=DecisionStatus.PENDING,
+            payload_json=it.payload,
+            decision_dossier={
+                "rationale": it.rationale or f"由 {body.agent_name} 提交的增量提案",
+                "confidence": it.confidence,
+                "evidences": it.evidences,
+                "alternatives_rejected": [],
+                "open_questions": it.open_questions,
+            },
+        )
+        session.add(ci)
+        created_items.append({"entity_kind": it.entity_kind, "triage_bucket": bucket})
+
+    await session.flush()
+    return {
+        "ok": True,
+        "changeset_id": str(cs.id),
+        "title": cs.title,
+        "status": cs.status,
+        "items_count": len(created_items),
+    }

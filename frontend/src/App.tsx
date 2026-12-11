@@ -3,6 +3,7 @@ import {
   Activity,
   BarChart3,
   Boxes,
+  Cpu,
   Database,
   GitPullRequest,
   KeyRound,
@@ -13,7 +14,6 @@ import {
   Plus,
   RefreshCw,
   Search,
-  Settings,
   X,
 } from "lucide-react";
 import { api } from "./api";
@@ -51,7 +51,7 @@ const VIEW_META: Record<ActiveView, { group: string; label: string }> = {
   playground: { group: "服务与消费", label: "检索验证" },
   serving: { group: "服务与消费", label: "Agent 接入" },
   eval: { group: "服务与消费", label: "质量评测" },
-  settings: { group: "平台", label: "系统设置" },
+  settings: { group: "平台", label: "Agent Runtime" },
 };
 
 export function App() {
@@ -445,16 +445,16 @@ export function App() {
           ))}
         </nav>
 
-        {/* Pinned Bottom System Settings */}
+        {/* Pinned Bottom Agent Runtime */}
         <div className="sidebar-footer">
           <button
             type="button"
             className={`sidebar-item ${view === "settings" ? "active" : ""}`}
             onClick={() => setView("settings")}
-            title={sidebarCollapsed ? "系统设置" : undefined}
+            title={sidebarCollapsed ? "Agent Runtime" : undefined}
           >
-            <Settings size={16} strokeWidth={1.5} style={{ flexShrink: 0 }} />
-            {!sidebarCollapsed && <span className="sidebar-item-label">系统设置</span>}
+            <Cpu size={16} strokeWidth={1.5} style={{ flexShrink: 0 }} />
+            {!sidebarCollapsed && <span className="sidebar-item-label">Agent Runtime</span>}
           </button>
         </div>
       </aside>

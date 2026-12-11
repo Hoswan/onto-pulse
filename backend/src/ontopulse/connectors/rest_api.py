@@ -199,9 +199,9 @@ class RestApiConnector(BaseConnector):
         return result
 
     def probe(self, action: str, params: dict[str, Any]) -> ProbeResult:
-        """Strictly read-only live HTTP GET execution against the external REST API."""
-        if action != "call_get":
-            return ProbeResult(ok=False, summary=f"Only read-only `call_get` probe is allowed; got '{action}'")
+        """Execute read-only GET (`call_get`) or governed OntologyAction HTTP mutation (`call_request`)."""
+        if action not in ("call_get", "call_request"):
+            return ProbeResult(ok=False, summary=f"Unsupported REST probe action '{action}'")
 
         base_url = str(self.config.get("base_url") or "").rstrip("/") + "/"
         path = str(params.get("path") or "").lstrip("/")
@@ -214,11 +214,19 @@ class RestApiConnector(BaseConnector):
             path = path.replace(f"{{{k}}}", str(v))
 
         target_url = urljoin(base_url, path)
-        query_params = params.get("query") or {}
+        query_params = params.get("query") or params.get("params") or {}
+        method = "GET" if action == "call_get" else str(params.get("method") or "POST").upper()
+        json_body = params.get("json_body") if action == "call_request" else None
 
         try:
             with httpx.Client(timeout=15.0, follow_redirects=True) as client:
-                resp = client.get(target_url, headers=self._headers(), params=query_params)
+                resp = client.request(
+                    method,
+                    target_url,
+                    headers=self._headers(),
+                    params=query_params or None,
+                    json=json_body,
+                )
                 resp.raise_for_status()
                 try:
                     body = resp.json()
@@ -226,9 +234,9 @@ class RestApiConnector(BaseConnector):
                     body = resp.text[:2000]
                 return ProbeResult(
                     ok=True,
-                    summary=f"GET {target_url} returned HTTP {resp.status_code}",
+                    summary=f"{method} {target_url} returned HTTP {resp.status_code}",
                     data=body,
-                    source_anchor=f"api_get:{target_url}",
+                    source_anchor=f"api_{method.lower()}:{target_url}",
                 )
         except Exception as exc:
-            return ProbeResult(ok=False, summary=f"REST API GET probe failed: {exc}")
+            return ProbeResult(ok=False, summary=f"REST API {method} request failed: {exc}")

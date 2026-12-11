@@ -118,6 +118,7 @@ class ChangesetOrigin(StrEnum):
     TRACE_FEEDBACK = "trace_feedback"
     BYOO_IMPORT = "byoo_import"
     DRIFT_REINDUCE = "drift_reinduce"
+    EXTERNAL_AGENT = "external_agent"
 
 
 class ChangesetStatus(StrEnum):
@@ -168,3 +169,40 @@ class FeedbackSignal(StrEnum):
     NEGATIVE = "negative"
     CORRECTION = "correction"
     NEUTRAL = "neutral"
+
+
+class RecipeTrustStatus(StrEnum):
+    CANDIDATE = "candidate"
+    VERIFIED = "verified"
+    STALE = "stale"
+
+
+class RuntimeProvider(StrEnum):
+    CLAUDE = "claude"
+    CODEX = "codex"
+    ANTIGRAVITY = "antigravity"
+    CURSOR = "cursor"
+    OPENCODE = "opencode"
+    CUSTOM = "custom"
+
+
+class RuntimeStatus(StrEnum):
+    ONLINE = "online"
+    BUSY = "busy"
+    OFFLINE = "offline"
+
+
+class AgentTaskType(StrEnum):
+    MINE_ONTOLOGY = "mine_ontology"
+    RECONCILE_DRIFT = "reconcile_drift"
+    EVAL_DIAGNOSE = "eval_diagnose"
+    REVIEW_ASSIST = "review_assist"
+
+
+class AgentTaskStatus(StrEnum):
+    QUEUED = "queued"
+    CLAIMED = "claimed"
+    RUNNING = "running"
+    COMPLETED = "completed"
+    FAILED = "failed"
+    CANCELLED = "cancelled"

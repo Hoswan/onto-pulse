@@ -23,6 +23,13 @@ from ontopulse.evaluation.trace_miner import record_agent_trace
 from ontopulse.models.orm import GrantProfile, Namespace
 from ontopulse.retrieval.engine import agentic_retrieve, search_ontology, traverse_ontology
 from ontopulse.retrieval.federated_sql import execute_federated_sql
+from ontopulse.retrieval.resolver import (
+    discover_catalog,
+    execute_ontology_action,
+    query_ontology_object,
+    resolve_intent,
+    show_schema_entity,
+)
 
 MCP_TOOL_SPECS: list[dict[str, Any]] = [
     {
@@ -35,6 +42,7 @@ MCP_TOOL_SPECS: list[dict[str, Any]] = [
                 "query": {"type": "string"},
                 "domain_tag": {"type": "string"},
                 "limit": {"type": "integer", "default": 10},
+                "detail": {"type": "string", "enum": ["summary", "full"], "default": "summary"},
             },
             "required": ["namespace_slug", "query"],
         },
@@ -54,13 +62,14 @@ MCP_TOOL_SPECS: list[dict[str, Any]] = [
     },
     {
         "name": "onto_retrieve",
-        "description": "3-Tier grounded enterprise context retrieval (Tier 1 Governed Metrics -> Tier 2 Ontology SQL -> Tier 3 GraphRAG) with citations.",
+        "description": "Grounded enterprise context retrieval (Metrics -> Federated Query -> GraphRAG) with citations.",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "namespace_slug": {"type": "string"},
                 "question": {"type": "string"},
                 "grant_api_key": {"type": "string"},
+                "detail": {"type": "string", "enum": ["summary", "full"], "default": "summary"},
             },
             "required": ["namespace_slug", "question"],
         },
@@ -99,6 +108,100 @@ MCP_TOOL_SPECS: list[dict[str, Any]] = [
     },
 ]
 
+# Progressive-disclosure, protocol-transparent consumer MCP toolset (pre-bound to workspace & grant header)
+PROGRESSIVE_MCP_TOOL_SPECS: list[dict[str, Any]] = [
+    {
+        "name": "onto_resolve",
+        "description": "[Fast-Path First] Resolve a business intent in 1 step: hits governed metrics or verified multi-protocol experiences directly; on miss returns a compact closed Context Pack without multi-turn exploration.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "intent": {"type": "string", "description": "Natural-language business question or task intent"},
+                "execute_if_fast": {"type": "boolean", "default": True},
+                "params": {"type": "object", "default": {}},
+            },
+            "required": ["intent"],
+        },
+    },
+    {
+        "name": "onto_catalog",
+        "description": "[L0 Discovery] Compact overview of published business objects, governed metrics, and actions (~150 tokens, zero storage details).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "domain_tag": {"type": "string"},
+            },
+            "required": [],
+        },
+    },
+    {
+        "name": "onto_schema_show",
+        "description": "[L1 Inspect] Inspect one business object (including its properties, rules, and relations), governed metric, or action.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "name": {"type": "string"},
+                "hops": {"type": "integer", "default": 1},
+            },
+            "required": ["name"],
+        },
+    },
+    {
+        "name": "onto_query_object",
+        "description": "[L2 Read] Query a published business object by attribute filters. Underlying DB/REST API/MCP routing and PII redaction are handled transparently.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "class_name": {"type": "string"},
+                "filters": {"type": "object", "default": {}},
+                "fields": {"type": "array", "items": {"type": "string"}},
+                "limit": {"type": "integer", "default": 20},
+            },
+            "required": ["class_name"],
+        },
+    },
+    {
+        "name": "onto_retrieve",
+        "description": "[L2 Read] Ask a natural-language question routed across governed metrics, ontology queries, and documents. Use detail='summary' (default) to save tokens or 'full' for execution trace.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "question": {"type": "string"},
+                "detail": {"type": "string", "enum": ["summary", "full"], "default": "summary"},
+            },
+            "required": ["question"],
+        },
+    },
+    {
+        "name": "onto_exec_action",
+        "description": "[L2 Action] Execute a governed business action registered in the ontology (supports dry_run=true preview).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "action_name": {"type": "string"},
+                "params": {"type": "object", "default": {}},
+                "dry_run": {"type": "boolean", "default": False},
+            },
+            "required": ["action_name"],
+        },
+    },
+    {
+        "name": "onto_report_trace",
+        "description": "[L2 Feedback] Report a verified experience or correction note into onto-pulse's governed learning loop.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "question": {"type": "string"},
+                "answer": {"type": "string"},
+                "feedback_signal": {"type": "string", "default": "positive"},
+                "correction_note": {"type": "string"},
+                "agent_name": {"type": "string", "default": "mcp-client"},
+            },
+            "required": ["question"],
+        },
+    },
+]
+
 
 async def _resolve_ns_and_grant(
     session: AsyncSession,
@@ -128,19 +231,77 @@ async def dispatch_mcp_tool(
     tool_name: str,
     arguments: dict[str, Any],
 ) -> dict[str, Any]:
-    """Execute one of the 5 onto-pulse MCP tools inside a transactional AsyncSession."""
+    """Execute one of the onto-pulse MCP tools inside a transactional AsyncSession."""
     ns_slug = str(arguments.get("namespace_slug", ""))
     grant_key = arguments.get("grant_api_key")
     ns, grant = await _resolve_ns_and_grant(session, ns_slug, grant_key)
 
+    if tool_name == "onto_resolve":
+        return await resolve_intent(
+            session,
+            ns.id,
+            intent=str(arguments.get("intent") or arguments.get("question") or ""),
+            execute_if_fast=bool(arguments.get("execute_if_fast", True)),
+            params=arguments.get("params") or {},
+            grant=grant,
+        )
+    if tool_name == "onto_catalog":
+        return await discover_catalog(
+            session,
+            ns.id,
+            domain_tag=arguments.get("domain_tag"),
+        )
+    if tool_name == "onto_schema_show":
+        return await show_schema_entity(
+            session,
+            ns.id,
+            name=str(arguments["name"]),
+            hops=int(arguments.get("hops", 1)),
+            include_groundings=False,
+        )
+    if tool_name == "onto_query_object":
+        return await query_ontology_object(
+            session,
+            ns.id,
+            class_name=str(arguments["class_name"]),
+            filters=arguments.get("filters") or {},
+            fields=arguments.get("fields"),
+            limit=int(arguments.get("limit", 20)),
+            grant=grant,
+        )
+    if tool_name == "onto_exec_action":
+        return await execute_ontology_action(
+            session,
+            ns.id,
+            action_name=str(arguments["action_name"]),
+            params=arguments.get("params") or {},
+            dry_run=bool(arguments.get("dry_run", False)),
+        )
     if tool_name == "onto_search":
-        return await search_ontology(
+        res = await search_ontology(
             session,
             ns.id,
             query=str(arguments.get("query", "")),
             domain_tag=arguments.get("domain_tag"),
             limit=int(arguments.get("limit", 10)),
         )
+        if str(arguments.get("detail", "full")).lower() == "summary":
+            return {
+                "query": res["query"],
+                "count": res["count"],
+                "entities": [
+                    {
+                        "name": e["name"],
+                        "display_name": e["display_name"],
+                        "domain_tag": e["domain_tag"],
+                        "queryable": e["is_mapped"],
+                        "summary": (e["description"] or "")[:140],
+                        "property_names": [p["name"] for p in e["properties"]],
+                    }
+                    for e in res["entities"]
+                ],
+            }
+        return res
     if tool_name == "onto_traverse":
         return await traverse_ontology(
             session,
@@ -149,12 +310,23 @@ async def dispatch_mcp_tool(
             max_hops=int(arguments.get("max_hops", 2)),
         )
     if tool_name == "onto_retrieve":
-        return await agentic_retrieve(
+        res = await agentic_retrieve(
             session,
             ns.id,
             question=str(arguments["question"]),
             grant=grant,
         )
+        if str(arguments.get("detail", "full")).lower() == "summary":
+            compact: dict[str, Any] = {
+                "tier": res.get("tier"),
+                "answer": res.get("answer"),
+                "latency_ms": res.get("latency_ms"),
+                "citations": res.get("citations") or [],
+            }
+            if res.get("data") is not None:
+                compact["data"] = res["data"]
+            return compact
+        return res
     if tool_name == "onto_execute_sql":
         return await execute_federated_sql(
             session,

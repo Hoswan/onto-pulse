@@ -11,10 +11,21 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ontopulse.api.deps import get_namespace_or_404
 from ontopulse.core.database import get_db_session
 from ontopulse.core.security import sha256_text
-from ontopulse.mcp_server.server import MCP_TOOL_SPECS, dispatch_mcp_tool
+from ontopulse.mcp_server.server import (
+    MCP_TOOL_SPECS,
+    PROGRESSIVE_MCP_TOOL_SPECS,
+    dispatch_mcp_tool,
+)
 from ontopulse.models.orm import GrantProfile
 from ontopulse.retrieval.engine import agentic_retrieve, search_ontology, traverse_ontology
 from ontopulse.retrieval.federated_sql import execute_federated_sql
+from ontopulse.retrieval.resolver import (
+    discover_catalog,
+    execute_ontology_action,
+    query_ontology_object,
+    resolve_intent,
+    show_schema_entity,
+)
 
 router = APIRouter(tags=["retrieval-and-mcp"])
 
@@ -40,10 +51,128 @@ async def _resolve_optional_grant(
     return grant
 
 
+def _extract_grant_header(x_grant_key: str | None, authorization: str | None) -> str | None:
+    if x_grant_key:
+        return x_grant_key
+    if authorization and authorization.lower().startswith("bearer "):
+        tok = authorization[7:].strip()
+        if tok.startswith("opk_"):
+            return tok
+    return None
+
+
 class SearchRequest(BaseModel):
     query: str = ""
     domain_tag: str | None = None
     limit: int = Field(default=10, ge=1, le=50)
+
+
+@router.get("/api/v1/namespaces/{slug}/schema/discover")
+async def api_schema_discover(
+    slug: str,
+    domain: str | None = None,
+    session: AsyncSession = Depends(get_db_session),
+) -> dict[str, Any]:
+    """L0 progressive discovery: compact catalog of published business objects, metrics, and actions."""
+    ns = await get_namespace_or_404(session, slug)
+    return await discover_catalog(session, ns.id, domain_tag=domain)
+
+
+@router.get("/api/v1/namespaces/{slug}/schema/show/{name}")
+async def api_schema_show(
+    slug: str,
+    name: str,
+    hops: int = 1,
+    include_groundings: bool = False,
+    session: AsyncSession = Depends(get_db_session),
+) -> dict[str, Any]:
+    """L1 progressive inspection: show one published class (with relations), metric, or action."""
+    ns = await get_namespace_or_404(session, slug)
+    return await show_schema_entity(
+        session, ns.id, name=name, hops=hops, include_groundings=include_groundings
+    )
+
+
+class ResolveRequest(BaseModel):
+    intent: str = Field(..., min_length=1)
+    execute_if_fast: bool = True
+    params: dict[str, Any] = Field(default_factory=dict)
+
+
+@router.post("/api/v1/namespaces/{slug}/resolve")
+async def api_resolve_intent(
+    slug: str,
+    body: ResolveRequest,
+    x_grant_key: str | None = Header(default=None),
+    authorization: str | None = Header(default=None),
+    session: AsyncSession = Depends(get_db_session),
+) -> dict[str, Any]:
+    """Fast-Path First resolver: metric / verified multi-protocol recipe hit or single-shot Context Pack."""
+    ns = await get_namespace_or_404(session, slug)
+    grant = await _resolve_optional_grant(session, ns.id, _extract_grant_header(x_grant_key, authorization))
+    return await resolve_intent(
+        session,
+        ns.id,
+        intent=body.intent,
+        execute_if_fast=body.execute_if_fast,
+        params=body.params,
+        grant=grant,
+    )
+
+
+class ObjectQueryRequest(BaseModel):
+    class_name: str = Field(..., min_length=1)
+    filters: dict[str, Any] = Field(default_factory=dict)
+    fields: list[str] | None = None
+    limit: int = Field(default=20, ge=1, le=200)
+
+
+@router.post("/api/v1/namespaces/{slug}/query/object")
+async def api_query_object(
+    slug: str,
+    body: ObjectQueryRequest,
+    x_grant_key: str | None = Header(default=None),
+    authorization: str | None = Header(default=None),
+    session: AsyncSession = Depends(get_db_session),
+) -> dict[str, Any]:
+    """Protocol-transparent ontology object query across DB, REST API, and External MCP with auto PII redaction."""
+    ns = await get_namespace_or_404(session, slug)
+    grant = await _resolve_optional_grant(session, ns.id, _extract_grant_header(x_grant_key, authorization))
+    return await query_ontology_object(
+        session,
+        ns.id,
+        class_name=body.class_name,
+        filters=body.filters,
+        fields=body.fields,
+        limit=body.limit,
+        grant=grant,
+    )
+
+
+class ActionExecRequest(BaseModel):
+    action_name: str = Field(..., min_length=1)
+    params: dict[str, Any] = Field(default_factory=dict)
+    dry_run: bool = False
+
+
+@router.post("/api/v1/namespaces/{slug}/exec/action")
+async def api_exec_action(
+    slug: str,
+    body: ActionExecRequest,
+    x_grant_key: str | None = Header(default=None),
+    authorization: str | None = Header(default=None),
+    session: AsyncSession = Depends(get_db_session),
+) -> dict[str, Any]:
+    """Execute a governed OntologyAction transparently over REST API or External MCP."""
+    ns = await get_namespace_or_404(session, slug)
+    await _resolve_optional_grant(session, ns.id, _extract_grant_header(x_grant_key, authorization))
+    return await execute_ontology_action(
+        session,
+        ns.id,
+        action_name=body.action_name,
+        params=body.params,
+        dry_run=body.dry_run,
+    )
 
 
 @router.post("/api/v1/namespaces/{slug}/retrieve/search")
@@ -80,10 +209,11 @@ async def api_agentic_retrieve(
     slug: str,
     body: AskRequest,
     x_grant_key: str | None = Header(default=None),
+    authorization: str | None = Header(default=None),
     session: AsyncSession = Depends(get_db_session),
 ) -> dict[str, Any]:
     ns = await get_namespace_or_404(session, slug)
-    grant = await _resolve_optional_grant(session, ns.id, x_grant_key)
+    grant = await _resolve_optional_grant(session, ns.id, _extract_grant_header(x_grant_key, authorization))
     return await agentic_retrieve(session, ns.id, body.question, grant=grant)
 
 
@@ -97,15 +227,16 @@ async def api_execute_sql(
     slug: str,
     body: SqlExecuteRequest,
     x_grant_key: str | None = Header(default=None),
+    authorization: str | None = Header(default=None),
     session: AsyncSession = Depends(get_db_session),
 ) -> dict[str, Any]:
     ns = await get_namespace_or_404(session, slug)
-    grant = await _resolve_optional_grant(session, ns.id, x_grant_key)
+    grant = await _resolve_optional_grant(session, ns.id, _extract_grant_header(x_grant_key, authorization))
     return await execute_federated_sql(session, ns.id, body.sql, grant=grant, max_rows=body.max_rows)
 
 
 # ---------------------------------------------------------------------------
-# Standard HTTP JSON-RPC 2.0 MCP Endpoint (/api/v1/mcp)
+# Standard HTTP JSON-RPC 2.0 MCP Endpoint (/api/v1/mcp & /api/v1/namespaces/{slug}/mcp)
 # ---------------------------------------------------------------------------
 
 
@@ -114,35 +245,6 @@ class JsonRpcRequest(BaseModel):
     id: int | str | None = 1
     method: str
     params: dict[str, Any] = Field(default_factory=dict)
-
-
-def _scoped_mcp_tool_specs() -> list[dict[str, Any]]:
-    """Return MCP tool schemas with namespace_slug and grant_api_key pre-bound by the URL & HTTP header."""
-    scoped: list[dict[str, Any]] = []
-    for spec in MCP_TOOL_SPECS:
-        schema = spec.get("inputSchema") or {}
-        props = {
-            k: v
-            for k, v in (schema.get("properties") or {}).items()
-            if k not in {"namespace_slug", "grant_api_key"}
-        }
-        req_fields = [
-            f
-            for f in (schema.get("required") or [])
-            if f not in {"namespace_slug", "grant_api_key"}
-        ]
-        scoped.append(
-            {
-                "name": spec["name"],
-                "description": spec["description"],
-                "inputSchema": {
-                    "type": "object",
-                    "properties": props,
-                    "required": req_fields,
-                },
-            }
-        )
-    return scoped
 
 
 async def _handle_mcp_jsonrpc(
@@ -166,7 +268,7 @@ async def _handle_mcp_jsonrpc(
             },
         }
     if req.method == "tools/list":
-        tools = _scoped_mcp_tool_specs() if bound_namespace_slug else MCP_TOOL_SPECS
+        tools = PROGRESSIVE_MCP_TOOL_SPECS if bound_namespace_slug else MCP_TOOL_SPECS
         return {"jsonrpc": "2.0", "id": req.id, "result": {"tools": tools}}
     if req.method == "tools/call":
         tool_name = str(req.params.get("name", ""))
@@ -205,9 +307,7 @@ async def mcp_jsonrpc_endpoint(
     session: AsyncSession = Depends(get_db_session),
 ) -> dict[str, Any]:
     """Global HTTP JSON-RPC 2.0 MCP endpoint supporting initialize, tools/list, and tools/call."""
-    header_key = x_grant_key
-    if not header_key and authorization and authorization.lower().startswith("bearer "):
-        header_key = authorization[7:].strip()
+    header_key = _extract_grant_header(x_grant_key, authorization)
     return await _handle_mcp_jsonrpc(req, session, bound_grant_key=header_key)
 
 
@@ -219,11 +319,9 @@ async def scoped_mcp_jsonrpc_endpoint(
     authorization: str | None = Header(default=None),
     session: AsyncSession = Depends(get_db_session),
 ) -> dict[str, Any]:
-    """Workspace-scoped zero-config MCP endpoint: pre-binds namespace_slug and X-Grant-Key/Bearer automatically."""
+    """Workspace-scoped progressive-disclosure MCP endpoint: pre-binds namespace_slug and X-Grant-Key/Bearer automatically."""
     await get_namespace_or_404(session, slug)
-    header_key = x_grant_key
-    if not header_key and authorization and authorization.lower().startswith("bearer "):
-        header_key = authorization[7:].strip()
+    header_key = _extract_grant_header(x_grant_key, authorization)
     return await _handle_mcp_jsonrpc(
         req, session, bound_namespace_slug=slug, bound_grant_key=header_key
     )

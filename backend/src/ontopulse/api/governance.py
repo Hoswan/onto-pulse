@@ -14,13 +14,15 @@ from ontopulse.core.database import get_db_session
 from ontopulse.core.security import sha256_text
 from ontopulse.evaluation.evaluator import auto_generate_eval_scenarios, run_evaluation_suite
 from ontopulse.evaluation.trace_miner import mine_traces_to_changeset, record_agent_trace
-from ontopulse.models.enums import LifecycleStatus, PersonaRole
+from ontopulse.models.enums import LifecycleStatus, PersonaRole, RecipeTrustStatus
 from ontopulse.models.orm import (
     AgentTrace,
     EvalRun,
     EvalScenario,
+    ExecutionRecipe,
     GovernedMetric,
     GrantProfile,
+    OntologyAction,
     OntologyClass,
     OntologyProperty,
 )
@@ -463,3 +465,228 @@ async def import_byoo_w3c(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail=f"Invalid OWL/Turtle content: {exc}",
         ) from exc
+
+
+# --- Multi-Protocol Execution Experiences (Recipes) ---
+
+
+class ExperienceCreate(BaseModel):
+    name: str = Field(..., min_length=1, max_length=128)
+    summary: str = ""
+    question_patterns: list[str] = Field(default_factory=list)
+    protocol_kinds: list[str] = Field(default_factory=list)
+    steps: list[dict[str, Any]] = Field(default_factory=list)
+    involved_class_names: list[str] = Field(default_factory=list)
+    involved_asset_ids: list[str] = Field(default_factory=list)
+    verified: bool = False
+
+
+def _serialize_recipe(r: ExecutionRecipe) -> dict[str, Any]:
+    return {
+        "id": str(r.id),
+        "name": r.name,
+        "summary": r.summary,
+        "question_patterns": r.question_patterns,
+        "protocol_kinds": r.protocol_kinds,
+        "steps": r.steps_json,
+        "involved_class_names": r.involved_class_names,
+        "involved_asset_ids": r.involved_asset_ids,
+        "trust_status": r.trust_status,
+        "stale_reason": r.stale_reason,
+        "success_count": r.success_count,
+        "failure_count": r.failure_count,
+        "last_used_at": r.last_used_at.isoformat() if r.last_used_at else None,
+        "created_at": r.created_at.isoformat(),
+    }
+
+
+@router.get("/experiences")
+async def list_experiences(
+    slug: str,
+    trust_status: str | None = None,
+    session: AsyncSession = Depends(get_db_session),
+) -> list[dict[str, Any]]:
+    ns = await get_namespace_or_404(session, slug)
+    stmt = select(ExecutionRecipe).where(ExecutionRecipe.namespace_id == ns.id)
+    if trust_status:
+        stmt = stmt.where(ExecutionRecipe.trust_status == trust_status)
+    rows = (await session.scalars(stmt.order_by(ExecutionRecipe.success_count.desc(), ExecutionRecipe.updated_at.desc()))).all()
+    return [_serialize_recipe(r) for r in rows]
+
+
+@router.post("/experiences", status_code=status.HTTP_201_CREATED)
+async def create_experience(
+    slug: str,
+    body: ExperienceCreate,
+    session: AsyncSession = Depends(get_db_session),
+) -> dict[str, Any]:
+    ns = await get_namespace_or_404(session, slug)
+    existing = await session.scalar(
+        select(ExecutionRecipe).where(
+            ExecutionRecipe.namespace_id == ns.id, ExecutionRecipe.name == body.name
+        )
+    )
+    inferred_protocols = body.protocol_kinds or sorted(
+        {str(s.get("kind") or "object_query") for s in body.steps}
+    )
+    if existing is not None:
+        existing.summary = body.summary or existing.summary
+        existing.question_patterns = [str(x) for x in dict.fromkeys([*(existing.question_patterns or []), *body.question_patterns])]
+        existing.protocol_kinds = inferred_protocols or existing.protocol_kinds
+        if body.steps:
+            existing.steps_json = body.steps
+        existing.involved_class_names = [str(x) for x in dict.fromkeys([*(existing.involved_class_names or []), *body.involved_class_names])]
+        existing.involved_asset_ids = [str(x) for x in dict.fromkeys([*(existing.involved_asset_ids or []), *body.involved_asset_ids])]
+        if body.verified:
+            existing.trust_status = RecipeTrustStatus.VERIFIED
+            existing.stale_reason = ""
+        existing.success_count += 1
+        await session.flush()
+        return _serialize_recipe(existing)
+
+    rec = ExecutionRecipe(
+        namespace_id=ns.id,
+        name=body.name,
+        summary=body.summary,
+        question_patterns=body.question_patterns,
+        protocol_kinds=inferred_protocols,
+        steps_json=body.steps,
+        involved_class_names=body.involved_class_names,
+        involved_asset_ids=body.involved_asset_ids,
+        trust_status=RecipeTrustStatus.VERIFIED if body.verified else RecipeTrustStatus.CANDIDATE,
+        success_count=1,
+    )
+    session.add(rec)
+    await session.flush()
+    return _serialize_recipe(rec)
+
+
+@router.post("/experiences/{recipe_id}/verify")
+async def verify_experience(
+    slug: str,
+    recipe_id: uuid.UUID,
+    session: AsyncSession = Depends(get_db_session),
+) -> dict[str, Any]:
+    ns = await get_namespace_or_404(session, slug)
+    rec = await session.get(ExecutionRecipe, recipe_id)
+    if rec is None or rec.namespace_id != ns.id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Experience not found")
+    rec.trust_status = RecipeTrustStatus.VERIFIED
+    rec.stale_reason = ""
+    await session.flush()
+    return _serialize_recipe(rec)
+
+
+@router.delete("/experiences/{recipe_id}")
+async def delete_experience(
+    slug: str,
+    recipe_id: uuid.UUID,
+    session: AsyncSession = Depends(get_db_session),
+) -> dict[str, Any]:
+    ns = await get_namespace_or_404(session, slug)
+    rec = await session.get(ExecutionRecipe, recipe_id)
+    if rec is None or rec.namespace_id != ns.id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Experience not found")
+    await session.delete(rec)
+    await session.flush()
+    return {"deleted": True, "id": str(recipe_id)}
+
+
+# --- Governed Ontology Actions (Business Operations) ---
+
+
+class ActionCreate(BaseModel):
+    name: str = Field(..., min_length=1, max_length=128)
+    display_name: str = ""
+    description: str = ""
+    target_class_name: str | None = None
+    data_source_id: uuid.UUID | None = None
+    input_schema: dict[str, Any] = Field(default_factory=dict)
+    binding_kind: str = "api_endpoint"
+    binding_spec: dict[str, Any] = Field(default_factory=dict)
+    requires_confirmation: bool = True
+
+
+@router.get("/actions")
+async def list_actions(
+    slug: str,
+    session: AsyncSession = Depends(get_db_session),
+) -> list[dict[str, Any]]:
+    ns = await get_namespace_or_404(session, slug)
+    rows = (
+        await session.scalars(
+            select(OntologyAction)
+            .where(OntologyAction.namespace_id == ns.id)
+            .order_by(OntologyAction.name.asc())
+        )
+    ).all()
+    return [
+        {
+            "id": str(a.id),
+            "name": a.name,
+            "display_name": a.display_name or a.name,
+            "description": a.description,
+            "input_schema": a.input_schema_json,
+            "binding_kind": a.binding_kind,
+            "binding_spec": a.binding_spec_json,
+            "requires_confirmation": a.requires_confirmation,
+            "status": a.status,
+        }
+        for a in rows
+    ]
+
+
+@router.post("/actions", status_code=status.HTTP_201_CREATED)
+async def create_action(
+    slug: str,
+    body: ActionCreate,
+    session: AsyncSession = Depends(get_db_session),
+) -> dict[str, Any]:
+    ns = await get_namespace_or_404(session, slug)
+    target_cls_id: uuid.UUID | None = None
+    if body.target_class_name:
+        cls = await session.scalar(
+            select(OntologyClass).where(
+                OntologyClass.namespace_id == ns.id,
+                OntologyClass.name == body.target_class_name,
+                OntologyClass.status == LifecycleStatus.PUBLISHED,
+            )
+        )
+        if cls:
+            target_cls_id = cls.id
+    act = OntologyAction(
+        namespace_id=ns.id,
+        target_class_id=target_cls_id,
+        data_source_id=body.data_source_id,
+        name=body.name,
+        display_name=body.display_name or body.name,
+        description=body.description,
+        input_schema_json=body.input_schema,
+        binding_kind=body.binding_kind,
+        binding_spec_json=body.binding_spec,
+        requires_confirmation=body.requires_confirmation,
+        status=LifecycleStatus.PUBLISHED,
+    )
+    session.add(act)
+    await session.flush()
+    return {
+        "id": str(act.id),
+        "name": act.name,
+        "display_name": act.display_name,
+        "status": act.status,
+    }
+
+
+@router.delete("/actions/{action_id}")
+async def delete_action(
+    slug: str,
+    action_id: uuid.UUID,
+    session: AsyncSession = Depends(get_db_session),
+) -> dict[str, Any]:
+    ns = await get_namespace_or_404(session, slug)
+    act = await session.get(OntologyAction, action_id)
+    if act is None or act.namespace_id != ns.id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Action not found")
+    await session.delete(act)
+    await session.flush()
+    return {"deleted": True, "id": str(action_id)}

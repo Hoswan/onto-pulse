@@ -17,6 +17,7 @@ from ontopulse.api import (
     namespaces,
     ontologies,
     retrieval,
+    runtimes,
     sources,
     system,
 )
@@ -37,8 +38,8 @@ def create_app() -> FastAPI:
         title="onto-pulse API",
         version=__version__,
         description=(
-            "Local-first open-source enterprise ontology graph platform with evidence-backed "
-            "Agent mining, Human-Agent Co-Curation, 3-Tier MCP retrieval, and AST SQL Firewall."
+            "Local-first open-source enterprise ontology graph platform with Bring-Your-Own-Agent Runtime, "
+            "Human-Agent Co-Curation, Multi-Protocol Experience Fast-Path, Progressive CLI/MCP, and AST SQL Firewall."
         ),
         lifespan=lifespan,
     )
@@ -68,6 +69,7 @@ def create_app() -> FastAPI:
     app.include_router(curation.router)
     app.include_router(retrieval.router)
     app.include_router(governance.router)
+    app.include_router(runtimes.router)
     app.include_router(jobs.router)
     return app
 

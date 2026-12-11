@@ -715,3 +715,144 @@ class BackgroundJob(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
     )
+
+
+class ExecutionRecipe(Base):
+    """Multi-protocol reusable execution experience (SQL / REST API / External MCP / Composite) with drift invalidation."""
+
+    __tablename__ = "execution_recipes"
+    __table_args__ = (
+        UniqueConstraint("namespace_id", "name", name="uq_recipe_ns_name"),
+        Index("ix_recipes_ns_trust", "namespace_id", "trust_status"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    namespace_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("namespaces.id", ondelete="CASCADE"), nullable=False
+    )
+    name: Mapped[str] = mapped_column(String(128), nullable=False)
+    summary: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    # Canonical & synonym question patterns used for fast semantic/lexical matching
+    question_patterns: Mapped[list[str]] = mapped_column(JSONB, default=list, nullable=False)
+    # e.g. ["sql"], ["api"], ["mcp"], ["sql", "api"]
+    protocol_kinds: Mapped[list[str]] = mapped_column(JSONB, default=list, nullable=False)
+    # Ordered list of steps:
+    # [{"id": "s1", "kind": "object_query"|"metric"|"sql"|"api_call"|"mcp_call", ...}]
+    steps_json: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, default=list, nullable=False)
+    involved_class_names: Mapped[list[str]] = mapped_column(JSONB, default=list, nullable=False)
+    # PhysicalAsset UUID strings referenced by this recipe -> used for automatic stale invalidation on drift
+    involved_asset_ids: Mapped[list[str]] = mapped_column(JSONB, default=list, nullable=False)
+    # candidate | verified | stale
+    trust_status: Mapped[str] = mapped_column(String(32), default="candidate", nullable=False)
+    stale_reason: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    success_count: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    failure_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    embedding: Mapped[Any | None] = mapped_column(Vector(1536), nullable=True)
+    last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
+    )
+
+
+class OntologyAction(Base):
+    """Governed operational action bound to a REST API mutation or External MCP tool (transparent to consumers)."""
+
+    __tablename__ = "ontology_actions"
+    __table_args__ = (UniqueConstraint("namespace_id", "name", name="uq_action_ns_name"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    namespace_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("namespaces.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    target_class_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("ontology_classes.id", ondelete="SET NULL"), nullable=True
+    )
+    data_source_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("data_sources.id", ondelete="SET NULL"), nullable=True
+    )
+    name: Mapped[str] = mapped_column(String(128), nullable=False)
+    display_name: Mapped[str] = mapped_column(String(256), default="", nullable=False)
+    description: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    # JSON Schema describing business-level parameters accepted by `op exec <action_name>`
+    input_schema_json: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict, nullable=False)
+    # "api_endpoint" | "mcp_tool"
+    binding_kind: Mapped[str] = mapped_column(String(32), default="api_endpoint", nullable=False)
+    # e.g. {"method": "POST", "path": "/v1/contracts/{contract_id}/pause"} or {"tool_name": "pause_contract"}
+    binding_spec_json: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict, nullable=False)
+    requires_confirmation: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    status: Mapped[str] = mapped_column(String(32), default=LifecycleStatus.PUBLISHED, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+
+class AgentRuntime(Base):
+    """User-owned local or remote coding agent runtime registered via `ontopulse daemon start` (Multica-style)."""
+
+    __tablename__ = "agent_runtimes"
+    __table_args__ = (
+        UniqueConstraint("namespace_id", "machine_id", "provider", name="uq_runtime_ns_machine_provider"),
+        Index("ix_runtimes_ns_status", "namespace_id", "status"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    namespace_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("namespaces.id", ondelete="CASCADE"), nullable=False
+    )
+    machine_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    hostname: Mapped[str] = mapped_column(String(256), default="", nullable=False)
+    display_name: Mapped[str] = mapped_column(String(256), default="", nullable=False)
+    provider: Mapped[str] = mapped_column(String(32), nullable=False)  # claude | codex | antigravity | cursor | opencode
+    cli_command: Mapped[str] = mapped_column(String(128), default="", nullable=False)
+    cli_version: Mapped[str] = mapped_column(String(128), default="", nullable=False)
+    status: Mapped[str] = mapped_column(String(32), default="online", nullable=False)
+    capabilities_json: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict, nullable=False)
+    last_heartbeat_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+
+class AgentTask(Base):
+    """Task dispatched by onto-pulse to a user's AgentRuntime (mining, drift reconciliation, eval diagnosis)."""
+
+    __tablename__ = "agent_tasks"
+    __table_args__ = (Index("ix_agent_tasks_ns_status", "namespace_id", "status", "created_at"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    namespace_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("namespaces.id", ondelete="CASCADE"), nullable=False
+    )
+    runtime_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("agent_runtimes.id", ondelete="SET NULL"), nullable=True
+    )
+    task_type: Mapped[str] = mapped_column(String(32), default="mine_ontology", nullable=False)
+    status: Mapped[str] = mapped_column(String(32), default="queued", nullable=False)
+    title: Mapped[str] = mapped_column(String(256), default="", nullable=False)
+    prompt: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    context_json: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict, nullable=False)
+    # Ephemeral task-scoped bearer token hash (short-lived, bound strictly to this task & namespace)
+    task_token_hash: Mapped[str | None] = mapped_column(String(64), unique=True, nullable=True)
+    token_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    log_tail: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    result_summary: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    result_changeset_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("changesets.id", ondelete="SET NULL"), nullable=True
+    )
+    result_eval_run_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("eval_runs.id", ondelete="SET NULL"), nullable=True
+    )
+    error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
+    claimed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
+    )

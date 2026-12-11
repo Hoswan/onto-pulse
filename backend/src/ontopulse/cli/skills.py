@@ -1,0 +1,136 @@
+"""Portable Agent Skills (`onto-consume`, `onto-mine`, `onto-eval`) installable into Claude Code, Codex, Antigravity, and Cursor."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+SKILLS_CATALOG: dict[str, dict[str, str]] = {
+    "onto-consume": {
+        "mode": "consume",
+        "content": """---
+name: onto-consume
+description: Query governed enterprise metrics, business objects, and operational actions via the `ontopulse` CLI using Fast-Path First & progressive disclosure (zero SQL or storage-layer guesswork).
+---
+
+# onto-pulse Consumer Skill (`onto-consume`)
+
+Use the local `ontopulse` (alias `opulse`) CLI as the single governed source of truth for enterprise business questions, KPI metrics, object queries, and approved business actions.
+
+## Core Rules (Fast-Path First, Progressive Disclosure)
+
+1. **Always start with `ontopulse resolve "<question>" --compact`**:
+   - If `resolution` is `metric_hit` or `recipe_hit`, you already have the live, governed answer in 1 step. Return it immediately without further schema crawling.
+   - If `resolution` is `context_pack`, read the returned `objects`, `relations`, `rules`, and `similar_experiences` and move directly to step 3.
+2. **Only use `schema` primitives when you need extra detail**:
+   - L0 overview (~150 tokens): `ontopulse schema discover --compact`
+   - L1 single object/metric/action (+ relations): `ontopulse schema show <Name> --hops 1 --compact`
+3. **Read data via business objects or governed metrics (never guess underlying tables or APIs)**:
+   - Object query: `ontopulse query <ClassName> --<attr> <value> --fields a,b --limit 20 --compact`
+   - Governed KPI: `ontopulse query metric <MetricName> --compact`
+   - Natural-language fallback: `ontopulse query ask "<question>" --compact`
+4. **Execute governed business actions safely**:
+   - Always preview first: `ontopulse exec <ActionName> --<param> <value> --dry-run`
+   - Execute only after confirming intent: `ontopulse exec <ActionName> --<param> <value>`
+5. **Feed the organization's experience memory**:
+   - When you solve a novel question or receive a human correction, record it:
+     `ontopulse exec feedback --question "<question>" --signal positive|correction --note "<takeaway>"`
+""",
+    },
+    "onto-mine": {
+        "mode": "build",
+        "content": """---
+name: onto-mine
+description: Mine enterprise ontology classes, relationships, business rules, and governed metrics using your local coding agent runtime and submit evidence-backed proposals into onto-pulse Review Workbench.
+---
+
+# onto-pulse Ontology & Metric Mining Skill (`onto-mine`)
+
+You are acting as a governed Ontology Architect running on the user's own Agent Runtime. All proposals you submit enter `变更评审` for human sign-off before publishing.
+
+## Workflow
+
+1. **Inspect existing published ontology (avoid duplicates)**:
+   - Run `ontopulse schema discover --json`
+2. **Inspect connected sources & local repository**:
+   - List sources: `ontopulse source list --json`
+   - Inspect physical assets (tables, columns, API endpoints, MCP tools, docs): `ontopulse source assets <source_id> --json`
+   - Probe safe samples when needed: `ontopulse source sample <source_id> <action> --param ...`
+   - Read local code/SQL/PRD files in the current workspace if relevant.
+3. **Draft a structured proposal JSON file (`proposal.json`)**:
+   - Include `title`, `ontology_slug`, `agent_name`, `summary`, and `items` (`entity_kind`: `class` | `relation` | `rule` | `metric` | `conflict`).
+   - Every item MUST include `rationale`, `confidence`, and `evidences` pointing to concrete table/file/doc anchors.
+   - Flag cross-source contradictions (e.g. DB enum vs PRD enum, SQL metric vs PRD formula) with `triage_bucket: "p0_conflict"`.
+4. **Validate and submit**:
+   - Dry-run first: `ontopulse proposal submit --file proposal.json --dry-run`
+   - Submit into Review Workbench: `ontopulse proposal submit --file proposal.json --json`
+   - Print the returned `changeset_id` clearly in your final message so the daemon/UI links directly to it.
+""",
+    },
+    "onto-eval": {
+        "mode": "build",
+        "content": """---
+name: onto-eval
+description: Run onto-pulse regression evaluations, diagnose failing scenarios, and submit targeted ontology/metric/rule fix proposals into Review Workbench.
+---
+
+# onto-pulse Evaluation & Regression Repair Skill (`onto-eval`)
+
+Use this skill to verify retrieval quality against real data sources and repair regressions safely through the governed Review Workbench.
+
+## Workflow
+
+1. **Run the regression suite**:
+   - `ontopulse eval run --failed-only --json`
+2. **If all scenarios pass**:
+   - Report the score, total latency, and delta vs baseline.
+3. **If any scenario fails**:
+   - Inspect the failing scenario's `question`, `expected_tier`, `tier_used`, `sql`, and failed `assertions`.
+   - Inspect current ontology definitions with `ontopulse schema discover --json` and `ontopulse schema show <Name> --json`.
+   - Identify root cause (missing synonym, missing filter rule, unmapped class, or metric口径 discrepancy).
+   - Prepare a minimal targeted fix proposal JSON and submit via `ontopulse proposal submit --file fix_proposal.json --json`.
+   - Clearly summarize the root cause and the submitted `changeset_id`.
+""",
+    },
+}
+
+
+def target_skill_roots(target: str) -> list[tuple[str, Path]]:
+    home = Path.home()
+    mapping: dict[str, Path] = {
+        "claude": home / ".claude" / "skills",
+        "codex": home / ".codex" / "skills",
+        "cursor": home / ".cursor" / "skills",
+        "antigravity": home / ".gemini" / "antigravity" / "skills",
+    }
+    if target == "all":
+        return list(mapping.items())
+    if target not in mapping:
+        raise ValueError(f"Unsupported skill target '{target}'. Choose from: {', '.join(mapping)}, all")
+    return [(target, mapping[target])]
+
+
+def install_skills(
+    *,
+    target: str = "claude",
+    mode: str = "all",
+    base_dir_override: Path | None = None,
+) -> list[str]:
+    """Install portable onto-pulse SKILL.md files into one or more local Agent skill directories."""
+    selected = [
+        (name, spec["content"])
+        for name, spec in SKILLS_CATALOG.items()
+        if mode == "all" or spec["mode"] == mode
+    ]
+    roots = (
+        [("custom", base_dir_override)]
+        if base_dir_override is not None
+        else target_skill_roots(target)
+    )
+    installed: list[str] = []
+    for _label, root in roots:
+        for skill_name, content in selected:
+            skill_file = root / skill_name / "SKILL.md"
+            skill_file.parent.mkdir(parents=True, exist_ok=True)
+            skill_file.write_text(content, encoding="utf-8")
+            installed.append(str(skill_file))
+    return installed

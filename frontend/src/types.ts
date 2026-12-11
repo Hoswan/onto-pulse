@@ -331,3 +331,54 @@ export interface LivingGraphResponse {
   edges: LivingEdge[];
   timeline: EvolutionEvent[];
 }
+
+export interface ExecutionRecipe {
+  id: string;
+  name: string;
+  summary: string;
+  question_patterns: string[];
+  protocol_kinds: string[];
+  steps: Array<Record<string, unknown>>;
+  involved_class_names: string[];
+  involved_asset_ids: string[];
+  trust_status: "candidate" | "verified" | "stale";
+  stale_reason: string;
+  success_count: number;
+  failure_count: number;
+  last_used_at: string | null;
+  created_at: string;
+}
+
+export interface AgentRuntimeInfo {
+  id: string;
+  machine_id: string;
+  hostname: string;
+  display_name: string;
+  provider: "claude" | "codex" | "antigravity" | "cursor" | "opencode" | "custom";
+  cli_command: string;
+  cli_version: string;
+  status: "online" | "busy" | "offline";
+  capabilities: Record<string, unknown>;
+  last_heartbeat_at: string;
+  created_at: string;
+}
+
+export interface AgentTaskInfo {
+  id: string;
+  runtime_id: string | null;
+  runtime_name: string | null;
+  runtime_provider: string | null;
+  task_type: "mine_ontology" | "reconcile_drift" | "eval_diagnose" | "review_assist";
+  status: "queued" | "claimed" | "running" | "completed" | "failed" | "cancelled";
+  title: string;
+  prompt: string;
+  context: Record<string, unknown>;
+  log_tail: string;
+  result_summary: string;
+  result_changeset_id: string | null;
+  result_eval_run_id: string | null;
+  error_message: string | null;
+  claimed_at: string | null;
+  completed_at: string | null;
+  created_at: string;
+}

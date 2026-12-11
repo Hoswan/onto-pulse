@@ -163,7 +163,7 @@ async def test_retrieval_trace_routing_and_eval_auto_generation(tmp_path: Path) 
             grant_id = grant_res.json()["id"]
             grant_key = grant_res.json()["api_key"]
 
-            # Scoped tools/list must omit namespace_slug & grant_api_key from required params
+            # Scoped tools/list must expose progressive consumer toolset omitting namespace_slug & grant_api_key
             scoped_list = await client.post(
                 f"/api/v1/namespaces/{slug}/mcp",
                 headers={"X-Grant-Key": grant_key},
@@ -171,7 +171,8 @@ async def test_retrieval_trace_routing_and_eval_auto_generation(tmp_path: Path) 
             )
             assert scoped_list.status_code == 200
             tools = scoped_list.json()["result"]["tools"]
-            assert len(tools) == 5
+            tool_names = {t["name"] for t in tools}
+            assert {"onto_resolve", "onto_catalog", "onto_schema_show", "onto_query_object", "onto_retrieve", "onto_exec_action", "onto_report_trace"} == tool_names
             retrieve_tool = next(t for t in tools if t["name"] == "onto_retrieve")
             assert "namespace_slug" not in retrieve_tool["inputSchema"]["required"]
             assert "grant_api_key" not in retrieve_tool["inputSchema"]["properties"]

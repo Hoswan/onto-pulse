@@ -43,6 +43,8 @@ dev = [
 ]
 
 [project.scripts]
+ontopulse = "ontopulse.cli.main:run_cli"
+opulse = "ontopulse.cli.main:run_cli"
 ontopulse-api = "ontopulse.main:run_api"
 ontopulse-worker = "ontopulse.worker.runner:run_worker"
 ontopulse-mcp = "ontopulse.mcp_server.server:run_mcp_stdio"

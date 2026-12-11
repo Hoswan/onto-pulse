@@ -1,6 +1,8 @@
 """Domain models package."""
 
 from ontopulse.models.orm import (
+    AgentRuntime,
+    AgentTask,
     AgentTrace,
     BackgroundJob,
     BusinessRule,
@@ -12,11 +14,13 @@ from ontopulse.models.orm import (
     DocumentChunk,
     EvalRun,
     EvalScenario,
+    ExecutionRecipe,
     GovernedMetric,
     GrantProfile,
     GroundingLink,
     Namespace,
     Ontology,
+    OntologyAction,
     OntologyClass,
     OntologyProperty,
     OntologyRelation,
@@ -24,6 +28,8 @@ from ontopulse.models.orm import (
 )
 
 __all__ = [
+    "AgentRuntime",
+    "AgentTask",
     "AgentTrace",
     "BackgroundJob",
     "BusinessRule",
@@ -35,11 +41,13 @@ __all__ = [
     "DocumentChunk",
     "EvalRun",
     "EvalScenario",
+    "ExecutionRecipe",
     "GovernedMetric",
     "GrantProfile",
     "GroundingLink",
     "Namespace",
     "Ontology",
+    "OntologyAction",
     "OntologyClass",
     "OntologyProperty",
     "OntologyRelation",

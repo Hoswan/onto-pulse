@@ -1,9 +1,12 @@
 import type {
+  AgentRuntimeInfo,
+  AgentTaskInfo,
   ChangesetDetail,
   ChangesetSummary,
   DataSource,
   EvalRun,
   EvalScenario,
+  ExecutionRecipe,
   LivingGraphResponse,
   Namespace,
   OntologyInfo,
@@ -241,4 +244,34 @@ export const api = {
     }),
   testLlmSettings: () =>
     req<{ ok: boolean; message: string }>("/system/llm/test", { method: "POST" }),
+
+  listExperiences: (slug: string) =>
+    req<ExecutionRecipe[]>(`/namespaces/${slug}/experiences`),
+  verifyExperience: (slug: string, recipeId: string) =>
+    req<ExecutionRecipe>(`/namespaces/${slug}/experiences/${recipeId}/verify`, { method: "POST" }),
+  deleteExperience: (slug: string, recipeId: string) =>
+    req<{ deleted: boolean; id: string }>(`/namespaces/${slug}/experiences/${recipeId}`, {
+      method: "DELETE",
+    }),
+
+  listRuntimes: (slug: string) => req<AgentRuntimeInfo[]>(`/namespaces/${slug}/runtimes`),
+  deleteRuntime: (slug: string, runtimeId: string) =>
+    req<{ deleted: boolean; id: string }>(`/namespaces/${slug}/runtimes/${runtimeId}`, {
+      method: "DELETE",
+    }),
+  listAgentTasks: (slug: string) => req<AgentTaskInfo[]>(`/namespaces/${slug}/tasks`),
+  createAgentTask: (
+    slug: string,
+    body: {
+      task_type: AgentTaskInfo["task_type"];
+      runtime_id?: string | null;
+      title?: string;
+      prompt?: string;
+      context?: Record<string, unknown>;
+    }
+  ) =>
+    req<AgentTaskInfo>(`/namespaces/${slug}/tasks`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
 };

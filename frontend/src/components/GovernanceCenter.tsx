@@ -2,19 +2,30 @@ import { useCallback, useEffect, useState } from "react";
 import {
   CheckCircle2,
   Copy,
+  Cpu,
   Database,
   KeyRound,
   Play,
   PlugZap,
   Plus,
+  RefreshCw,
   ShieldCheck,
   Sparkles,
+  Terminal,
   Trash2,
   Upload,
   XCircle,
 } from "lucide-react";
 import { api } from "../api";
-import type { EvalRun, EvalScenario, OntologyInfo, W3CExport } from "../types";
+import type {
+  AgentRuntimeInfo,
+  AgentTaskInfo,
+  EvalRun,
+  EvalScenario,
+  ExecutionRecipe,
+  OntologyInfo,
+  W3CExport,
+} from "../types";
 
 export type GovernanceSection = "ontologies" | "metrics" | "serving" | "eval" | "settings";
 
@@ -42,6 +53,43 @@ const ASSERTION_TYPE_LABEL: Record<string, string> = {
   not_contains: "排除词",
   cites_anchor: "引用锚点",
   tier_equals: "路由匹配",
+};
+
+const RECIPE_TRUST_META: Record<string, { label: string; cls: string }> = {
+  verified: { label: "已认证", cls: "tag-positive" },
+  candidate: { label: "待确认", cls: "tag-warning" },
+  stale: { label: "已漂移失效", cls: "tag-negative" },
+};
+
+const RECIPE_PROTOCOL_LABEL: Record<string, string> = {
+  metric: "治理指标",
+  object_query: "对象查询",
+  sql: "数据库",
+  api_call: "REST API",
+  mcp_call: "外部 MCP",
+  composite: "多协议编排",
+};
+
+const RUNTIME_STATUS_META: Record<string, { label: string; dot: string; cls: string }> = {
+  online: { label: "在线空闲", dot: "positive", cls: "tag-positive" },
+  busy: { label: "执行中", dot: "accent", cls: "tag-accent" },
+  offline: { label: "离线", dot: "neutral", cls: "" },
+};
+
+const TASK_TYPE_LABEL: Record<string, string> = {
+  mine_ontology: "本体与指标挖掘",
+  reconcile_drift: "漂移修复提案",
+  eval_diagnose: "评测诊断修复",
+  review_assist: "变更评审辅助",
+};
+
+const TASK_STATUS_META: Record<string, { label: string; cls: string }> = {
+  queued: { label: "待认领", cls: "tag-warning" },
+  claimed: { label: "已认领", cls: "tag-accent" },
+  running: { label: "执行中", cls: "tag-accent" },
+  completed: { label: "已完成", cls: "tag-positive" },
+  failed: { label: "失败", cls: "tag-negative" },
+  cancelled: { label: "已取消", cls: "" },
 };
 
 function renderInlineText(text: string) {
@@ -94,7 +142,7 @@ export function GovernanceCenter({
 }: Props) {
   const [busy, setBusy] = useState(false);
 
-  // LLM Settings state
+  // LLM Settings state (fallback / optional)
   const [llmBaseUrl, setLlmBaseUrl] = useState("https://api.openai.com/v1");
   const [llmModel, setLlmModel] = useState("gpt-4o");
   const [embModel, setEmbModel] = useState("text-embedding-3-small");
@@ -102,8 +150,9 @@ export function GovernanceCenter({
   const [llmConfigured, setLlmConfigured] = useState(false);
   const [llmTestMsg, setLlmTestMsg] = useState<{ ok: boolean; text: string } | null>(null);
 
-  // Metrics & Grants state
+  // Metrics, Experiences & Grants state
   const [metrics, setMetrics] = useState<Array<Record<string, unknown>>>([]);
+  const [experiences, setExperiences] = useState<ExecutionRecipe[]>([]);
   const [showManualMetricForm, setShowManualMetricForm] = useState(false);
   const [mName, setMName] = useState("");
   const [mSynonyms, setMSynonyms] = useState("");
@@ -121,12 +170,17 @@ export function GovernanceCenter({
     Array<{ name: string; display_name: string; table: string }>
   >([]);
   const [detectedPiiCols, setDetectedPiiCols] = useState<string[]>([]);
-  const [clientTab, setClientTab] = useState<"claude" | "cursor" | "generic" | "curl">("claude");
+  const [clientTab, setClientTab] = useState<"cli" | "claude" | "cursor" | "generic" | "curl">("cli");
   const [mcpTestRes, setMcpTestRes] = useState<{
     ok: boolean;
     tools: Array<{ name: string; description: string }>;
     error?: string;
   } | null>(null);
+
+  // Local Agent Runtime & Tasks state (Multica-style)
+  const [runtimes, setRuntimes] = useState<AgentRuntimeInfo[]>([]);
+  const [agentTasks, setAgentTasks] = useState<AgentTaskInfo[]>([]);
+  const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
 
   // Eval Scenarios & Selected Run state
   const [evalScenarios, setEvalScenarios] = useState<EvalScenario[]>([]);
@@ -145,20 +199,26 @@ export function GovernanceCenter({
   const [byooTurtle, setByooTurtle] = useState("");
 
   const loadGovernance = useCallback(async () => {
-    const [llmCfg, mList, gList, scList, lgRes] = await Promise.all([
+    const [llmCfg, mList, expList, gList, scList, lgRes, rtList, taskList] = await Promise.all([
       api.getLlmSettings(),
       api.listMetrics(namespaceSlug),
+      api.listExperiences(namespaceSlug).catch(() => []),
       api.listGrants(namespaceSlug),
       api.listEvalScenarios(namespaceSlug),
       api.getLivingGraph(namespaceSlug).catch(() => null),
+      api.listRuntimes(namespaceSlug).catch(() => []),
+      api.listAgentTasks(namespaceSlug).catch(() => []),
     ]);
     setLlmBaseUrl(String(llmCfg.llm_base_url || ""));
     setLlmModel(String(llmCfg.llm_model || ""));
     setEmbModel(String(llmCfg.embedding_model || ""));
     setLlmConfigured(Boolean(llmCfg.is_configured));
     setMetrics(mList);
+    setExperiences(expList);
     setGrants(gList);
     setEvalScenarios(scList);
+    setRuntimes(rtList);
+    setAgentTasks(taskList);
     if (lgRes) {
       const objs: Array<{ name: string; display_name: string; table: string }> = [];
       const seenTbl = new Set<string>();
@@ -204,11 +264,24 @@ export function GovernanceCenter({
   const scopedMcpUrl = `${window.location.origin}/api/v1/namespaces/${namespaceSlug}/mcp`;
   const effectiveKey = latestApiKey || "<可选：填入下方生成的 X-Grant-Key>";
   const hasRealKey = Boolean(latestApiKey);
+  const onlineRuntimes = runtimes.filter((r) => r.status === "online" || r.status === "busy");
 
-  const clientSnippets: Record<"claude" | "cursor" | "generic" | "curl", { title: string; hint: string; code: string }> = {
+  const cliSetupCommand = hasRealKey
+    ? `ontopulse setup --url "${window.location.origin}" --workspace "${namespaceSlug}" --grant-key "${latestApiKey}"`
+    : `ontopulse setup --url "${window.location.origin}" --workspace "${namespaceSlug}"`;
+
+  const clientSnippets: Record<
+    "cli" | "claude" | "cursor" | "generic" | "curl",
+    { title: string; hint: string; code: string }
+  > = {
+    cli: {
+      title: "CLI + Portable Skill 接入（Claude Code / Codex / Antigravity / OpenCode 推荐）",
+      hint: "一次安装即赋予本机 Agent 业务语义查询与快路径经验复用能力，完全屏蔽底层数据库、API 与外部 MCP 细节",
+      code: `# 1. 绑定当前工作空间与访问凭证\n${cliSetupCommand}\n\n# 2. 安装便携式 Skill（支持 claude / codex / antigravity / cursor / all）\nontopulse skill install --target all\n\n# 3. 消费侧 4 条核心命令（零 SQL / 零物理表 / 零接口协议泄露）\nontopulse resolve "统计当前核心业务指标" --compact\nontopulse schema discover\nontopulse query <业务对象名> --limit 20\nontopulse exec <业务动作名> --dry-run`,
+    },
     claude: {
-      title: "Claude Code CLI 一行命令接入",
-      hint: "在终端执行即可挂载当前工作空间（已预绑定工作空间，无需在 Prompt 中重复传参）",
+      title: "Claude Code MCP 一行命令接入",
+      hint: "在终端执行即可挂载当前工作空间（已预绑定工作空间，内置 7 个渐进式披露工具）",
       code: hasRealKey
         ? `claude mcp add --transport http onto-pulse-${namespaceSlug} \\\n  "${scopedMcpUrl}" \\\n  --header "X-Grant-Key: ${latestApiKey}"`
         : `claude mcp add --transport http onto-pulse-${namespaceSlug} \\\n  "${scopedMcpUrl}"`,
@@ -245,9 +318,9 @@ export function GovernanceCenter({
       ),
     },
     curl: {
-      title: "直接通过 REST API 问答（无需 MCP 客户端）",
-      hint: "任意业务系统或自研脚本可直接调用统一语义检索接口",
-      code: `curl -X POST "${window.location.origin}/api/v1/namespaces/${namespaceSlug}/retrieve/ask" \\\n  -H "Content-Type: application/json" \\\n${
+      title: "直接通过 REST API 问答（无需 CLI 或 MCP 客户端）",
+      hint: "任意业务系统或自研脚本可直接调用快路径 /resolve 或语义检索接口",
+      code: `curl -X POST "${window.location.origin}/api/v1/namespaces/${namespaceSlug}/resolve" \\\n  -H "Content-Type: application/json" \\\n${
         hasRealKey ? `  -H "X-Grant-Key: ${latestApiKey}" \\\n` : ""
       }  -d '{"question": "查询当前核心业务指标"}'`,
     },
@@ -600,11 +673,131 @@ export function GovernanceCenter({
                 </table>
               )}
             </div>
+
+            {/* Multi-Protocol Historical Experience Registry */}
+            <div className="card" style={{ padding: 0, overflow: "hidden" }}>
+              <div
+                style={{
+                  padding: "14px 18px",
+                  borderBottom: "1px solid var(--border-hairline)",
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  gap: 12,
+                }}
+              >
+                <div>
+                  <div style={{ fontWeight: 500, fontSize: 14 }}>
+                    多协议历史经验库（快路径复用 · {experiences.length}）
+                  </div>
+                  <div style={{ fontSize: 12, color: "var(--ink-muted)", marginTop: 2 }}>
+                    将数据库、REST API、外部 MCP 或多步编排的已验证查询沉淀为可复用经验；命中后消费侧 Agent 1 步直出结果，上游表或接口漂移时自动标记失效
+                  </div>
+                </div>
+                <span className="tag mono tabular">
+                  已认证 {experiences.filter((e) => e.trust_status === "verified").length} / {experiences.length}
+                </span>
+              </div>
+              {experiences.length === 0 ? (
+                <div style={{ padding: "28px 24px", textAlign: "center", color: "var(--ink-muted)", fontSize: 13 }}>
+                  暂无已沉淀的历史经验。消费侧 Agent 通过 <code className="mono">ontopulse exec feedback</code> 或{" "}
+                  <code className="mono">onto_report_trace</code> 回传成功路径后将自动入库，审核认证即可加速后续同类问答。
+                </div>
+              ) : (
+                <table className="table-clean">
+                  <thead>
+                    <tr>
+                      <th>经验名称与问法</th>
+                      <th style={{ width: 140 }}>覆盖协议</th>
+                      <th style={{ width: 100 }}>状态</th>
+                      <th style={{ width: 84 }}>复用次数</th>
+                      <th style={{ width: 128, textAlign: "right" }}>操作</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {experiences.map((exp) => {
+                      const trust = RECIPE_TRUST_META[exp.trust_status] || {
+                        label: exp.trust_status,
+                        cls: "",
+                      };
+                      return (
+                        <tr key={exp.id}>
+                          <td>
+                            <div style={{ fontWeight: 500, color: "var(--ink-primary)" }}>
+                              {exp.name}
+                            </div>
+                            <div style={{ fontSize: 12, color: "var(--ink-secondary)", marginTop: 2 }}>
+                              {(exp.question_patterns || []).slice(0, 3).join(" / ") || exp.summary || "-"}
+                            </div>
+                          </td>
+                          <td>
+                            <div style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>
+                              {(exp.protocol_kinds || []).map((pk) => (
+                                <span key={pk} className="tag" style={{ fontSize: 11 }}>
+                                  {RECIPE_PROTOCOL_LABEL[pk] || pk}
+                                </span>
+                              ))}
+                            </div>
+                          </td>
+                          <td>
+                            <span className={`tag ${trust.cls}`}>{trust.label}</span>
+                          </td>
+                          <td className="mono tabular" style={{ color: "var(--ink-secondary)" }}>
+                            {exp.success_count}
+                          </td>
+                          <td style={{ textAlign: "right" }}>
+                            <div style={{ display: "inline-flex", gap: 6 }}>
+                              {exp.trust_status !== "verified" && (
+                                <button
+                                  type="button"
+                                  className="btn btn-sm"
+                                  disabled={busy}
+                                  onClick={async () => {
+                                    setBusy(true);
+                                    try {
+                                      await api.verifyExperience(namespaceSlug, exp.id);
+                                      await loadGovernance();
+                                      onBanner(`经验「${exp.name}」已认证，后续同类问题将命中 1 步快路径。`);
+                                    } finally {
+                                      setBusy(false);
+                                    }
+                                  }}
+                                >
+                                  认证
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                className="btn btn-sm"
+                                title="删除经验"
+                                disabled={busy}
+                                onClick={async () => {
+                                  setBusy(true);
+                                  try {
+                                    await api.deleteExperience(namespaceSlug, exp.id);
+                                    await loadGovernance();
+                                    onBanner(`已删除经验「${exp.name}」。`);
+                                  } finally {
+                                    setBusy(false);
+                                  }
+                                }}
+                              >
+                                <Trash2 size={13} strokeWidth={1.5} />
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              )}
+            </div>
           </>
         )}
 
         {/* ============================================================
-            3. MCP 与授权 (MCP Integration + Grants + Optional Webhook)
+            3. CLI / Skill 与 MCP 授权 (Consumer Integration + Grants)
             ============================================================ */}
         {section === "serving" && (
           <>
@@ -612,7 +805,7 @@ export function GovernanceCenter({
               <div>
                 <h1 className="page-title">Agent 接入</h1>
                 <p className="page-subtitle">
-                  通过工作空间专属 MCP 地址，让 Claude Code、Cursor、Dify 或自研 Agent 零配置调用已发布的指标、本体与受保护只读 SQL
+                  支持 CLI + Skill 与工作空间专属 MCP 双协议接入，向消费侧 Agent 仅暴露统一业务语义并自动屏蔽底层存储协议与敏感字段
                 </p>
               </div>
               <button
@@ -911,8 +1104,9 @@ export function GovernanceCenter({
                 <div className="segmented">
                   {(
                     [
-                      ["claude", "Claude Code"],
-                      ["cursor", "Cursor"],
+                      ["cli", "CLI + Skill"],
+                      ["claude", "Claude Code MCP"],
+                      ["cursor", "Cursor MCP"],
                       ["generic", "通用 MCP"],
                       ["curl", "REST API"],
                     ] as const
@@ -963,13 +1157,15 @@ export function GovernanceCenter({
                   color: "var(--ink-muted)",
                 }}
               >
-                <span>内置 5 个 MCP 工具：</span>
+                <span>渐进式 MCP 工具（7）：</span>
                 {[
-                  ["onto_retrieve", "统一问数与检索"],
-                  ["onto_search", "查业务对象"],
-                  ["onto_traverse", "查关联路径"],
-                  ["onto_execute_sql", "只读联邦 SQL"],
-                  ["onto_report_trace", "上报纠偏反馈"],
+                  ["onto_resolve", "快路径与 Context Pack"],
+                  ["onto_catalog", "L0 业务目录"],
+                  ["onto_schema_show", "L1 对象与关联详情"],
+                  ["onto_query_object", "协议透明对象查询"],
+                  ["onto_retrieve", "指标与问答检索"],
+                  ["onto_exec_action", "受控业务动作"],
+                  ["onto_report_trace", "经验沉淀与纠偏"],
                 ].map(([tool, desc]) => (
                   <span key={tool} className="tag" style={{ fontSize: 11.5 }}>
                     <span className="mono">{tool}</span>
@@ -1088,7 +1284,36 @@ export function GovernanceCenter({
                     针对已发布本体与物理数据源执行真实端到端检索测试，逐条核验路由、SQL 返回与断言结果
                   </p>
                 </div>
-                <div style={{ display: "flex", gap: 8, flexShrink: 0 }}>
+                <div style={{ display: "flex", gap: 8, flexShrink: 0, flexWrap: "wrap" }}>
+                  {onlineRuntimes.length > 0 && (
+                    <button
+                      className="btn"
+                      disabled={busy}
+                      onClick={async () => {
+                        setBusy(true);
+                        try {
+                          const task = await api.createAgentTask(namespaceSlug, {
+                            task_type: "eval_diagnose",
+                            runtime_id: onlineRuntimes[0].id,
+                            title: "回归评测诊断与修复",
+                            prompt:
+                              "运行 regression eval，分析失败场景并向「变更评审」提交最小修复提案。",
+                          });
+                          await loadGovernance();
+                          onBanner(
+                            `已派发给本机 Agent（${onlineRuntimes[0].display_name}），任务 ID：${task.id.slice(
+                              0,
+                              8
+                            )}。可在「Agent Runtime」查看执行日志。`
+                          );
+                        } finally {
+                          setBusy(false);
+                        }
+                      }}
+                    >
+                      <Cpu size={14} strokeWidth={1.5} /> 派发本机 Agent 诊断
+                    </button>
+                  )}
                   <button
                     className="btn"
                     disabled={busy}
@@ -1590,124 +1815,509 @@ export function GovernanceCenter({
         })()}
 
         {/* ============================================================
-            5. 系统设置 (LLM & Embedding Engine Hot Config)
+            5. Agent Runtime (Multica-style Local Agent Runtime + Optional LLM Fallback)
             ============================================================ */}
-        {section === "settings" && (
-          <>
-            <div className="page-header">
-              <div>
-                <h1 className="page-title">系统设置</h1>
-                <p className="page-subtitle">
-                  大模型与向量引擎配置（兼容 OpenAI 协议，支持 Ollama、vLLM、DeepSeek、OpenAI，修改后热生效）
-                </p>
+        {section === "settings" && (() => {
+          const daemonSetupSnippet = `ontopulse setup --url "${window.location.origin}" --workspace "${namespaceSlug}"\nontopulse skill install --target all\nontopulse daemon start`;
+          const selectedTask =
+            agentTasks.find((t) => t.id === selectedTaskId) || agentTasks[0] || null;
+          return (
+            <>
+              <div className="page-header">
+                <div>
+                  <h1 className="page-title">Agent Runtime</h1>
+                  <p className="page-subtitle">
+                    复用你本机已有的 Claude Code、Codex、Antigravity 或 Cursor 执行本体挖掘、漂移修复与评测诊断；代码与密钥始终保留在本地，无需在服务端重复维护模型 Key
+                  </p>
+                </div>
+                <div style={{ display: "flex", gap: 8, alignItems: "center", flexShrink: 0 }}>
+                  <span className={`tag ${onlineRuntimes.length > 0 ? "tag-positive" : ""}`}>
+                    <span
+                      className={`status-dot ${onlineRuntimes.length > 0 ? "positive" : "neutral"}`}
+                    />
+                    {onlineRuntimes.length > 0
+                      ? `${onlineRuntimes.length} 个本机 Agent 在线`
+                      : "未挂载本机 Agent"}
+                  </span>
+                  <button
+                    className="btn btn-sm"
+                    disabled={busy}
+                    onClick={() => void loadGovernance()}
+                    title="刷新状态"
+                  >
+                    <RefreshCw size={13} strokeWidth={1.5} /> 刷新
+                  </button>
+                </div>
               </div>
-              <span className={`tag ${llmConfigured ? "tag-positive" : ""}`}>
-                <span className={`status-dot ${llmConfigured ? "positive" : "neutral"}`} />
-                {llmConfigured ? "已激活模型通道" : "离线确定性模式"}
-              </span>
-            </div>
 
-            <div className="card">
-              <div style={{ display: "grid", gap: 16 }}>
-                <div className="field">
-                  <label className="field-label">API Base URL</label>
-                  <input
-                    className="input mono"
-                    placeholder="https://api.openai.com/v1 或 http://host.docker.internal:11434/v1"
-                    value={llmBaseUrl}
-                    onChange={(e) => setLlmBaseUrl(e.target.value)}
-                  />
-                </div>
-
-                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
-                  <div className="field">
-                    <label className="field-label">对话模型 (Chat Model)</label>
-                    <input
-                      className="input mono"
-                      placeholder="gpt-4o / qwen2.5:14b"
-                      value={llmModel}
-                      onChange={(e) => setLlmModel(e.target.value)}
-                    />
-                  </div>
-                  <div className="field">
-                    <label className="field-label">向量模型 (Embedding Model)</label>
-                    <input
-                      className="input mono"
-                      placeholder="text-embedding-3-small"
-                      value={embModel}
-                      onChange={(e) => setEmbModel(e.target.value)}
-                    />
+              {/* Card 1: Registered Local Agent Runtimes */}
+              <div className="card" style={{ padding: 0, overflow: "hidden" }}>
+                <div
+                  style={{
+                    padding: "14px 18px",
+                    borderBottom: "1px solid var(--border-hairline)",
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    gap: 12,
+                  }}
+                >
+                  <div>
+                    <div style={{ fontWeight: 500, fontSize: 14 }}>
+                      已挂载的本机 Agent Runtime（{runtimes.length}）
+                    </div>
+                    <div style={{ fontSize: 12, color: "var(--ink-muted)", marginTop: 2 }}>
+                      本机运行 <code className="mono">ontopulse daemon start</code> 后会自动扫描并注册可用 CLI，通过短时效任务令牌安全认领工作空间任务
+                    </div>
                   </div>
                 </div>
-
-                <div className="field" style={{ maxWidth: 420 }}>
-                  <label className="field-label">API Key（留空保持现有密钥不变）</label>
-                  <input
-                    type="password"
-                    className="input"
-                    placeholder="sk-..."
-                    value={llmKey}
-                    onChange={(e) => setLlmKey(e.target.value)}
-                  />
-                </div>
-
-                {llmTestMsg && (
+                {runtimes.length === 0 ? (
                   <div
                     style={{
-                      padding: "10px 12px",
-                      borderRadius: "var(--radius-md)",
+                      padding: "28px 24px",
+                      textAlign: "center",
+                      color: "var(--ink-muted)",
                       fontSize: 13,
-                      background: llmTestMsg.ok ? "var(--sem-positive-bg)" : "var(--sem-negative-bg)",
-                      color: llmTestMsg.ok ? "var(--sem-positive)" : "var(--sem-negative)",
                     }}
                   >
-                    {llmTestMsg.text}
+                    尚未检测到在线的本机 Agent Runtime。在你的开发机终端执行下方 3 行命令即可挂载 Claude Code / Codex / Antigravity / Cursor。
                   </div>
+                ) : (
+                  <table className="table-clean">
+                    <thead>
+                      <tr>
+                        <th>Runtime</th>
+                        <th>主机与版本</th>
+                        <th style={{ width: 100 }}>状态</th>
+                        <th style={{ width: 156 }}>最近心跳</th>
+                        <th style={{ width: 210, textAlign: "right" }}>快速派发</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {runtimes.map((rt) => {
+                        const st = RUNTIME_STATUS_META[rt.status] || {
+                          label: rt.status,
+                          dot: "neutral",
+                          cls: "",
+                        };
+                        return (
+                          <tr key={rt.id}>
+                            <td>
+                              <div style={{ fontWeight: 500, color: "var(--ink-primary)" }}>
+                                {rt.display_name}
+                              </div>
+                              <div className="mono" style={{ fontSize: 11.5, color: "var(--ink-muted)" }}>
+                                {rt.provider}
+                              </div>
+                            </td>
+                            <td className="mono" style={{ fontSize: 12, color: "var(--ink-secondary)" }}>
+                              {rt.hostname || "-"}
+                              {rt.cli_version ? ` · ${rt.cli_version}` : ""}
+                            </td>
+                            <td>
+                              <span className={`tag ${st.cls}`}>
+                                <span className={`status-dot ${st.dot}`} />
+                                {st.label}
+                              </span>
+                            </td>
+                            <td className="tabular" style={{ fontSize: 12, color: "var(--ink-muted)" }}>
+                              {rt.last_heartbeat_at
+                                ? new Date(rt.last_heartbeat_at).toLocaleString()
+                                : "-"}
+                            </td>
+                            <td style={{ textAlign: "right" }}>
+                              <div style={{ display: "inline-flex", gap: 6 }}>
+                                <button
+                                  type="button"
+                                  className="btn btn-sm"
+                                  disabled={busy}
+                                  onClick={async () => {
+                                    setBusy(true);
+                                    try {
+                                      const task = await api.createAgentTask(namespaceSlug, {
+                                        task_type: "mine_ontology",
+                                        runtime_id: rt.id,
+                                        title: "多源本体与指标挖掘",
+                                        prompt:
+                                          "扫描当前工作空间已接入数据源，提炼业务对象、关系、敏感字段与指标口径并提交提案至「变更评审」。",
+                                      });
+                                      setSelectedTaskId(task.id);
+                                      await loadGovernance();
+                                      onBanner(`已向 ${rt.display_name} 派发本体挖掘任务。`);
+                                    } finally {
+                                      setBusy(false);
+                                    }
+                                  }}
+                                >
+                                  派发挖掘
+                                </button>
+                                <button
+                                  type="button"
+                                  className="btn btn-sm"
+                                  disabled={busy}
+                                  onClick={async () => {
+                                    setBusy(true);
+                                    try {
+                                      const task = await api.createAgentTask(namespaceSlug, {
+                                        task_type: "eval_diagnose",
+                                        runtime_id: rt.id,
+                                        title: "回归评测诊断与修复",
+                                        prompt:
+                                          "执行回归评测并针对失败场景生成最小修复提案。",
+                                      });
+                                      setSelectedTaskId(task.id);
+                                      await loadGovernance();
+                                      onBanner(`已向 ${rt.display_name} 派发评测诊断任务。`);
+                                    } finally {
+                                      setBusy(false);
+                                    }
+                                  }}
+                                >
+                                  派发评测
+                                </button>
+                                <button
+                                  type="button"
+                                  className="btn btn-sm"
+                                  title="移除 Runtime"
+                                  disabled={busy}
+                                  onClick={async () => {
+                                    setBusy(true);
+                                    try {
+                                      await api.deleteRuntime(namespaceSlug, rt.id);
+                                      await loadGovernance();
+                                      onBanner(`已移除 Runtime「${rt.display_name}」。`);
+                                    } finally {
+                                      setBusy(false);
+                                    }
+                                  }}
+                                >
+                                  <Trash2 size={13} strokeWidth={1.5} />
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
                 )}
+              </div>
 
-                <div style={{ display: "flex", gap: 8, paddingTop: 4 }}>
+              {/* Card 2: Local Daemon Onboarding */}
+              <div className="card">
+                <div className="card-header">
+                  <div>
+                    <h2 className="card-title">快速挂载本机 Coding Agent</h2>
+                    <p className="card-desc">
+                      在装有 Claude Code、Codex、Antigravity、Cursor 或 OpenCode 的开发机上运行以下命令，即可零配置加入当前工作空间
+                    </p>
+                  </div>
                   <button
-                    className="btn btn-primary"
-                    disabled={busy}
-                    onClick={async () => {
-                      setBusy(true);
-                      try {
-                        await api.updateLlmSettings({
-                          llm_base_url: llmBaseUrl,
-                          llm_model: llmModel,
-                          embedding_model: embModel,
-                          ...(llmKey ? { llm_api_key: llmKey } : {}),
-                        });
-                        setLlmKey("");
-                        await loadGovernance();
-                        onBanner("模型配置已热生效。");
-                      } finally {
-                        setBusy(false);
-                      }
+                    className="btn btn-sm"
+                    onClick={() => {
+                      void navigator.clipboard.writeText(daemonSetupSnippet);
+                      onBanner("已复制本机挂载命令。");
                     }}
                   >
-                    保存配置
-                  </button>
-                  <button
-                    className="btn"
-                    disabled={busy}
-                    onClick={async () => {
-                      setBusy(true);
-                      try {
-                        const res = await api.testLlmSettings();
-                        setLlmTestMsg({ ok: res.ok, text: res.message });
-                      } finally {
-                        setBusy(false);
-                      }
-                    }}
-                  >
-                    <PlugZap size={15} strokeWidth={1.5} /> 测试连通性
+                    <Copy size={13} strokeWidth={1.5} /> 一键复制
                   </button>
                 </div>
+                <pre className="code-block">{daemonSetupSnippet}</pre>
+                <div
+                  style={{
+                    marginTop: 10,
+                    display: "flex",
+                    gap: 8,
+                    flexWrap: "wrap",
+                    alignItems: "center",
+                    fontSize: 12,
+                    color: "var(--ink-muted)",
+                  }}
+                >
+                  <Terminal size={13} strokeWidth={1.5} />
+                  <span>安装便携式 Skill：</span>
+                  <span className="tag mono" style={{ fontSize: 11.5 }}>
+                    onto-consume
+                  </span>
+                  <span className="tag mono" style={{ fontSize: 11.5 }}>
+                    onto-mine
+                  </span>
+                  <span className="tag mono" style={{ fontSize: 11.5 }}>
+                    onto-eval
+                  </span>
+                  <span>（也可跳过守护进程，直接在本地对话中让 Agent 调用 ontopulse CLI 提交提案）</span>
+                </div>
               </div>
-            </div>
-          </>
-        )}
+
+              {/* Card 3: Agent Task Queue & Execution Logs */}
+              <div className="card" style={{ padding: 0, overflow: "hidden" }}>
+                <div
+                  style={{
+                    padding: "14px 18px",
+                    borderBottom: "1px solid var(--border-hairline)",
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    gap: 12,
+                    flexWrap: "wrap",
+                  }}
+                >
+                  <div>
+                    <div style={{ fontWeight: 500, fontSize: 14 }}>
+                      任务队列与执行日志（{agentTasks.length}）
+                    </div>
+                    <div style={{ fontSize: 12, color: "var(--ink-muted)", marginTop: 2 }}>
+                      派发后的任务会由本机在线守护进程自动认领执行，产物以增量提案形式进入「变更评审」
+                    </div>
+                  </div>
+                  <div style={{ display: "flex", gap: 8 }}>
+                    <button
+                      className="btn btn-sm"
+                      disabled={busy}
+                      onClick={async () => {
+                        setBusy(true);
+                        try {
+                          const task = await api.createAgentTask(namespaceSlug, {
+                            task_type: "mine_ontology",
+                            title: "多源本体与指标挖掘",
+                            prompt:
+                              "扫描工作空间数据源，挖掘业务对象、关系、敏感字段与指标口径并提交提案。",
+                          });
+                          setSelectedTaskId(task.id);
+                          await loadGovernance();
+                          onBanner("已创建本体挖掘任务，等待本机 Agent 守护进程认领。");
+                        } finally {
+                          setBusy(false);
+                        }
+                      }}
+                    >
+                      <Plus size={13} strokeWidth={1.5} /> 派发本体挖掘任务
+                    </button>
+                    <button
+                      className="btn btn-sm"
+                      disabled={busy}
+                      onClick={async () => {
+                        setBusy(true);
+                        try {
+                          const task = await api.createAgentTask(namespaceSlug, {
+                            task_type: "eval_diagnose",
+                            title: "回归评测诊断与修复",
+                            prompt:
+                              "运行回归评测并针对失败场景输出最小修复提案。",
+                          });
+                          setSelectedTaskId(task.id);
+                          await loadGovernance();
+                          onBanner("已创建评测诊断任务，等待本机 Agent 守护进程认领。");
+                        } finally {
+                          setBusy(false);
+                        }
+                      }}
+                    >
+                      <Play size={13} strokeWidth={1.5} /> 派发评测诊断任务
+                    </button>
+                  </div>
+                </div>
+                {agentTasks.length === 0 ? (
+                  <div
+                    style={{
+                      padding: "24px",
+                      textAlign: "center",
+                      color: "var(--ink-muted)",
+                      fontSize: 13,
+                    }}
+                  >
+                    暂无派发任务。点击右上角按钮即可将本体挖掘或评测诊断任务放入队列，由本机 Agent Runtime 认领执行。
+                  </div>
+                ) : (
+                  <>
+                    <table className="table-clean">
+                      <thead>
+                        <tr>
+                          <th style={{ width: 130 }}>任务类型</th>
+                          <th>摘要 / 指令</th>
+                          <th style={{ width: 92 }}>状态</th>
+                          <th style={{ width: 156 }}>创建时间</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {agentTasks.map((t) => {
+                          const st = TASK_STATUS_META[t.status] || { label: t.status, cls: "" };
+                          const isSelected = selectedTask?.id === t.id;
+                          return (
+                            <tr
+                              key={t.id}
+                              onClick={() => setSelectedTaskId(t.id)}
+                              style={{
+                                cursor: "pointer",
+                                background: isSelected ? "var(--accent-soft)" : undefined,
+                              }}
+                            >
+                              <td style={{ fontWeight: 500 }}>
+                                {TASK_TYPE_LABEL[t.task_type] || t.task_type}
+                              </td>
+                              <td style={{ color: "var(--ink-secondary)", fontSize: 12.5 }}>
+                                {t.result_summary || t.title || t.prompt || "-"}
+                              </td>
+                              <td>
+                                <span className={`tag ${st.cls}`}>{st.label}</span>
+                              </td>
+                              <td className="tabular" style={{ fontSize: 12, color: "var(--ink-muted)" }}>
+                                {t.created_at ? new Date(t.created_at).toLocaleString() : "-"}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                    {selectedTask && selectedTask.log_tail && (
+                      <div
+                        style={{
+                          padding: "12px 18px",
+                          borderTop: "1px solid var(--border-hairline)",
+                          background: "var(--bg-canvas)",
+                        }}
+                      >
+                        <div
+                          style={{
+                            fontSize: 12,
+                            fontWeight: 500,
+                            color: "var(--ink-secondary)",
+                            marginBottom: 6,
+                          }}
+                        >
+                          执行日志（任务 {selectedTask.id.slice(0, 8)}）
+                        </div>
+                        <pre className="code-block" style={{ margin: 0, maxHeight: 200, overflow: "auto" }}>
+                          {selectedTask.log_tail}
+                        </pre>
+                      </div>
+                    )}
+                  </>
+                )}
+              </div>
+
+              {/* Collapsed Optional Legacy Direct LLM Config */}
+              <details className="card" style={{ padding: "14px 18px" }}>
+                <summary
+                  style={{
+                    fontSize: 13.5,
+                    fontWeight: 500,
+                    color: "var(--ink-secondary)",
+                    cursor: "pointer",
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                  }}
+                >
+                  <span>高级选项：内置直连大模型 API 配置（可选，未挂载本机 Agent 时用于服务端直连）</span>
+                  <span className={`tag ${llmConfigured ? "tag-positive" : ""}`} style={{ marginLeft: 8 }}>
+                    <span className={`status-dot ${llmConfigured ? "positive" : "neutral"}`} />
+                    {llmConfigured ? "已配置直连通道" : "离线确定性引擎"}
+                  </span>
+                </summary>
+                <div style={{ display: "grid", gap: 14, marginTop: 14 }}>
+                  <div className="field">
+                    <label className="field-label">API Base URL</label>
+                    <input
+                      className="input mono"
+                      placeholder="https://api.openai.com/v1 或 http://host.docker.internal:11434/v1"
+                      value={llmBaseUrl}
+                      onChange={(e) => setLlmBaseUrl(e.target.value)}
+                    />
+                  </div>
+
+                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
+                    <div className="field">
+                      <label className="field-label">对话模型 (Chat Model)</label>
+                      <input
+                        className="input mono"
+                        placeholder="gpt-4o / qwen2.5:14b"
+                        value={llmModel}
+                        onChange={(e) => setLlmModel(e.target.value)}
+                      />
+                    </div>
+                    <div className="field">
+                      <label className="field-label">向量模型 (Embedding Model)</label>
+                      <input
+                        className="input mono"
+                        placeholder="text-embedding-3-small"
+                        value={embModel}
+                        onChange={(e) => setEmbModel(e.target.value)}
+                      />
+                    </div>
+                  </div>
+
+                  <div className="field" style={{ maxWidth: 420 }}>
+                    <label className="field-label">API Key（留空保持现有密钥不变）</label>
+                    <input
+                      type="password"
+                      className="input"
+                      placeholder="sk-..."
+                      value={llmKey}
+                      onChange={(e) => setLlmKey(e.target.value)}
+                    />
+                  </div>
+
+                  {llmTestMsg && (
+                    <div
+                      style={{
+                        padding: "10px 12px",
+                        borderRadius: "var(--radius-md)",
+                        fontSize: 13,
+                        background: llmTestMsg.ok
+                          ? "var(--sem-positive-bg)"
+                          : "var(--sem-negative-bg)",
+                        color: llmTestMsg.ok ? "var(--sem-positive)" : "var(--sem-negative)",
+                      }}
+                    >
+                      {llmTestMsg.text}
+                    </div>
+                  )}
+
+                  <div style={{ display: "flex", gap: 8, paddingTop: 4 }}>
+                    <button
+                      className="btn btn-primary"
+                      disabled={busy}
+                      onClick={async () => {
+                        setBusy(true);
+                        try {
+                          await api.updateLlmSettings({
+                            llm_base_url: llmBaseUrl,
+                            llm_model: llmModel,
+                            embedding_model: embModel,
+                            ...(llmKey ? { llm_api_key: llmKey } : {}),
+                          });
+                          setLlmKey("");
+                          await loadGovernance();
+                          onBanner("模型配置已热生效。");
+                        } finally {
+                          setBusy(false);
+                        }
+                      }}
+                    >
+                      保存配置
+                    </button>
+                    <button
+                      className="btn"
+                      disabled={busy}
+                      onClick={async () => {
+                        setBusy(true);
+                        try {
+                          const res = await api.testLlmSettings();
+                          setLlmTestMsg({ ok: res.ok, text: res.message });
+                        } finally {
+                          setBusy(false);
+                        }
+                      }}
+                    >
+                      <PlugZap size={15} strokeWidth={1.5} /> 测试连通性
+                    </button>
+                  </div>
+                </div>
+              </details>
+            </>
+          );
+        })()}
       </div>
     </div>
   );
