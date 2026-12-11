@@ -15,7 +15,15 @@ from ontopulse.core.security import sha256_text
 from ontopulse.evaluation.evaluator import auto_generate_eval_scenarios, run_evaluation_suite
 from ontopulse.evaluation.trace_miner import mine_traces_to_changeset, record_agent_trace
 from ontopulse.models.enums import LifecycleStatus, PersonaRole
-from ontopulse.models.orm import AgentTrace, EvalRun, EvalScenario, GovernedMetric, GrantProfile
+from ontopulse.models.orm import (
+    AgentTrace,
+    EvalRun,
+    EvalScenario,
+    GovernedMetric,
+    GrantProfile,
+    OntologyClass,
+    OntologyProperty,
+)
 from ontopulse.retrieval.sql_firewall import validate_sql_firewall
 from ontopulse.w3c.importer import import_ontology_turtle
 
@@ -116,6 +124,7 @@ class GrantProfileCreate(BaseModel):
     table_allowlist: list[str] = Field(default_factory=list)
     column_denylist: list[str] = Field(default_factory=list)
     doc_acl_tags: list[str] = Field(default_factory=list)
+    auto_deny_pii: bool = False
 
 
 @router.post("/grants", status_code=status.HTTP_201_CREATED)
@@ -125,6 +134,23 @@ async def create_grant_profile(
     session: AsyncSession = Depends(get_db_session),
 ) -> dict[str, Any]:
     ns = await get_namespace_or_404(session, slug)
+    merged_denylist = list(dict.fromkeys(c.strip() for c in body.column_denylist if c.strip()))
+    if body.auto_deny_pii:
+        pii_props = (
+            await session.scalars(
+                select(OntologyProperty.name)
+                .join(OntologyClass, OntologyProperty.class_id == OntologyClass.id)
+                .where(
+                    OntologyClass.namespace_id == ns.id,
+                    OntologyClass.status == LifecycleStatus.PUBLISHED,
+                    OntologyProperty.is_pii.is_(True),
+                )
+            )
+        ).all()
+        for col in pii_props:
+            if col and col not in merged_denylist:
+                merged_denylist.append(col)
+
     plaintext_key = f"opk_{secrets.token_urlsafe(24)}"
     grant = GrantProfile(
         namespace_id=ns.id,
@@ -132,7 +158,7 @@ async def create_grant_profile(
         role=body.role,
         api_key_hash=sha256_text(plaintext_key),
         table_allowlist=body.table_allowlist,
-        column_denylist=body.column_denylist,
+        column_denylist=merged_denylist,
         doc_acl_tags=body.doc_acl_tags,
         is_active=True,
     )
@@ -170,6 +196,21 @@ async def list_grant_profiles(
         }
         for g in rows
     ]
+
+
+@router.delete("/grants/{grant_id}")
+async def delete_grant_profile(
+    slug: str,
+    grant_id: uuid.UUID,
+    session: AsyncSession = Depends(get_db_session),
+) -> dict[str, Any]:
+    ns = await get_namespace_or_404(session, slug)
+    grant = await session.get(GrantProfile, grant_id)
+    if grant is None or grant.namespace_id != ns.id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Grant profile not found")
+    await session.delete(grant)
+    await session.flush()
+    return {"deleted": True, "id": str(grant_id)}
 
 
 # --- Agent Trace Feedback Loop ---

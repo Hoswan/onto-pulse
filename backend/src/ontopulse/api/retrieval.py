@@ -116,27 +116,65 @@ class JsonRpcRequest(BaseModel):
     params: dict[str, Any] = Field(default_factory=dict)
 
 
-@router.post("/api/v1/mcp")
-async def mcp_jsonrpc_endpoint(
+def _scoped_mcp_tool_specs() -> list[dict[str, Any]]:
+    """Return MCP tool schemas with namespace_slug and grant_api_key pre-bound by the URL & HTTP header."""
+    scoped: list[dict[str, Any]] = []
+    for spec in MCP_TOOL_SPECS:
+        schema = spec.get("inputSchema") or {}
+        props = {
+            k: v
+            for k, v in (schema.get("properties") or {}).items()
+            if k not in {"namespace_slug", "grant_api_key"}
+        }
+        req_fields = [
+            f
+            for f in (schema.get("required") or [])
+            if f not in {"namespace_slug", "grant_api_key"}
+        ]
+        scoped.append(
+            {
+                "name": spec["name"],
+                "description": spec["description"],
+                "inputSchema": {
+                    "type": "object",
+                    "properties": props,
+                    "required": req_fields,
+                },
+            }
+        )
+    return scoped
+
+
+async def _handle_mcp_jsonrpc(
     req: JsonRpcRequest,
-    session: AsyncSession = Depends(get_db_session),
+    session: AsyncSession,
+    *,
+    bound_namespace_slug: str | None = None,
+    bound_grant_key: str | None = None,
 ) -> dict[str, Any]:
-    """HTTP JSON-RPC 2.0 MCP endpoint supporting initialize, tools/list, and tools/call."""
     if req.method == "initialize":
         return {
             "jsonrpc": "2.0",
             "id": req.id,
             "result": {
                 "protocolVersion": "2024-11-05",
-                "serverInfo": {"name": "onto-pulse", "version": "0.1.0"},
+                "serverInfo": {
+                    "name": f"onto-pulse:{bound_namespace_slug}" if bound_namespace_slug else "onto-pulse",
+                    "version": "0.1.0",
+                },
                 "capabilities": {"tools": {}},
             },
         }
     if req.method == "tools/list":
-        return {"jsonrpc": "2.0", "id": req.id, "result": {"tools": MCP_TOOL_SPECS}}
+        tools = _scoped_mcp_tool_specs() if bound_namespace_slug else MCP_TOOL_SPECS
+        return {"jsonrpc": "2.0", "id": req.id, "result": {"tools": tools}}
     if req.method == "tools/call":
         tool_name = str(req.params.get("name", ""))
         arguments = dict(req.params.get("arguments") or {})
+        if bound_namespace_slug and not arguments.get("namespace_slug"):
+            arguments["namespace_slug"] = bound_namespace_slug
+        if bound_grant_key and not arguments.get("grant_api_key"):
+            arguments["grant_api_key"] = bound_grant_key
         try:
             data = await dispatch_mcp_tool(session, tool_name, arguments)
             return {
@@ -157,3 +195,35 @@ async def mcp_jsonrpc_endpoint(
         "id": req.id,
         "error": {"code": -32601, "message": f"Method not found: {req.method}"},
     }
+
+
+@router.post("/api/v1/mcp")
+async def mcp_jsonrpc_endpoint(
+    req: JsonRpcRequest,
+    x_grant_key: str | None = Header(default=None),
+    authorization: str | None = Header(default=None),
+    session: AsyncSession = Depends(get_db_session),
+) -> dict[str, Any]:
+    """Global HTTP JSON-RPC 2.0 MCP endpoint supporting initialize, tools/list, and tools/call."""
+    header_key = x_grant_key
+    if not header_key and authorization and authorization.lower().startswith("bearer "):
+        header_key = authorization[7:].strip()
+    return await _handle_mcp_jsonrpc(req, session, bound_grant_key=header_key)
+
+
+@router.post("/api/v1/namespaces/{slug}/mcp")
+async def scoped_mcp_jsonrpc_endpoint(
+    slug: str,
+    req: JsonRpcRequest,
+    x_grant_key: str | None = Header(default=None),
+    authorization: str | None = Header(default=None),
+    session: AsyncSession = Depends(get_db_session),
+) -> dict[str, Any]:
+    """Workspace-scoped zero-config MCP endpoint: pre-binds namespace_slug and X-Grant-Key/Bearer automatically."""
+    await get_namespace_or_404(session, slug)
+    header_key = x_grant_key
+    if not header_key and authorization and authorization.lower().startswith("bearer "):
+        header_key = authorization[7:].strip()
+    return await _handle_mcp_jsonrpc(
+        req, session, bound_namespace_slug=slug, bound_grant_key=header_key
+    )

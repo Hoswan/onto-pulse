@@ -7,6 +7,7 @@ import {
   Play,
   PlugZap,
   Plus,
+  ShieldCheck,
   Sparkles,
   Trash2,
   Upload,
@@ -111,9 +112,21 @@ export function GovernanceCenter({
 
   const [grants, setGrants] = useState<Array<Record<string, unknown>>>([]);
   const [gName, setGName] = useState("");
-  const [gTables, setGTables] = useState("");
+  const [showCustomGrant, setShowCustomGrant] = useState(false);
+  const [selectedTables, setSelectedTables] = useState<string[]>([]);
+  const [autoDenyPii, setAutoDenyPii] = useState(true);
   const [gDenyCols, setGDenyCols] = useState("");
   const [latestApiKey, setLatestApiKey] = useState("");
+  const [mappedObjects, setMappedObjects] = useState<
+    Array<{ name: string; display_name: string; table: string }>
+  >([]);
+  const [detectedPiiCols, setDetectedPiiCols] = useState<string[]>([]);
+  const [clientTab, setClientTab] = useState<"claude" | "cursor" | "generic" | "curl">("claude");
+  const [mcpTestRes, setMcpTestRes] = useState<{
+    ok: boolean;
+    tools: Array<{ name: string; description: string }>;
+    error?: string;
+  } | null>(null);
 
   // Eval Scenarios & Selected Run state
   const [evalScenarios, setEvalScenarios] = useState<EvalScenario[]>([]);
@@ -132,11 +145,12 @@ export function GovernanceCenter({
   const [byooTurtle, setByooTurtle] = useState("");
 
   const loadGovernance = useCallback(async () => {
-    const [llmCfg, mList, gList, scList] = await Promise.all([
+    const [llmCfg, mList, gList, scList, lgRes] = await Promise.all([
       api.getLlmSettings(),
       api.listMetrics(namespaceSlug),
       api.listGrants(namespaceSlug),
       api.listEvalScenarios(namespaceSlug),
+      api.getLivingGraph(namespaceSlug).catch(() => null),
     ]);
     setLlmBaseUrl(String(llmCfg.llm_base_url || ""));
     setLlmModel(String(llmCfg.llm_model || ""));
@@ -145,11 +159,37 @@ export function GovernanceCenter({
     setMetrics(mList);
     setGrants(gList);
     setEvalScenarios(scList);
+    if (lgRes) {
+      const objs: Array<{ name: string; display_name: string; table: string }> = [];
+      const seenTbl = new Set<string>();
+      const piiSet = new Set<string>();
+      for (const cls of lgRes.classes || []) {
+        if (cls.is_mapped && cls.primary_table && !seenTbl.has(cls.primary_table)) {
+          seenTbl.add(cls.primary_table);
+          objs.push({
+            name: cls.name,
+            display_name: cls.display_name || cls.name,
+            table: cls.primary_table,
+          });
+        }
+        for (const p of cls.properties || []) {
+          if (p.is_pii) piiSet.add(p.name);
+        }
+      }
+      setMappedObjects(objs);
+      setDetectedPiiCols(Array.from(piiSet));
+    } else {
+      setMappedObjects([]);
+      setDetectedPiiCols([]);
+    }
   }, [namespaceSlug]);
 
   useEffect(() => {
+    setLatestApiKey("");
+    setMcpTestRes(null);
+    setSelectedTables([]);
     void loadGovernance();
-  }, [loadGovernance]);
+  }, [loadGovernance, namespaceSlug]);
 
   useEffect(() => {
     if (evalRuns.length === 0) {
@@ -161,19 +201,57 @@ export function GovernanceCenter({
     }
   }, [evalRuns, selectedRunId]);
 
-  const mcpSnippet = JSON.stringify(
-    {
-      mcpServers: {
-        "onto-pulse": {
-          url: `${window.location.origin}/api/v1/mcp`,
-          transport: "http-jsonrpc",
-          defaultNamespace: namespaceSlug,
-        },
-      },
+  const scopedMcpUrl = `${window.location.origin}/api/v1/namespaces/${namespaceSlug}/mcp`;
+  const effectiveKey = latestApiKey || "<可选：填入下方生成的 X-Grant-Key>";
+  const hasRealKey = Boolean(latestApiKey);
+
+  const clientSnippets: Record<"claude" | "cursor" | "generic" | "curl", { title: string; hint: string; code: string }> = {
+    claude: {
+      title: "Claude Code CLI 一行命令接入",
+      hint: "在终端执行即可挂载当前工作空间（已预绑定工作空间，无需在 Prompt 中重复传参）",
+      code: hasRealKey
+        ? `claude mcp add --transport http onto-pulse-${namespaceSlug} \\\n  "${scopedMcpUrl}" \\\n  --header "X-Grant-Key: ${latestApiKey}"`
+        : `claude mcp add --transport http onto-pulse-${namespaceSlug} \\\n  "${scopedMcpUrl}"`,
     },
-    null,
-    2
-  );
+    cursor: {
+      title: "Cursor (.cursor/mcp.json)",
+      hint: "粘贴到项目的 .cursor/mcp.json 即可在 Agent 对话中直接调用企业本体与指标工具",
+      code: JSON.stringify(
+        {
+          mcpServers: {
+            [`onto-pulse-${namespaceSlug}`]: hasRealKey
+              ? { url: scopedMcpUrl, headers: { "X-Grant-Key": latestApiKey } }
+              : { url: scopedMcpUrl },
+          },
+        },
+        null,
+        2
+      ),
+    },
+    generic: {
+      title: "Dify / Coze / LangGraph 通用 HTTP MCP 配置",
+      hint: "支持标准 JSON-RPC 2.0（initialize / tools/list / tools/call），支持 X-Grant-Key 或 Authorization: Bearer",
+      code: JSON.stringify(
+        {
+          endpoint: scopedMcpUrl,
+          transport: "http-jsonrpc-2.0",
+          headers: {
+            "Content-Type": "application/json",
+            "X-Grant-Key": effectiveKey,
+          },
+        },
+        null,
+        2
+      ),
+    },
+    curl: {
+      title: "直接通过 REST API 问答（无需 MCP 客户端）",
+      hint: "任意业务系统或自研脚本可直接调用统一语义检索接口",
+      code: `curl -X POST "${window.location.origin}/api/v1/namespaces/${namespaceSlug}/retrieve/ask" \\\n  -H "Content-Type: application/json" \\\n${
+        hasRealKey ? `  -H "X-Grant-Key: ${latestApiKey}" \\\n` : ""
+      }  -d '{"question": "查询当前核心业务指标"}'`,
+    },
+  };
 
   return (
     <div className="page-scroll">
@@ -532,192 +610,466 @@ export function GovernanceCenter({
           <>
             <div className="page-header">
               <div>
-                <h1 className="page-title">MCP 与授权</h1>
+                <h1 className="page-title">Agent 接入</h1>
                 <p className="page-subtitle">
-                  对外暴露标准 MCP 工具集，通过 Grant Profile 按表白名单与敏感列黑名单管控下游 AI Agent 访问边界
+                  通过工作空间专属 MCP 地址，让 Claude Code、Cursor、Dify 或自研 Agent 零配置调用已发布的指标、本体与受保护只读 SQL
                 </p>
               </div>
+              <button
+                className="btn"
+                disabled={busy}
+                onClick={async () => {
+                  setBusy(true);
+                  try {
+                    const res = await api.testScopedMcp(namespaceSlug, latestApiKey || undefined);
+                    if (res.result?.tools) {
+                      setMcpTestRes({ ok: true, tools: res.result.tools });
+                      onBanner(`MCP 连通性正常：已就绪 ${res.result.tools.length} 个标准工具。`);
+                    } else {
+                      setMcpTestRes({
+                        ok: false,
+                        tools: [],
+                        error: res.error?.message || "MCP 响应异常",
+                      });
+                    }
+                  } catch (e) {
+                    setMcpTestRes({ ok: false, tools: [], error: String(e) });
+                  } finally {
+                    setBusy(false);
+                  }
+                }}
+              >
+                <PlugZap size={14} strokeWidth={1.5} /> 验证 MCP 连通性
+              </button>
             </div>
 
-            <div className="card">
-              <div className="card-header">
-                <div>
-                  <h2 className="card-title">MCP 客户端接入配置</h2>
-                  <p className="card-desc">复制下方配置到 Claude Code、Cursor 或自研 Agent 的 MCP 设置中</p>
-                </div>
-                <button
-                  className="btn btn-sm"
-                  onClick={() => {
-                    void navigator.clipboard.writeText(mcpSnippet);
-                    onBanner("已复制 MCP 接入配置到剪贴板。");
-                  }}
-                >
-                  <Copy size={14} strokeWidth={1.5} /> 复制 JSON
-                </button>
+            {mcpTestRes && (
+              <div
+                className="mode-notice"
+                style={{
+                  borderColor: mcpTestRes.ok ? "rgba(22, 163, 74, 0.25)" : "rgba(220, 38, 38, 0.25)",
+                  background: mcpTestRes.ok ? "var(--sem-positive-bg)" : "var(--sem-negative-bg)",
+                  color: mcpTestRes.ok ? "var(--sem-positive)" : "var(--sem-negative)",
+                }}
+              >
+                {mcpTestRes.ok ? (
+                  <CheckCircle2 size={15} strokeWidth={1.75} style={{ flexShrink: 0 }} />
+                ) : (
+                  <XCircle size={15} strokeWidth={1.75} style={{ flexShrink: 0 }} />
+                )}
+                <span>
+                  {mcpTestRes.ok
+                    ? `MCP 服务已就绪（${scopedMcpUrl}）：暴露 ${mcpTestRes.tools
+                        .map((t) => t.name)
+                        .join("、")}，已自动绑定当前工作空间，外接 Agent 无需手动传 namespace_slug。`
+                    : `MCP 连通性检测失败：${mcpTestRes.error}`}
+                </span>
               </div>
-              <pre className="code-block">{mcpSnippet}</pre>
-            </div>
+            )}
 
+            {/* Step 1: 1-Click Safe Access Key (No manual table/column typing required) */}
             <div className="card">
               <div className="card-header">
                 <div>
-                  <h2 className="card-title">访问凭证与 SQL 防火墙授权 (Grant Profiles)</h2>
+                  <h2 className="card-title">第 1 步 · 一键签发访问凭证（可选，生产推荐）</h2>
                   <p className="card-desc">
-                    为不同消费 Agent 签发细粒度 X-Grant-Key，自动拦截未授权表及敏感 PII 列读取
+                    系统已从当前已发布本体自动识别 {mappedObjects.length} 个业务对象
+                    {detectedPiiCols.length > 0
+                      ? ` 与 ${detectedPiiCols.length} 个敏感字段（${detectedPiiCols.join("、")}）`
+                      : ""}
+                    ，无需手写表名或列名
                   </p>
                 </div>
-                <span className="tabular" style={{ fontSize: 12, color: "var(--ink-muted)" }}>
-                  已签发 {grants.length} 个
+                <span className="tag tag-positive">
+                  <ShieldCheck size={13} strokeWidth={1.5} /> 默认自动拦截敏感字段
                 </span>
               </div>
 
-              <div style={{ display: "grid", gap: 12, marginBottom: 16 }}>
-                <div className="field">
-                  <label className="field-label">凭证名称</label>
-                  <input
-                    className="input"
-                    placeholder="例如 finance-analyst"
-                    value={gName}
-                    onChange={(e) => setGName(e.target.value)}
-                  />
-                </div>
-                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
-                  <div className="field">
-                    <label className="field-label">允许访问的表白名单（逗号分隔，留空不限）</label>
-                    <input
-                      className="input mono"
-                      placeholder="t_ord_main, t_ord_sub"
-                      value={gTables}
-                      onChange={(e) => setGTables(e.target.value)}
-                    />
-                  </div>
-                  <div className="field">
-                    <label className="field-label">禁止读取的敏感列黑名单（逗号分隔）</label>
-                    <input
-                      className="input mono"
-                      placeholder="phone, owner_email"
-                      value={gDenyCols}
-                      onChange={(e) => setGDenyCols(e.target.value)}
-                    />
-                  </div>
-                </div>
-                <div>
-                  <button
-                    className="btn btn-primary"
-                    disabled={busy || !gName.trim()}
-                    onClick={async () => {
-                      setBusy(true);
-                      try {
-                        const res = await api.createGrant(namespaceSlug, {
-                          name: gName.trim(),
-                          role: "consumer",
-                          table_allowlist: gTables
-                            .split(",")
-                            .map((s) => s.trim())
-                            .filter(Boolean),
-                          column_denylist: gDenyCols
-                            .split(",")
-                            .map((s) => s.trim())
-                            .filter(Boolean),
-                          doc_acl_tags: [],
-                        });
-                        setLatestApiKey(String(res.api_key || ""));
-                        setGName("");
-                        setGTables("");
-                        setGDenyCols("");
-                        await loadGovernance();
-                      } finally {
-                        setBusy(false);
-                      }
-                    }}
-                  >
-                    <KeyRound size={15} strokeWidth={1.5} /> 生成受限 API Key
-                  </button>
-                </div>
+              <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+                <button
+                  className="btn btn-primary"
+                  disabled={busy}
+                  onClick={async () => {
+                    setBusy(true);
+                    try {
+                      const autoName = `agent-${new Date().toISOString().slice(11, 19).replace(/:/g, "")}`;
+                      const res = await api.createGrant(namespaceSlug, {
+                        name: autoName,
+                        role: "consumer",
+                        table_allowlist: [],
+                        column_denylist: [],
+                        doc_acl_tags: [],
+                        auto_deny_pii: true,
+                      });
+                      setLatestApiKey(String(res.api_key || ""));
+                      await loadGovernance();
+                      const blocked = (res.column_denylist as string[]) || [];
+                      onBanner(
+                        blocked.length > 0
+                          ? `已签发安全凭证并自动填入下方配置（已自动拦截敏感列：${blocked.join("、")}）。`
+                          : "已签发安全凭证并自动填入下方配置。"
+                      );
+                    } finally {
+                      setBusy(false);
+                    }
+                  }}
+                >
+                  <Sparkles size={14} strokeWidth={1.5} /> 一键生成通用分析凭证（自动脱敏 PII）
+                </button>
+
+                <button
+                  className="btn"
+                  disabled={busy}
+                  onClick={() => setShowCustomGrant((v) => !v)}
+                >
+                  <KeyRound size={14} strokeWidth={1.5} />
+                  {showCustomGrant ? "收起自定义权限" : "按业务对象自定义范围"}
+                </button>
               </div>
 
               {latestApiKey && (
                 <div
                   style={{
+                    marginTop: 12,
                     padding: "10px 12px",
                     background: "var(--sem-positive-bg)",
                     borderRadius: "var(--radius-md)",
                     fontSize: 12.5,
-                    marginBottom: 16,
                     display: "flex",
                     alignItems: "center",
                     justifyContent: "space-between",
                     gap: 12,
                   }}
                 >
-                  <span className="mono" style={{ color: "var(--sem-positive)" }}>
-                    一次性密钥：{latestApiKey}
+                  <span style={{ color: "var(--sem-positive)", wordBreak: "break-all" }}>
+                    已自动填充到下方接入配置 · 一次性密钥：<span className="mono">{latestApiKey}</span>
                   </span>
                   <button
                     className="btn btn-sm"
+                    style={{ flexShrink: 0 }}
                     onClick={() => {
                       void navigator.clipboard.writeText(latestApiKey);
-                      onBanner("已复制 Grant API Key。");
+                      onBanner("已复制访问密钥。");
                     }}
                   >
-                    复制
+                    <Copy size={12} strokeWidth={1.5} /> 复制密钥
                   </button>
                 </div>
               )}
 
-              {grants.length > 0 && (
+              {showCustomGrant && (
+                <div
+                  style={{
+                    marginTop: 14,
+                    padding: 14,
+                    borderRadius: "var(--radius-md)",
+                    background: "var(--bg-canvas)",
+                    border: "1px solid var(--border-hairline)",
+                    display: "grid",
+                    gap: 12,
+                  }}
+                >
+                  <div className="field" style={{ maxWidth: 320 }}>
+                    <label className="field-label">凭证名称</label>
+                    <input
+                      className="input"
+                      placeholder="例如 finance-agent"
+                      value={gName}
+                      onChange={(e) => setGName(e.target.value)}
+                    />
+                  </div>
+
+                  <div className="field">
+                    <label className="field-label">
+                      允许访问的业务对象（不勾选表示允许全部已发布对象）
+                    </label>
+                    {mappedObjects.length === 0 ? (
+                      <div style={{ fontSize: 12.5, color: "var(--ink-muted)" }}>
+                        当前尚无已发布映射对象，默认允许全部。
+                      </div>
+                    ) : (
+                      <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                        {mappedObjects.map((obj) => {
+                          const checked = selectedTables.includes(obj.table);
+                          return (
+                            <label
+                              key={obj.table}
+                              style={{
+                                display: "inline-flex",
+                                alignItems: "center",
+                                gap: 6,
+                                padding: "6px 10px",
+                                borderRadius: "var(--radius-md)",
+                                border: `1px solid ${checked ? "var(--accent)" : "var(--border-hairline)"}`,
+                                background: checked ? "var(--accent-soft)" : "var(--bg-surface)",
+                                fontSize: 12.5,
+                                cursor: "pointer",
+                              }}
+                            >
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                onChange={(e) => {
+                                  setSelectedTables((prev) =>
+                                    e.target.checked
+                                      ? [...prev, obj.table]
+                                      : prev.filter((t) => t !== obj.table)
+                                  );
+                                }}
+                              />
+                              <span style={{ fontWeight: 500 }}>{obj.name}</span>
+                              <span className="mono" style={{ fontSize: 11.5, color: "var(--ink-muted)" }}>
+                                {obj.table}
+                              </span>
+                            </label>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+
+                  <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                    <label
+                      style={{
+                        display: "inline-flex",
+                        alignItems: "center",
+                        gap: 8,
+                        fontSize: 13,
+                        cursor: "pointer",
+                      }}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={autoDenyPii}
+                        onChange={(e) => setAutoDenyPii(e.target.checked)}
+                      />
+                      <span>
+                        自动拦截本体已识别的所有敏感字段
+                        {detectedPiiCols.length > 0 && (
+                          <span className="mono" style={{ color: "var(--ink-muted)", marginLeft: 6 }}>
+                            ({detectedPiiCols.join(", ")})
+                          </span>
+                        )}
+                      </span>
+                    </label>
+
+                    <div className="field" style={{ maxWidth: 420 }}>
+                      <label className="field-label">额外禁止读取的字段（可选，逗号分隔）</label>
+                      <input
+                        className="input mono"
+                        placeholder="留空即可，一般无需额外填写"
+                        value={gDenyCols}
+                        onChange={(e) => setGDenyCols(e.target.value)}
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <button
+                      className="btn btn-primary"
+                      disabled={busy || !gName.trim()}
+                      onClick={async () => {
+                        setBusy(true);
+                        try {
+                          const res = await api.createGrant(namespaceSlug, {
+                            name: gName.trim(),
+                            role: "consumer",
+                            table_allowlist: selectedTables,
+                            column_denylist: gDenyCols
+                              .split(",")
+                              .map((s) => s.trim())
+                              .filter(Boolean),
+                            doc_acl_tags: [],
+                            auto_deny_pii: autoDenyPii,
+                          });
+                          setLatestApiKey(String(res.api_key || ""));
+                          setGName("");
+                          setSelectedTables([]);
+                          setGDenyCols("");
+                          setShowCustomGrant(false);
+                          await loadGovernance();
+                          onBanner("自定义凭证已生成并自动填入下方接入配置。");
+                        } finally {
+                          setBusy(false);
+                        }
+                      }}
+                    >
+                      <KeyRound size={14} strokeWidth={1.5} /> 生成凭证并填充配置
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Step 2: Copy & Paste Client Integration */}
+            <div className="card">
+              <div className="card-header">
+                <div>
+                  <h2 className="card-title">第 2 步 · 复制到你的 Agent 客户端</h2>
+                  <p className="card-desc">{clientSnippets[clientTab].hint}</p>
+                </div>
+                <div className="segmented">
+                  {(
+                    [
+                      ["claude", "Claude Code"],
+                      ["cursor", "Cursor"],
+                      ["generic", "通用 MCP"],
+                      ["curl", "REST API"],
+                    ] as const
+                  ).map(([k, label]) => (
+                    <button
+                      key={k}
+                      type="button"
+                      className={`segmented-btn ${clientTab === k ? "active" : ""}`}
+                      onClick={() => setClientTab(k)}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  marginBottom: 8,
+                }}
+              >
+                <span style={{ fontSize: 12.5, fontWeight: 500, color: "var(--ink-secondary)" }}>
+                  {clientSnippets[clientTab].title}
+                </span>
+                <button
+                  className="btn btn-sm"
+                  onClick={() => {
+                    void navigator.clipboard.writeText(clientSnippets[clientTab].code);
+                    onBanner("已复制接入配置到剪贴板。");
+                  }}
+                >
+                  <Copy size={13} strokeWidth={1.5} /> 一键复制
+                </button>
+              </div>
+              <pre className="code-block">{clientSnippets[clientTab].code}</pre>
+
+              <div
+                style={{
+                  marginTop: 12,
+                  display: "flex",
+                  gap: 6,
+                  flexWrap: "wrap",
+                  alignItems: "center",
+                  fontSize: 12,
+                  color: "var(--ink-muted)",
+                }}
+              >
+                <span>内置 5 个 MCP 工具：</span>
+                {[
+                  ["onto_retrieve", "统一问数与检索"],
+                  ["onto_search", "查业务对象"],
+                  ["onto_traverse", "查关联路径"],
+                  ["onto_execute_sql", "只读联邦 SQL"],
+                  ["onto_report_trace", "上报纠偏反馈"],
+                ].map(([tool, desc]) => (
+                  <span key={tool} className="tag" style={{ fontSize: 11.5 }}>
+                    <span className="mono">{tool}</span>
+                    <span style={{ color: "var(--ink-muted)" }}>· {desc}</span>
+                  </span>
+                ))}
+              </div>
+            </div>
+
+            {/* Issued Credentials Table */}
+            {grants.length > 0 && (
+              <div className="card" style={{ padding: 0, overflow: "hidden" }}>
+                <div
+                  style={{
+                    padding: "14px 18px",
+                    borderBottom: "1px solid var(--border-hairline)",
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                  }}
+                >
+                  <span style={{ fontWeight: 500, fontSize: 14 }}>已签发凭证（{grants.length}）</span>
+                  <span style={{ fontSize: 12, color: "var(--ink-muted)" }}>
+                    吊销后对应 Agent 将立即失去访问权限
+                  </span>
+                </div>
                 <table className="table-clean">
                   <thead>
                     <tr>
-                      <th>名称</th>
-                      <th>角色</th>
-                      <th>表白名单</th>
-                      <th>敏感列黑名单</th>
+                      <th>凭证名称</th>
+                      <th>允许表范围</th>
+                      <th>自动拦截敏感字段</th>
+                      <th style={{ width: 64, textAlign: "right" }}>操作</th>
                     </tr>
                   </thead>
                   <tbody>
                     {grants.map((g, i) => (
                       <tr key={String(g.id || i)}>
                         <td style={{ fontWeight: 500 }}>{String(g.name)}</td>
-                        <td>
-                          <span className="tag">{String(g.role || "consumer")}</span>
-                        </td>
                         <td className="mono" style={{ fontSize: 12, color: "var(--ink-secondary)" }}>
-                          {((g.table_allowlist as string[]) || []).join(", ") || "全部"}
+                          {((g.table_allowlist as string[]) || []).join(", ") || "全部已发布表"}
                         </td>
                         <td className="mono" style={{ fontSize: 12, color: "var(--ink-secondary)" }}>
                           {((g.column_denylist as string[]) || []).join(", ") || "无"}
+                        </td>
+                        <td style={{ textAlign: "right" }}>
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            title="吊销凭证"
+                            disabled={busy}
+                            onClick={async () => {
+                              setBusy(true);
+                              try {
+                                await api.deleteGrant(namespaceSlug, String(g.id));
+                                await loadGovernance();
+                                onBanner(`已吊销凭证「${String(g.name)}」。`);
+                              } finally {
+                                setBusy(false);
+                              }
+                            }}
+                          >
+                            <Trash2 size={13} strokeWidth={1.5} />
+                          </button>
                         </td>
                       </tr>
                     ))}
                   </tbody>
                 </table>
-              )}
-            </div>
+              </div>
+            )}
 
-            <div className="card">
-              <div className="card-header">
-                <div>
-                  <h2 className="card-title">Webhook 即时增量触发（可选）</h2>
-                  <p className="card-desc">
-                    系统已默认开启定时自动增量巡检，无需配置 Webhook；如需 Git Push 或 CI 发版秒级触发，可按需填入下方单一地址
-                  </p>
-                </div>
+            {/* Collapsed Advanced Webhook */}
+            <details className="card" style={{ padding: "12px 16px" }}>
+              <summary
+                style={{
+                  fontSize: 13,
+                  fontWeight: 500,
+                  color: "var(--ink-secondary)",
+                  cursor: "pointer",
+                }}
+              >
+                高级选项：CI / Git Push 秒级增量触发 Webhook（一般无需配置，系统已默认开启定时自动巡检）
+              </summary>
+              <div style={{ marginTop: 12, display: "flex", gap: 8, alignItems: "center" }}>
+                <pre className="code-block" style={{ flex: 1, margin: 0 }}>
+                  {`POST ${window.location.origin}/api/v1/namespaces/${namespaceSlug}/sources/webhook`}
+                </pre>
                 <button
                   className="btn btn-sm"
                   onClick={() => {
                     const url = `${window.location.origin}/api/v1/namespaces/${namespaceSlug}/sources/webhook`;
                     void navigator.clipboard.writeText(url);
-                    onBanner("已复制 Webhook 触发地址到剪贴板。");
+                    onBanner("已复制 Webhook 地址。");
                   }}
                 >
-                  <Copy size={14} strokeWidth={1.5} /> 复制地址
+                  <Copy size={13} strokeWidth={1.5} /> 复制
                 </button>
               </div>
-              <pre className="code-block">
-                {`POST ${window.location.origin}/api/v1/namespaces/${namespaceSlug}/sources/webhook`}
-              </pre>
-            </div>
+            </details>
           </>
         )}
 

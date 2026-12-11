@@ -146,5 +146,57 @@ async def test_retrieval_trace_routing_and_eval_auto_generation(tmp_path: Path) 
             sc_list = await client.get(f"/api/v1/namespaces/{slug}/evaluations/scenarios")
             assert sc_list.status_code == 200
             assert len(sc_list.json()) >= 2
+
+            # 6. Test workspace-scoped zero-config MCP endpoint + auto_deny_pii Grant Profile
+            grant_res = await client.post(
+                f"/api/v1/namespaces/{slug}/grants",
+                json={
+                    "name": "zero-config-agent",
+                    "role": "consumer",
+                    "table_allowlist": [],
+                    "column_denylist": [],
+                    "doc_acl_tags": [],
+                    "auto_deny_pii": True,
+                },
+            )
+            assert grant_res.status_code == 201
+            grant_id = grant_res.json()["id"]
+            grant_key = grant_res.json()["api_key"]
+
+            # Scoped tools/list must omit namespace_slug & grant_api_key from required params
+            scoped_list = await client.post(
+                f"/api/v1/namespaces/{slug}/mcp",
+                headers={"X-Grant-Key": grant_key},
+                json={"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}},
+            )
+            assert scoped_list.status_code == 200
+            tools = scoped_list.json()["result"]["tools"]
+            assert len(tools) == 5
+            retrieve_tool = next(t for t in tools if t["name"] == "onto_retrieve")
+            assert "namespace_slug" not in retrieve_tool["inputSchema"]["required"]
+            assert "grant_api_key" not in retrieve_tool["inputSchema"]["properties"]
+
+            # Scoped tools/call works WITHOUT passing namespace_slug or grant_api_key in arguments
+            scoped_call = await client.post(
+                f"/api/v1/namespaces/{slug}/mcp",
+                headers={"Authorization": f"Bearer {grant_key}"},
+                json={
+                    "jsonrpc": "2.0",
+                    "id": 2,
+                    "method": "tools/call",
+                    "params": {
+                        "name": "onto_retrieve",
+                        "arguments": {"question": "当前有效MRR是多少？"},
+                    },
+                },
+            )
+            assert scoped_call.status_code == 200
+            sc_content = scoped_call.json()["result"]["structuredContent"]
+            assert sc_content["tier"] == "tier1_governed_metric"
+
+            # Revoke grant
+            del_grant = await client.delete(f"/api/v1/namespaces/{slug}/grants/{grant_id}")
+            assert del_grant.status_code == 200
+            assert del_grant.json()["deleted"] is True
     finally:
         await dispose_engine()

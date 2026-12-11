@@ -13,9 +13,10 @@ import type {
 const BASE = "/api/v1";
 
 async function req<T>(path: string, init?: RequestInit): Promise<T> {
+  const { headers, ...rest } = init || {};
   const res = await fetch(`${BASE}${path}`, {
-    headers: { "Content-Type": "application/json", ...(init?.headers || {}) },
-    ...init,
+    ...rest,
+    headers: { "Content-Type": "application/json", ...(headers || {}) },
   });
   if (!res.ok) {
     const errText = await res.text();
@@ -171,11 +172,26 @@ export const api = {
       table_allowlist: string[];
       column_denylist: string[];
       doc_acl_tags: string[];
+      auto_deny_pii?: boolean;
     }
   ) =>
     req<Record<string, unknown>>(`/namespaces/${slug}/grants`, {
       method: "POST",
       body: JSON.stringify(body),
+    }),
+  deleteGrant: (slug: string, grantId: string) =>
+    req<{ deleted: boolean; id: string }>(`/namespaces/${slug}/grants/${grantId}`, {
+      method: "DELETE",
+    }),
+  testScopedMcp: (slug: string, grantKey?: string) =>
+    req<{
+      jsonrpc: string;
+      result?: { tools: Array<{ name: string; description: string }> };
+      error?: { message: string };
+    }>(`/namespaces/${slug}/mcp`, {
+      method: "POST",
+      headers: grantKey ? { "X-Grant-Key": grantKey } : undefined,
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list", params: {} }),
     }),
 
   listEvalScenarios: (slug: string) =>

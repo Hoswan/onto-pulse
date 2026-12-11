@@ -49,7 +49,7 @@ const VIEW_META: Record<ActiveView, { group: string; label: string }> = {
   metrics: { group: "本体建模", label: "指标口径" },
   sources: { group: "数据集成", label: "数据源" },
   playground: { group: "服务与消费", label: "检索验证" },
-  serving: { group: "服务与消费", label: "MCP 与授权" },
+  serving: { group: "服务与消费", label: "Agent 接入" },
   eval: { group: "服务与消费", label: "质量评测" },
   settings: { group: "平台", label: "系统设置" },
 };
@@ -319,7 +319,7 @@ export function App() {
       label: "服务与消费",
       items: [
         { key: "playground", label: "检索验证", icon: Search },
-        { key: "serving", label: "MCP 与授权", icon: KeyRound },
+        { key: "serving", label: "Agent 接入", icon: KeyRound },
         { key: "eval", label: "质量评测", icon: Activity },
       ],
     },
