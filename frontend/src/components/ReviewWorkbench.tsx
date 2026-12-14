@@ -43,6 +43,7 @@ const KIND_META: Record<
   ChangesetItem["entity_kind"],
   { label: string; actionLabel: string; icon: typeof Boxes }
 > = {
+  recipe: { label: "计算方案", actionLabel: "复核计算步骤", icon: BarChart3 },
   conflict: { label: "跨源冲突", actionLabel: "冲突需裁决", icon: AlertTriangle },
   class: { label: "本体类", actionLabel: "新增本体类", icon: Boxes },
   metric: { label: "治理指标", actionLabel: "自动提取指标", icon: BarChart3 },

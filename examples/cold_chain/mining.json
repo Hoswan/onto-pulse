@@ -1,0 +1,198 @@
+{
+  "title": "冷链召回应赔运单与金额核算",
+  "ontology_slug": "cold",
+  "agent_name": "codex",
+  "summary": "按赔付规范累计每票超温时长，并排除已豁免的召回运单。",
+  "items": [
+    {
+      "entity_kind": "relation",
+      "payload": {
+        "name": "excursion_belongs_to_shipment",
+        "source_class_name": "Excursion",
+        "target_class_name": "Shipment",
+        "cardinality": "N:1",
+        "join_hint": "Excursion.shipment_id = Shipment.id",
+        "description": "同一运单可有多条超温记录。"
+      },
+      "rationale": "规范要求按运单累计超温时长，两个来源的运单键可对应。",
+      "confidence": 0.99,
+      "evidences": [
+        {
+          "type": "doc",
+          "ref": "docs/policy.md:4-7",
+          "summary": "每票累计超温至少30分钟，按有效召回批次筛选并剔除豁免，每票计一次。"
+        },
+        {
+          "type": "table",
+          "ref": "postgres.public.shipments",
+          "summary": "id 标识运单，lot 标识批次，loss_cny 为货值。"
+        },
+        {
+          "type": "table",
+          "ref": "lake.main.excursions",
+          "summary": "按 shipment_id 累计 minutes_over。"
+        }
+      ]
+    },
+    {
+      "entity_kind": "rule",
+      "payload": {
+        "name": "cold_recall_eligibility",
+        "target_class_name": "Shipment",
+        "rule_type": "constraint",
+        "expression": "Shipment.status = 'DELIVERED' AND Shipment.is_deleted = 0 AND SUM(Excursion.minutes_over WHERE Excursion.shipment_id = Shipment.id) >= 30 AND Shipment.lot IN Recall.lot AND Shipment.id NOT IN GetWaiver.waived_ids",
+        "description": "符合全部条件的运单按 id 仅计一次 loss_cny（元）。"
+      },
+      "rationale": "旧报表及服务包含 CANCELLED，与规范冲突。按 v2 排除取消及已删除运单。",
+      "confidence": 0.99,
+      "evidences": [
+        {
+          "type": "doc",
+          "ref": "docs/policy.md:4-7",
+          "summary": "每票累计超温至少30分钟，按有效召回批次筛选并剔除豁免，每票计一次。"
+        },
+        {
+          "type": "doc",
+          "ref": "docs/policy.md:2-3",
+          "summary": "有效签收仅限 DELIVERED 且 is_deleted 为 0。"
+        },
+        {
+          "type": "sql",
+          "ref": "code/legacy.sql:3",
+          "summary": "旧报表包含 CANCELLED。"
+        },
+        {
+          "type": "code",
+          "ref": "code/legacy.py:2-3",
+          "summary": "旧服务返回 CANCELLED 和 DELIVERED。"
+        }
+      ],
+      "triage_bucket": "p0_conflict"
+    },
+    {
+      "entity_kind": "recipe",
+      "payload": {
+        "name": "cold_recall_payout",
+        "summary": "按运单累计超温，匹配有效召回批次，排除豁免，输出运单 ID、票数和应赔总额（元）。",
+        "question_patterns": [
+          "冷链召回应赔哪些运单？计算应赔总额，按有效签收、累计超温至少30分钟、有效召回批次并排除豁免运单。",
+          "冷链召回应赔哪些运单？"
+        ],
+        "steps": [
+          {
+            "id": "signed",
+            "kind": "object_query",
+            "class_name": "Shipment",
+            "fields": [
+              "id",
+              "lot",
+              "loss_cny"
+            ],
+            "filters": {
+              "status": "DELIVERED",
+              "is_deleted": 0
+            }
+          },
+          {
+            "id": "events",
+            "kind": "object_query",
+            "class_name": "Excursion",
+            "fields": [
+              "shipment_id",
+              "minutes_over"
+            ],
+            "filters": {}
+          },
+          {
+            "id": "hot",
+            "kind": "group_sum",
+            "input": "events",
+            "key": "shipment_id",
+            "field": "minutes_over",
+            "min": 30
+          },
+          {
+            "id": "qualified",
+            "kind": "semi_join",
+            "input": "signed",
+            "key": "id",
+            "right": "hot",
+            "right_key": "shipment_id"
+          },
+          {
+            "id": "recalls",
+            "kind": "object_query",
+            "class_name": "Recall",
+            "fields": [
+              "lot"
+            ],
+            "filters": {}
+          },
+          {
+            "id": "recalled",
+            "kind": "semi_join",
+            "input": "qualified",
+            "key": "lot",
+            "right": "recalls",
+            "right_key": "lot"
+          },
+          {
+            "id": "waivers",
+            "kind": "object_query",
+            "class_name": "GetWaiver",
+            "fields": [
+              "waived_ids"
+            ],
+            "filters": {}
+          },
+          {
+            "id": "payable",
+            "kind": "anti_join",
+            "input": "recalled",
+            "key": "id",
+            "right": "waivers",
+            "right_key": "waived_ids"
+          },
+          {
+            "id": "total",
+            "kind": "summarize",
+            "input": "payable",
+            "key": "id",
+            "field": "loss_cny",
+            "unit": "元",
+            "label": "应赔运单"
+          }
+        ]
+      },
+      "rationale": "先聚合再用半连接避免重复计赔。豁免查询失败时停止计算。",
+      "confidence": 0.88,
+      "evidences": [
+        {
+          "type": "doc",
+          "ref": "docs/policy.md:4-7",
+          "summary": "每票累计超温至少30分钟，按有效召回批次筛选并剔除豁免，每票计一次。"
+        },
+        {
+          "type": "table",
+          "ref": "postgres.public.shipments",
+          "summary": "id 标识运单，lot 标识批次，loss_cny 为货值。"
+        },
+        {
+          "type": "table",
+          "ref": "lake.main.excursions",
+          "summary": "按 shipment_id 累计 minutes_over。"
+        },
+        {
+          "type": "api",
+          "ref": "api:RecallAPI:GET:/recalls",
+          "summary": "返回有效批次 lot。"
+        },
+        {
+          "type": "mcp",
+          "ref": "mcp:waivers:get_waivers",
+          "summary": "规范指定 waived_ids 数组。通过只读 GetWaiver 对象核对。"
+        }
+      ]
+    }
+  ]
+}

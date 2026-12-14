@@ -117,7 +117,9 @@ async def mine_traces_to_changeset(
                             }
                         ],
                         "alternatives_rejected": [],
-                        "open_questions": ["是否将此条 Agent 运行时学习到的规则固化至所有企业 Agent 共享的本体中？"],
+                        "open_questions": [
+                            "是否将此条 Agent 运行时学习到的规则固化至所有企业 Agent 共享的本体中？"
+                        ],
                         "human_pinned": False,
                     },
                 }
@@ -166,6 +168,8 @@ async def mine_traces_to_changeset(
         await session.flush()
         return {"analyzed_traces": len(traces), "proposals_created": 0, "changeset_id": None}
 
+    from ontopulse.curation.revisions import basis
+
     cs = Changeset(
         namespace_id=namespace_id,
         ontology_id=target_onto.id if target_onto else None,
@@ -173,6 +177,7 @@ async def mine_traces_to_changeset(
         origin=ChangesetOrigin.TRACE_FEEDBACK,
         status=ChangesetStatus.IN_REVIEW,
         summary_json={
+            **(await basis(session, target_onto) if target_onto else {}),
             "generated_by": "Trace analysis",
             "traces_analyzed": len(traces),
             "proposals_total": len(proposals),

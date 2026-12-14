@@ -22,6 +22,7 @@ from ontopulse.retrieval.engine import agentic_retrieve
 
 _TIER_LABELS: dict[str, str] = {
     "tier1_governed_metric": "治理指标直算",
+    "tier2_recipe": "跨源计算方案",
     "tier2_ontology_sql": "本体联邦 SQL",
     "tier2_federated_api": "联邦 API 直连",
     "tier2_federated_mcp": "外部 MCP 直连",
@@ -34,12 +35,60 @@ def _tier_label(tier: Any) -> str:
     return _TIER_LABELS.get(s, s or "未知")
 
 
-def _evaluate_assertion(assertion: dict[str, Any], retrieval_res: dict[str, Any]) -> tuple[bool, str]:
+def _evaluate_assertion(
+    assertion: dict[str, Any], retrieval_res: dict[str, Any]
+) -> tuple[bool, str]:
     a_type = str(assertion.get("type", "contains"))
     expected = str(assertion.get("value", ""))
     answer = str(retrieval_res.get("answer", ""))
     citations = retrieval_res.get("citations") or []
 
+    if a_type in {"value_equals", "ids_equal", "row_count"}:
+        rows = retrieval_res.get("data") or []
+        if (
+            not isinstance(rows, list)
+            or retrieval_res.get("incomplete")
+            or retrieval_res.get("has_more")
+        ):
+            return False, "数据未完整返回"
+        field = assertion.get("field")
+        wanted = assertion.get("value")
+        if a_type == "row_count":
+            actual = len(rows)
+        elif (
+            not rows
+            or not field
+            or any(not isinstance(row, dict) or field not in row for row in rows)
+        ):
+            return False, "缺少需要验证的数据字段"
+        elif a_type == "value_equals":
+            if len(rows) != 1:
+                return False, "标量应仅有一行"
+            actual = rows[0][field]
+        else:
+            actual = [r[field] for r in rows]
+            if len(rows) == 1 and isinstance(actual[0], list):
+                actual = actual[0]
+            if not isinstance(wanted, list):
+                return False, "需要 ID 数组"
+            actual = sorted(actual, key=str)
+            wanted = sorted(wanted, key=str)
+        if (
+            a_type == "value_equals"
+            and isinstance(wanted, (int, float))
+            and not isinstance(wanted, bool)
+        ):
+            from decimal import Decimal, InvalidOperation
+
+            try:
+                ok = abs(Decimal(str(actual)) - Decimal(str(wanted))) <= Decimal(
+                    str(assertion.get("tolerance", 0))
+                )
+            except (InvalidOperation, ValueError):
+                ok = False
+        else:
+            ok = actual == wanted
+        return ok, f"预期 {str(wanted)[:100]}，实际 {str(actual)[:100]}"
     if a_type == "contains":
         ok = expected.lower() in answer.lower()
         return ok, f"回答包含「{expected}」" if ok else f"期望回答包含「{expected}」，实际未命中"
@@ -56,7 +105,9 @@ def _evaluate_assertion(assertion: dict[str, Any], retrieval_res: dict[str, Any]
             else f"期望路由「{_tier_label(expected)}」，实际为「{_tier_label(actual_tier)}」",
         )
     if a_type == "cites_anchor":
-        cite_blob = " ".join(f"{c.get('ref', '')} {c.get('summary', '')}" for c in citations).lower()
+        cite_blob = " ".join(
+            f"{c.get('ref', '')} {c.get('summary', '')}" for c in citations
+        ).lower()
         ok = expected.lower() in cite_blob
         return ok, f"引用锚点包含「{expected}」" if ok else f"期望引用锚点包含「{expected}」"
     if a_type == "has_data":
@@ -75,7 +126,9 @@ async def auto_generate_eval_scenarios(
     existing_names = {
         s.name
         for s in (
-            await session.scalars(select(EvalScenario).where(EvalScenario.namespace_id == namespace_id))
+            await session.scalars(
+                select(EvalScenario).where(EvalScenario.namespace_id == namespace_id)
+            )
         ).all()
     }
     created: list[EvalScenario] = []
@@ -97,7 +150,7 @@ async def auto_generate_eval_scenarios(
         sc_name = f"metric_{m.name}"
         if sc_name in existing_names:
             continue
-        label = (m.synonyms[0] if m.synonyms else m.name)
+        label = m.synonyms[0] if m.synonyms else m.name
         sc = EvalScenario(
             namespace_id=namespace_id,
             name=sc_name,
@@ -224,8 +277,27 @@ async def run_evaluation_suite(
     namespace_id: uuid.UUID,
     changeset_id: uuid.UUID | None = None,
     auto_generate_if_empty: bool = True,
+    *,
+    staged: bool = False,
 ) -> EvalRun:
     """Run all active EvalScenarios for a namespace and compute score delta vs latest baseline."""
+    if changeset_id and not staged:
+        from fastapi import HTTPException
+
+        from ontopulse.curation.publisher import publish_changeset
+        from ontopulse.models.orm import Changeset
+
+        cs = await session.get(Changeset, changeset_id)
+        if cs is None or cs.namespace_id != namespace_id:
+            raise HTTPException(404, "找不到本空间的提案")
+        result = await publish_changeset(
+            session, changeset_id, approve_all_pending=True, preview=True
+        )
+        return (
+            await session.scalars(
+                select(EvalRun).where(EvalRun.id == uuid.UUID(result["eval_run_id"]))
+            )
+        ).one()
     scenarios = list(
         (
             await session.scalars(
@@ -242,15 +314,26 @@ async def run_evaluation_suite(
             (
                 await session.scalars(
                     select(EvalScenario)
-                    .where(EvalScenario.namespace_id == namespace_id, EvalScenario.is_active.is_(True))
+                    .where(
+                        EvalScenario.namespace_id == namespace_id, EvalScenario.is_active.is_(True)
+                    )
                     .order_by(EvalScenario.name.asc())
                 )
             ).all()
         )
 
+    from ontopulse.core.security import sha256_json
+
+    suite_hash = sha256_json(
+        [(s.name, s.question, s.expected_tier, s.assertions_json) for s in scenarios]
+    )
     prev_baseline = await session.scalar(
         select(EvalRun)
-        .where(EvalRun.namespace_id == namespace_id)
+        .where(
+            EvalRun.namespace_id == namespace_id,
+            EvalRun.is_preview.is_(False),
+            EvalRun.suite_hash == suite_hash,
+        )
         .order_by(EvalRun.created_at.desc())
         .limit(1)
     )
@@ -262,7 +345,12 @@ async def run_evaluation_suite(
         ret = await agentic_retrieve(session, namespace_id, sc.question)
         assertion_checks: list[dict[str, Any]] = []
 
-        all_ok = True
+        all_ok = bool(sc.expected_tier or sc.assertions_json) and not (
+            ret.get("incomplete")
+            or ret.get("has_more")
+            or ret.get("blocked_by_firewall")
+            or ret.get("ok") is False
+        )
         if sc.expected_tier:
             tier_ok = ret.get("tier") == sc.expected_tier
             if not tier_ok:
@@ -302,6 +390,9 @@ async def run_evaluation_suite(
                 "data_source_name": ret.get("data_source_name"),
                 "sql": ret.get("sql"),
                 "row_count": row_count,
+                "complete": not bool(ret.get("incomplete") or ret.get("has_more")),
+                "steps": ret.get("steps_executed", []),
+                "ontology_version": ret.get("ontology_version"),
                 "llm_calls": ret.get("llm_calls", 0),
                 "latency_ms": ret.get("latency_ms", 0),
                 "citations_count": len(ret.get("citations") or []),
@@ -322,6 +413,7 @@ async def run_evaluation_suite(
     run = EvalRun(
         namespace_id=namespace_id,
         changeset_id=changeset_id,
+        suite_hash=suite_hash,
         baseline_run_id=prev_baseline.id if prev_baseline else None,
         total_scenarios=total,
         passed_scenarios=passed_count,

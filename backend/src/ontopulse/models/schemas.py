@@ -40,7 +40,9 @@ class EvidenceAnchor(BaseModel):
         "query_log",
         "human_note",
     ]
-    ref: str = Field(..., description="Exact anchor e.g. pg:erp.orders.status or repo@sha:path#L10-L20")
+    ref: str = Field(
+        ..., description="Exact anchor e.g. pg:erp.orders.status or repo@sha:path#L10-L20"
+    )
     summary: str
     snippet: str | None = None
 
@@ -282,6 +284,7 @@ class BackgroundJobRead(BaseModel):
 
 
 class ChangesetSummaryRead(BaseModel):
+    ontology_id: uuid.UUID | None = None
     model_config = ConfigDict(from_attributes=True)
 
     id: uuid.UUID

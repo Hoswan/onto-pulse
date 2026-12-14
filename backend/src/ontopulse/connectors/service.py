@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ontopulse.connectors.registry import build_connector
 from ontopulse.core.logging import get_logger
+from ontopulse.core.privacy import retained_stats
 from ontopulse.core.security import decrypt_config, sha256_json, sha256_text
 from ontopulse.models.enums import DataSourceKind, SyncStatus
 from ontopulse.models.orm import DataSource, DocumentChunk, PhysicalAsset
@@ -79,9 +80,13 @@ def _semantic_stats_fingerprint(
 
     fp: dict[str, Any] = {}
     top_vals = stats.get("top_values")
-    if isinstance(top_vals, list) and (is_named_enum or (0 < distinct_count <= 25 and row_count >= 5)):
+    if isinstance(top_vals, list) and (
+        is_named_enum or (0 < distinct_count <= 25 and row_count >= 5)
+    ):
         fp["top_value_keys"] = sorted(
-            str(entry.get("value")) for entry in top_vals if isinstance(entry, dict) and "value" in entry
+            str(entry.get("value"))
+            for entry in top_vals
+            if isinstance(entry, dict) and "value" in entry
         )
     return fp
 
@@ -125,7 +130,9 @@ async def sync_data_source(session: AsyncSession, data_source_id: uuid.UUID) -> 
 
     # Load existing assets for idempotent upsert + semantic delta tracking
     existing_rows = (
-        await session.scalars(select(PhysicalAsset).where(PhysicalAsset.data_source_id == source.id))
+        await session.scalars(
+            select(PhysicalAsset).where(PhysicalAsset.data_source_id == source.id)
+        )
     ).all()
     existing_by_qname: dict[str, PhysicalAsset] = {a.qualified_name: a for a in existing_rows}
     had_prior_scan = source.last_synced_at is not None or len(existing_rows) > 0
@@ -138,7 +145,16 @@ async def sync_data_source(session: AsyncSession, data_source_id: uuid.UUID) -> 
     assets_removed = 0
 
     # Pass 1: Upsert all assets without parent_id links first (order-independent)
+    changed_ids: set[str] = set()
+    scope = source.scope_filter_json or {}
+    if scope.get("index_content", True) is False:
+        scan_result.chunks.clear()
     for item in scan_result.assets:
+        if item.kind == "column":
+            item.stats = retained_stats(item.name, item.stats, scope)
+        if scope.get("index_content", True) is False and source.kind in ("documents", "codebase"):
+            item.description = ""
+            item.metadata = {}
         seen_qnames.add(item.qualified_name)
         item_hash = sha256_json(
             {
@@ -147,9 +163,7 @@ async def sync_data_source(session: AsyncSession, data_source_id: uuid.UUID) -> 
                 "anchor": item.source_anchor,
                 "desc": item.description,
                 "meta": item.metadata,
-                "semantic_stats": _semantic_stats_fingerprint(
-                    item.name, item.metadata, item.stats
-                ),
+                "semantic_stats": _semantic_stats_fingerprint(item.name, item.metadata, item.stats),
             }
         )
         asset = existing_by_qname.get(item.qualified_name)
@@ -174,6 +188,7 @@ async def sync_data_source(session: AsyncSession, data_source_id: uuid.UUID) -> 
                 assets_added += 1
             elif asset.content_hash != item_hash:
                 assets_modified += 1
+                changed_ids.add(str(asset.id))
             asset.kind = item.kind
             asset.name = item.name
             asset.source_anchor = item.source_anchor
@@ -200,6 +215,7 @@ async def sync_data_source(session: AsyncSession, data_source_id: uuid.UUID) -> 
         if qname not in seen_qnames and old_asset.is_active:
             old_asset.is_active = False
             assets_removed += 1
+            changed_ids.add(str(old_asset.id))
 
     # Compare document chunks before re-embedding to skip redundant vector calls when unchanged
     valid_chunks = [
@@ -207,7 +223,9 @@ async def sync_data_source(session: AsyncSession, data_source_id: uuid.UUID) -> 
         for ch in scan_result.chunks
         if ch.asset_qualified_name in qname_to_asset
     ]
-    chunk_asset_ids = {parent_asset.id for _, parent_asset in valid_chunks}
+    chunk_asset_ids = {a.id for a in existing_rows} | {
+        parent_asset.id for _, parent_asset in valid_chunks
+    }
 
     existing_chunk_hashes: dict[tuple[uuid.UUID, int], str] = {}
     if chunk_asset_ids:
@@ -236,6 +254,7 @@ async def sync_data_source(session: AsyncSession, data_source_id: uuid.UUID) -> 
     )
 
     if chunk_asset_ids and chunks_changed:
+        changed_ids.update(str(aid) for aid, _ in existing_chunk_hashes)
         await session.execute(
             delete(DocumentChunk).where(DocumentChunk.asset_id.in_(chunk_asset_ids))
         )
@@ -271,9 +290,21 @@ async def sync_data_source(session: AsyncSession, data_source_id: uuid.UUID) -> 
         chunks_upserted = len(valid_chunks)
 
     now = datetime.now(UTC)
-    new_source_hash = sha256_json(sorted(a.content_hash for a in qname_to_asset.values()))
+    new_source_hash = sha256_json(
+        sorted(a.content_hash for a in qname_to_asset.values())
+        + sorted(sha256_text(c.content) for c, _ in valid_chunks)
+    )
+    if changed_ids:
+        from ontopulse.retrieval.resolver import invalidate_drifted_recipes
+
+        await invalidate_drifted_recipes(
+            session,
+            source.namespace_id,
+            changed_ids,
+            reason="依赖的数据结构或口径已变化，请重新核验",
+        )
     has_meaningful_changes = (
-        (assets_added + assets_modified + assets_removed + chunks_added + chunks_modified) > 0
+        (assets_added + assets_modified + assets_removed > 0 or chunks_changed)
         if had_prior_scan
         else False
     )

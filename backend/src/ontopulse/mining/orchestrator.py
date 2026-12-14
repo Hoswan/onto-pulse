@@ -8,6 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ontopulse.core.logging import get_logger
+from ontopulse.curation.revisions import basis
 from ontopulse.mining.agents import run_multi_agent_synthesis
 from ontopulse.models.enums import (
     ChangesetOrigin,
@@ -69,7 +70,9 @@ async def run_ontology_mining(
 
     # Create or load target Ontology
     onto = await session.scalar(
-        select(Ontology).where(Ontology.namespace_id == namespace_id, Ontology.slug == ontology_slug)
+        select(Ontology).where(
+            Ontology.namespace_id == namespace_id, Ontology.slug == ontology_slug
+        )
     )
     if onto is None:
         onto = Ontology(
@@ -85,6 +88,7 @@ async def run_ontology_mining(
         session.add(onto)
         await session.flush()
 
+    base = await basis(session, onto)
     # Respect previously human-pinned classes so re-mining never overwrites human judgments
     pinned_classes = set(
         (
@@ -105,9 +109,9 @@ async def run_ontology_mining(
         user_prompt=prompt,
     )
 
-    p0_count = sum(1 for p in bundle.proposals if p.triage_bucket == TriageBucket.P0_CONFLICT) + len(
-        bundle.conflicts
-    )
+    p0_count = sum(
+        1 for p in bundle.proposals if p.triage_bucket == TriageBucket.P0_CONFLICT
+    ) + len(bundle.conflicts)
     p1_count = sum(1 for p in bundle.proposals if p.triage_bucket == TriageBucket.P1_CORE)
     p2_count = sum(1 for p in bundle.proposals if p.triage_bucket == TriageBucket.P2_BATCH)
 
@@ -118,6 +122,7 @@ async def run_ontology_mining(
         origin=origin,
         status=ChangesetStatus.IN_REVIEW,
         summary_json={
+            **base,
             **bundle.stats,
             "triage_counts": {
                 "p0_conflict": p0_count,

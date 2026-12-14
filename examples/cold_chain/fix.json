@@ -1,0 +1,36 @@
+{
+  "ontology_slug": "cold",
+  "agent_name": "codex",
+  "title": "修正 delivered_loss 的签收状态过滤",
+  "summary": "候选版本误计取消运单。按冷链赔付规范 v2 仅汇总未删除的已签收运单。",
+  "items": [
+    {
+      "operation": "update",
+      "name": "delivered_loss",
+      "payload": {
+        "name": "delivered_loss",
+        "sql_expression": "SELECT SUM(s.loss_cny) AS delivered_loss FROM shipments AS s WHERE s.status = 'DELIVERED' AND s.is_deleted = 0",
+        "synonyms": [
+          "delivered_loss",
+          "指标口径 Delivered Loss (有效签收货值)",
+          "有效签收货值",
+          "指标口径 Delivered Loss"
+        ],
+        "description": "有效签收货值按运单汇总 loss_cny，仅计入已签收且未删除的运单，排除取消运单。",
+        "unit": "CNY",
+        "bound_class_name": "Shipment"
+      },
+      "evidences": [
+        {
+          "source": "docs/policy.md",
+          "excerpt": "只计入 `status = 'DELIVERED'` 且 `is_deleted = 0` 的运单。CANCELLED 不计入。"
+        },
+        {
+          "source": "gold-delivered",
+          "excerpt": "gold-delivered 候选 SQL 包含 CANCELLED，实际 18600 元，预期 10600 元。"
+        }
+      ],
+      "entity_kind": "metric"
+    }
+  ]
+}

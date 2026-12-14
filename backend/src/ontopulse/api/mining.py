@@ -15,8 +15,8 @@ from ontopulse.core.database import get_db_session
 from ontopulse.core.security import encrypt_config
 from ontopulse.mining.drift import detect_namespace_drift
 from ontopulse.mining.orchestrator import run_ontology_mining
-from ontopulse.models.enums import DataSourceKind, JobType, LifecycleStatus, SyncStatus
-from ontopulse.models.orm import DataSource, EvalScenario, GovernedMetric
+from ontopulse.models.enums import DataSourceKind, JobType, SyncStatus
+from ontopulse.models.orm import ChangesetItem, DataSource, EvalScenario, GovernedMetric
 from ontopulse.models.schemas import BackgroundJobRead, ChangesetSummaryRead
 from ontopulse.worker.queue import enqueue_job
 
@@ -95,9 +95,24 @@ async def bootstrap_oms_demo(
         return {"ok": False, "error": "OMS demo directory not found"}
 
     demo_specs = [
-        ("oms-lake", DataSourceKind.DUCKDB, {"path": str(demo_root / "lake")}, "OMS 订单与履约分析湖仓 (DuckDB/CSV)"),
-        ("oms-codebase", DataSourceKind.CODEBASE, {"path": str(demo_root / "codebase"), "name": "oms-core"}, "OMS 后端 ORM/枚举/SQL 代码库"),
-        ("oms-docs", DataSourceKind.DOCUMENTS, {"path": str(demo_root / "docs")}, "OMS PRD 业务规范文档"),
+        (
+            "oms-lake",
+            DataSourceKind.DUCKDB,
+            {"path": str(demo_root / "lake")},
+            "OMS 订单与履约分析湖仓 (DuckDB/CSV)",
+        ),
+        (
+            "oms-codebase",
+            DataSourceKind.CODEBASE,
+            {"path": str(demo_root / "codebase"), "name": "oms-core"},
+            "OMS 后端 ORM/枚举/SQL 代码库",
+        ),
+        (
+            "oms-docs",
+            DataSourceKind.DOCUMENTS,
+            {"path": str(demo_root / "docs")},
+            "OMS PRD 业务规范文档",
+        ),
     ]
 
     source_ids: list[uuid.UUID] = []
@@ -130,27 +145,54 @@ async def bootstrap_oms_demo(
         prompt="构建覆盖客户、订单、履约子单与财务结算的企业级业务本体，识别跨源状态码冲突。",
     )
 
-    # Seed a Tier-1 Governed Metric & baseline Eval Scenarios idempotently
+    # Ship the demo calculation as a reviewable proposal. It must not be visible before approval.
     existing_metric = await session.scalar(
-        select(GovernedMetric).where(GovernedMetric.namespace_id == ns.id, GovernedMetric.name == "net_gmv_cny")
+        select(GovernedMetric).where(
+            GovernedMetric.namespace_id == ns.id, GovernedMetric.name == "net_gmv_cny"
+        )
     )
     if existing_metric is None:
         session.add(
-            GovernedMetric(
-                namespace_id=ns.id,
-                name="net_gmv_cny",
-                synonyms=["有效GMV", "净GMV", "有效订单总额", "net gmv"],
-                description="剔除逻辑删除订单 (is_deleted = 0) 后的有效订单总金额（人民币元）",
-                sql_dialect="duckdb",
-                sql_expression="SELECT ROUND(SUM(total_amount_cents) / 100.0, 2) AS net_gmv_cny FROM t_ord_main WHERE is_deleted = 0",
-                unit="CNY",
-                time_grain="all_time",
-                status=LifecycleStatus.PUBLISHED,
+            ChangesetItem(
+                changeset_id=cs.id,
+                entity_kind="metric",
+                payload_json=dict(
+                    name="net_gmv_cny",
+                    bound_class_name="Order",
+                    synonyms=["有效GMV", "净GMV", "有效订单总额", "net gmv"],
+                    description="剔除逻辑删除订单后的有效订单总金额（人民币元）",
+                    sql_dialect="duckdb",
+                    sql_expression="SELECT ROUND(SUM(total_amount_cents) / 100.0, 2) AS net_gmv_cny FROM t_ord_main WHERE is_deleted = 0",
+                    unit="CNY",
+                    time_grain="all_time",
+                ),
+                decision_dossier={
+                    "rationale": "订单示例预设。按主订单统计，排除逻辑删除，金额从分换算成元。",
+                    "confidence": 1.0,
+                    "evidences": [
+                        {
+                            "type": "db_schema",
+                            "ref": "t_ord_main",
+                            "summary": "以主订单金额核算，避免履约拆单重复计入。",
+                        }
+                    ],
+                    "alternatives_rejected": [],
+                    "open_questions": [],
+                },
             )
         )
+        counts = dict(cs.summary_json["triage_counts"])
+        counts["p1_core"] += 1
+        cs.summary_json = {
+            **cs.summary_json,
+            "triage_counts": counts,
+            "proposals_total": cs.summary_json["proposals_total"] + 1,
+        }
 
     existing_sc = await session.scalar(
-        select(EvalScenario).where(EvalScenario.namespace_id == ns.id, EvalScenario.name == "gmv_tier1_metric")
+        select(EvalScenario).where(
+            EvalScenario.namespace_id == ns.id, EvalScenario.name == "gmv_tier1_metric"
+        )
     )
     if existing_sc is None:
         session.add(
@@ -160,7 +202,7 @@ async def bootstrap_oms_demo(
                 question="帮我查一下当前有效GMV是多少？",
                 expected_tier="tier1_governed_metric",
                 assertions_json=[
-                    {"type": "contains", "value": "2620.0"},
+                    {"type": "value_equals", "field": "net_gmv_cny", "value": 2620},
                     {"type": "cites_anchor", "value": "metric:net_gmv_cny"},
                 ],
             )

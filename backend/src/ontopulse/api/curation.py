@@ -3,7 +3,7 @@
 import uuid
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -12,6 +12,7 @@ from ontopulse.api.deps import get_namespace_or_404
 from ontopulse.core.database import get_db_session
 from ontopulse.curation.copilot import build_review_agenda, handle_copilot_turn
 from ontopulse.curation.publisher import publish_changeset
+from ontopulse.curation.revisions import basis
 from ontopulse.models.enums import ConflictResolutionStatus, DecisionStatus, TriageBucket
 from ontopulse.models.orm import (
     Changeset,
@@ -28,7 +29,9 @@ async def _get_cs_or_404(
     session: AsyncSession, namespace_id: uuid.UUID, changeset_id: uuid.UUID
 ) -> Changeset:
     cs = await session.scalar(
-        select(Changeset).where(Changeset.id == changeset_id, Changeset.namespace_id == namespace_id)
+        select(Changeset).where(
+            Changeset.id == changeset_id, Changeset.namespace_id == namespace_id
+        )
     )
     if cs is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Changeset not found")
@@ -150,6 +153,9 @@ async def chat_with_copilot(
 ) -> dict[str, Any]:
     ns = await get_namespace_or_404(session, slug)
     cs = await _get_cs_or_404(session, ns.id, changeset_id)
+    await session.refresh(cs, with_for_update=True)
+    if cs.status not in {"draft", "in_review"}:
+        raise HTTPException(409, "已归档的评审不可修改")
     return await handle_copilot_turn(
         session,
         changeset_id=cs.id,
@@ -174,9 +180,14 @@ async def update_changeset_item(
 ) -> ChangesetItem:
     ns = await get_namespace_or_404(session, slug)
     cs = await _get_cs_or_404(session, ns.id, changeset_id)
+    await session.refresh(cs, with_for_update=True)
+    if cs.status not in {"draft", "in_review"}:
+        raise HTTPException(409, "已归档的评审不可修改")
 
     item = await session.scalar(
-        select(ChangesetItem).where(ChangesetItem.id == item_id, ChangesetItem.changeset_id == cs.id)
+        select(ChangesetItem).where(
+            ChangesetItem.id == item_id, ChangesetItem.changeset_id == cs.id
+        )
     )
     if item is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="ChangesetItem not found")
@@ -215,6 +226,9 @@ async def batch_approve_p2_items(
 ) -> dict[str, Any]:
     ns = await get_namespace_or_404(session, slug)
     cs = await _get_cs_or_404(session, ns.id, changeset_id)
+    await session.refresh(cs, with_for_update=True)
+    if cs.status not in {"draft", "in_review"}:
+        raise HTTPException(409, "已归档的评审不可修改")
 
     items = list(
         (
@@ -237,6 +251,7 @@ async def batch_approve_p2_items(
 
 
 class PublishRequest(BaseModel):
+    digest: str | None = None
     auto_approve_p2: bool = True
     approve_all_pending: bool = False
 
@@ -255,11 +270,12 @@ async def publish_changeset_endpoint(
         changeset_id=cs.id,
         auto_approve_p2=body.auto_approve_p2,
         approve_all_pending=body.approve_all_pending,
+        digest=body.digest,
     )
 
 
 class ExternalProposalItem(BaseModel):
-    entity_kind: str = Field(..., pattern=r"^(class|relation|rule|metric|conflict)$")
+    entity_kind: str = Field(..., pattern=r"^(class|relation|rule|metric|conflict|recipe)$")
     operation: str = "upsert"
     domain_tag: str = "general"
     triage_bucket: str = TriageBucket.P1_CORE
@@ -282,6 +298,7 @@ class ExternalProposalCreate(BaseModel):
 
 @router.post("/propose", status_code=status.HTTP_201_CREATED)
 async def submit_external_proposal(
+    request: Request,
     slug: str,
     body: ExternalProposalCreate,
     session: AsyncSession = Depends(get_db_session),
@@ -302,6 +319,19 @@ async def submit_external_proposal(
             detail="Proposal must contain at least one item",
         )
 
+    for item in body.items:
+        if item.entity_kind != "conflict" and not str(item.payload.get("name", "")).strip():
+            raise HTTPException(422, "每个提案都需要提供 payload.name")
+        if item.entity_kind == "recipe":
+            from ontopulse.retrieval.plans import validate_graph
+
+            try:
+                steps = item.payload.get("steps")
+                if not isinstance(steps, list) or not all(isinstance(s, dict) for s in steps):
+                    raise ValueError("计算步骤格式无效")
+                validate_graph(steps)
+            except (KeyError, TypeError, ValueError) as exc:
+                raise HTTPException(422, f"计算步骤无效，{exc}") from exc
     if body.dry_run:
         return {
             "ok": True,
@@ -334,10 +364,12 @@ async def submit_external_proposal(
     cs = Changeset(
         namespace_id=ns.id,
         ontology_id=onto.id,
+        task_id=getattr(request.state, "task_id", None),
         title=body.title,
         origin=ChangesetOrigin.EXTERNAL_AGENT,
         status=ChangesetStatus.IN_REVIEW,
         summary_json={
+            **await basis(session, onto),
             "agent_name": body.agent_name,
             "summary": body.summary,
             "total_items": len(body.items),
@@ -349,8 +381,11 @@ async def submit_external_proposal(
     created_items: list[dict[str, Any]] = []
     for it in body.items:
         bucket = (
-            it.triage_bucket
-            if it.triage_bucket in (TriageBucket.P0_CONFLICT, TriageBucket.P1_CORE, TriageBucket.P2_BATCH)
+            TriageBucket.P0_CONFLICT
+            if it.entity_kind in {"recipe", "metric", "conflict"}
+            else it.triage_bucket
+            if it.triage_bucket
+            in (TriageBucket.P0_CONFLICT, TriageBucket.P1_CORE, TriageBucket.P2_BATCH)
             else TriageBucket.P1_CORE
         )
         ci = ChangesetItem(
@@ -364,7 +399,14 @@ async def submit_external_proposal(
             decision_dossier={
                 "rationale": it.rationale or f"由 {body.agent_name} 提交的增量提案",
                 "confidence": it.confidence,
-                "evidences": it.evidences,
+                "evidences": [
+                    {
+                        "type": e.get("type", "reference"),
+                        "ref": e.get("ref", e.get("source", "")),
+                        "summary": e.get("summary", e.get("excerpt", "")),
+                    }
+                    for e in it.evidences
+                ],
                 "alternatives_rejected": [],
                 "open_questions": it.open_questions,
             },
@@ -380,3 +422,12 @@ async def submit_external_proposal(
         "status": cs.status,
         "items_count": len(created_items),
     }
+
+
+@router.post("/{changeset_id}/preview")
+async def preview(
+    slug: str, changeset_id: uuid.UUID, session: AsyncSession = Depends(get_db_session)
+) -> dict[str, Any]:
+    ns = await get_namespace_or_404(session, slug)
+    await _get_cs_or_404(session, ns.id, changeset_id)
+    return await publish_changeset(session, changeset_id, approve_all_pending=True, preview=True)

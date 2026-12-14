@@ -11,12 +11,14 @@ Tools exposed:
 from __future__ import annotations
 
 import json
+import os
 from typing import Any
 
 from mcp.server import MCPServer
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ontopulse.core.config import get_settings
 from ontopulse.core.database import get_session_factory
 from ontopulse.core.security import sha256_text
 from ontopulse.evaluation.trace_miner import record_agent_trace
@@ -116,7 +118,10 @@ PROGRESSIVE_MCP_TOOL_SPECS: list[dict[str, Any]] = [
         "inputSchema": {
             "type": "object",
             "properties": {
-                "intent": {"type": "string", "description": "Natural-language business question or task intent"},
+                "intent": {
+                    "type": "string",
+                    "description": "Natural-language business question or task intent",
+                },
                 "execute_if_fast": {"type": "boolean", "default": True},
                 "params": {"type": "object", "default": {}},
             },
@@ -155,7 +160,8 @@ PROGRESSIVE_MCP_TOOL_SPECS: list[dict[str, Any]] = [
                 "class_name": {"type": "string"},
                 "filters": {"type": "object", "default": {}},
                 "fields": {"type": "array", "items": {"type": "string"}},
-                "limit": {"type": "integer", "default": 20},
+                "limit": {"type": "integer", "default": 20, "maximum": 200},
+                "offset": {"type": "integer", "minimum": 0, "default": 0},
             },
             "required": ["class_name"],
         },
@@ -221,7 +227,7 @@ async def _resolve_ns_and_grant(
                 GrantProfile.is_active.is_(True),
             )
         )
-        if grant is None:
+        if grant is None or grant.role == "runtime":
             raise PermissionError("Invalid or inactive grant_api_key for this namespace")
     return ns, grant
 
@@ -266,9 +272,12 @@ async def dispatch_mcp_tool(
             class_name=str(arguments["class_name"]),
             filters=arguments.get("filters") or {},
             fields=arguments.get("fields"),
+            offset=int(arguments.get("offset", 0)),
             limit=int(arguments.get("limit", 20)),
             grant=grant,
         )
+    if tool_name == "onto_exec_action" and grant is not None:
+        raise PermissionError("Action requires an administrator")
     if tool_name == "onto_exec_action":
         return await execute_ontology_action(
             session,
@@ -357,11 +366,73 @@ def create_mcp_server() -> MCPServer:
     mcp = MCPServer("onto-pulse")
 
     async def _run_with_session(tool_name: str, args: dict[str, Any]) -> str:
+        bound = os.environ.get("ONTOPULSE_WORKSPACE", "")
+        if bound and args.get("namespace_slug", bound) != bound:
+            raise PermissionError("Workspace mismatch")
+        key = os.environ.get("ONTOPULSE_GRANT_KEY", "")
+        if key:
+            args["grant_api_key"] = key
+        if get_settings().admin_token and not key:
+            raise PermissionError("请通过环境提供工作空间密钥")
         factory = get_session_factory()
         async with factory() as session:
             result = await dispatch_mcp_tool(session, tool_name, args)
             await session.commit()
             return json.dumps(result, ensure_ascii=False, default=str)
+
+    @mcp.tool()
+    async def onto_catalog(namespace_slug: str, domain_tag: str | None = None) -> str:
+        """Discover business objects and metrics."""
+        return await _run_with_session(
+            "onto_catalog", {"namespace_slug": namespace_slug, "domain_tag": domain_tag}
+        )
+
+    @mcp.tool()
+    async def onto_schema_show(namespace_slug: str, name: str, hops: int = 1) -> str:
+        """Inspect one governed object."""
+        return await _run_with_session(
+            "onto_schema_show", {"namespace_slug": namespace_slug, "name": name, "hops": hops}
+        )
+
+    @mcp.tool()
+    async def onto_resolve(
+        namespace_slug: str,
+        intent: str,
+        execute_if_fast: bool = True,
+        params: dict[str, Any] | None = None,
+    ) -> str:
+        """Try verified answers first, otherwise request business context."""
+        return await _run_with_session(
+            "onto_resolve",
+            {
+                "namespace_slug": namespace_slug,
+                "intent": intent,
+                "execute_if_fast": execute_if_fast,
+                "params": params,
+            },
+        )
+
+    @mcp.tool()
+    async def onto_query_object(
+        namespace_slug: str,
+        class_name: str,
+        filters: dict[str, Any] | None = None,
+        fields: list[str] | None = None,
+        limit: int = 20,
+        offset: int = 0,
+    ) -> str:
+        """Read one page. Follow next_offset until has_more is false."""
+        return await _run_with_session(
+            "onto_query_object",
+            {
+                "namespace_slug": namespace_slug,
+                "class_name": class_name,
+                "filters": filters,
+                "fields": fields,
+                "limit": limit,
+                "offset": offset,
+            },
+        )
 
     @mcp.tool()
     async def onto_search(
@@ -370,17 +441,24 @@ def create_mcp_server() -> MCPServer:
         """Search published enterprise ontology classes, properties, and groundings."""
         return await _run_with_session(
             "onto_search",
-            {"namespace_slug": namespace_slug, "query": query, "domain_tag": domain_tag, "limit": limit},
+            {
+                "namespace_slug": namespace_slug,
+                "query": query,
+                "domain_tag": domain_tag,
+                "limit": limit,
+            },
         )
 
     @mcp.tool()
-    async def onto_traverse(
-        namespace_slug: str, start_class_name: str, max_hops: int = 2
-    ) -> str:
+    async def onto_traverse(namespace_slug: str, start_class_name: str, max_hops: int = 2) -> str:
         """Traverse multi-hop ontology relationships starting from a business class."""
         return await _run_with_session(
             "onto_traverse",
-            {"namespace_slug": namespace_slug, "start_class_name": start_class_name, "max_hops": max_hops},
+            {
+                "namespace_slug": namespace_slug,
+                "start_class_name": start_class_name,
+                "max_hops": max_hops,
+            },
         )
 
     @mcp.tool()
@@ -390,7 +468,11 @@ def create_mcp_server() -> MCPServer:
         """3-Tier grounded context retrieval (Metrics -> Ontology SQL -> GraphRAG) with citations."""
         return await _run_with_session(
             "onto_retrieve",
-            {"namespace_slug": namespace_slug, "question": question, "grant_api_key": grant_api_key},
+            {
+                "namespace_slug": namespace_slug,
+                "question": question,
+                "grant_api_key": grant_api_key,
+            },
         )
 
     @mcp.tool()
@@ -400,7 +482,12 @@ def create_mcp_server() -> MCPServer:
         """Execute AST-firewall-guarded read-only federated SQL over connected data sources."""
         return await _run_with_session(
             "onto_execute_sql",
-            {"namespace_slug": namespace_slug, "sql": sql, "grant_api_key": grant_api_key, "max_rows": max_rows},
+            {
+                "namespace_slug": namespace_slug,
+                "sql": sql,
+                "grant_api_key": grant_api_key,
+                "max_rows": max_rows,
+            },
         )
 
     @mcp.tool()

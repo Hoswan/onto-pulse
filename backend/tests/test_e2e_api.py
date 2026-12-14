@@ -38,7 +38,9 @@ async def test_full_phase1_e2e_workflow() -> None:
             assert onto_slugs == {"core-business-process", "core-data", "core-enterprise"}
 
             # 3. Export built-in ontology as valid W3C OWL 2 Turtle + SHACL (verified via pyoxigraph)
-            w3c_resp = await client.get(f"/api/v1/namespaces/{ns_slug}/ontologies/core-data/export/w3c")
+            w3c_resp = await client.get(
+                f"/api/v1/namespaces/{ns_slug}/ontologies/core-data/export/w3c"
+            )
             assert w3c_resp.status_code == 200, w3c_resp.text
             w3c_data = w3c_resp.json()
             assert w3c_data["validation"]["valid"] is True
@@ -87,7 +89,7 @@ async def test_full_phase1_e2e_workflow() -> None:
             assert job_resp.json()["status"] == "queued"
 
             # Run worker once to claim and execute the queued job
-            did_work = await process_one_job("test-worker")
+            did_work = await process_one_job("test-worker", job_id_filter=uuid.UUID(job_id))
             assert did_work is True
 
             job_done = await client.get(f"/api/v1/namespaces/{ns_slug}/jobs/{job_id}")
@@ -119,7 +121,10 @@ async def test_full_phase1_e2e_workflow() -> None:
 
             probe_resp = await client.post(
                 f"/api/v1/namespaces/{ns_slug}/sources/{duck_id}/probe",
-                json={"action": "value_distribution", "params": {"table": "t_ord_sub", "column": "status"}},
+                json={
+                    "action": "value_distribution",
+                    "params": {"table": "t_ord_sub", "column": "status"},
+                },
             )
             assert probe_resp.status_code == 200
             assert probe_resp.json()["ok"] is True

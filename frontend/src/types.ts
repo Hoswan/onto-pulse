@@ -47,6 +47,7 @@ export interface DecisionDossier {
 }
 
 export interface ChangesetSummary {
+  ontology_id?:string;
   id: string;
   namespace_id: string;
   title: string;
@@ -61,7 +62,7 @@ export interface ChangesetSummary {
 export interface ChangesetItem {
   id: string;
   operation: string;
-  entity_kind: "class" | "relation" | "rule" | "metric" | "conflict";
+  entity_kind: "class" | "relation" | "rule" | "metric" | "conflict" | "recipe";
   domain_tag: string;
   triage_bucket: "p0_conflict" | "p1_core" | "p2_batch";
   decision_status: "pending" | "approved" | "amended" | "rejected";
@@ -160,7 +161,7 @@ export interface EvalScenario {
   name: string;
   question: string;
   expected_tier: string | null;
-  assertions: Array<{ type: string; value: string }>;
+  assertions: Array<{ type: string; value?: string | number | (string | number)[]; field?: string }>;
 }
 
 export interface EvalRunResultItem {
@@ -182,6 +183,7 @@ export interface EvalRunResultItem {
 }
 
 export interface EvalRun {
+  is_preview?: boolean;
   id: string;
   total_scenarios: number;
   passed_scenarios: number;

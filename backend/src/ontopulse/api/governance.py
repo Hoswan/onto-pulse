@@ -4,7 +4,7 @@ import secrets
 import uuid
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -61,10 +61,14 @@ async def create_governed_metric(
         )
 
     dup = await session.scalar(
-        select(GovernedMetric).where(GovernedMetric.namespace_id == ns.id, GovernedMetric.name == body.name)
+        select(GovernedMetric).where(
+            GovernedMetric.namespace_id == ns.id, GovernedMetric.name == body.name
+        )
     )
     if dup is not None:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=f"Metric '{body.name}' already exists")
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail=f"Metric '{body.name}' already exists"
+        )
 
     m = GovernedMetric(
         namespace_id=ns.id,
@@ -307,6 +311,12 @@ async def create_eval_scenario(
     session: AsyncSession = Depends(get_db_session),
 ) -> dict[str, Any]:
     ns = await get_namespace_or_404(session, slug)
+    if await session.scalar(
+        select(EvalScenario.id).where(
+            EvalScenario.namespace_id == ns.id, EvalScenario.name == body.name
+        )
+    ):
+        raise HTTPException(409, "已有同名检查，请先在质量评测中核对")
     sc = EvalScenario(
         namespace_id=ns.id,
         name=body.name,
@@ -387,13 +397,17 @@ class EvalRunRequest(BaseModel):
 
 @router.post("/evaluations/runs", status_code=status.HTTP_201_CREATED)
 async def start_eval_run(
+    request: Request,
     slug: str,
     body: EvalRunRequest = EvalRunRequest(),
     session: AsyncSession = Depends(get_db_session),
 ) -> dict[str, Any]:
     ns = await get_namespace_or_404(session, slug)
     run = await run_evaluation_suite(session, ns.id, changeset_id=body.changeset_id)
+    run.task_id = getattr(request.state, "task_id", None)
     return {
+        "suite_hash": run.suite_hash,
+        "is_preview": run.is_preview,
         "id": str(run.id),
         "total_scenarios": run.total_scenarios,
         "passed_scenarios": run.passed_scenarios,
@@ -421,6 +435,8 @@ async def list_eval_runs(
     return [
         {
             "id": str(r.id),
+            "suite_hash": r.suite_hash,
+            "is_preview": r.is_preview,
             "total_scenarios": r.total_scenarios,
             "passed_scenarios": r.passed_scenarios,
             "score": r.score,
@@ -510,7 +526,11 @@ async def list_experiences(
     stmt = select(ExecutionRecipe).where(ExecutionRecipe.namespace_id == ns.id)
     if trust_status:
         stmt = stmt.where(ExecutionRecipe.trust_status == trust_status)
-    rows = (await session.scalars(stmt.order_by(ExecutionRecipe.success_count.desc(), ExecutionRecipe.updated_at.desc()))).all()
+    rows = (
+        await session.scalars(
+            stmt.order_by(ExecutionRecipe.success_count.desc(), ExecutionRecipe.updated_at.desc())
+        )
+    ).all()
     return [_serialize_recipe(r) for r in rows]
 
 
@@ -526,20 +546,36 @@ async def create_experience(
             ExecutionRecipe.namespace_id == ns.id, ExecutionRecipe.name == body.name
         )
     )
+    from ontopulse.retrieval.plans import verify_plan
+
+    if existing and existing.ontology_id:
+        raise HTTPException(409, "请通过版本评审修改该方案")
     inferred_protocols = body.protocol_kinds or sorted(
         {str(s.get("kind") or "object_query") for s in body.steps}
     )
     if existing is not None:
         existing.summary = body.summary or existing.summary
-        existing.question_patterns = [str(x) for x in dict.fromkeys([*(existing.question_patterns or []), *body.question_patterns])]
+        existing.question_patterns = [
+            str(x)
+            for x in dict.fromkeys([*(existing.question_patterns or []), *body.question_patterns])
+        ]
         existing.protocol_kinds = inferred_protocols or existing.protocol_kinds
         if body.steps:
             existing.steps_json = body.steps
-        existing.involved_class_names = [str(x) for x in dict.fromkeys([*(existing.involved_class_names or []), *body.involved_class_names])]
-        existing.involved_asset_ids = [str(x) for x in dict.fromkeys([*(existing.involved_asset_ids or []), *body.involved_asset_ids])]
+        existing.involved_class_names = [
+            str(x)
+            for x in dict.fromkeys(
+                [*(existing.involved_class_names or []), *body.involved_class_names]
+            )
+        ]
+        existing.involved_asset_ids = [
+            str(x)
+            for x in dict.fromkeys([*(existing.involved_asset_ids or []), *body.involved_asset_ids])
+        ]
         if body.verified:
-            existing.trust_status = RecipeTrustStatus.VERIFIED
-            existing.stale_reason = ""
+            await verify_plan(session, existing)
+        else:
+            existing.trust_status = RecipeTrustStatus.CANDIDATE
         existing.success_count += 1
         await session.flush()
         return _serialize_recipe(existing)
@@ -557,6 +593,8 @@ async def create_experience(
         success_count=1,
     )
     session.add(rec)
+    if body.verified:
+        await verify_plan(session, rec)
     await session.flush()
     return _serialize_recipe(rec)
 
@@ -571,8 +609,11 @@ async def verify_experience(
     rec = await session.get(ExecutionRecipe, recipe_id)
     if rec is None or rec.namespace_id != ns.id:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Experience not found")
-    rec.trust_status = RecipeTrustStatus.VERIFIED
-    rec.stale_reason = ""
+    from ontopulse.retrieval.plans import verify_plan
+
+    if rec.ontology_id:
+        raise HTTPException(409, "请通过版本评审修改该方案")
+    await verify_plan(session, rec)
     await session.flush()
     return _serialize_recipe(rec)
 
@@ -587,6 +628,8 @@ async def delete_experience(
     rec = await session.get(ExecutionRecipe, recipe_id)
     if rec is None or rec.namespace_id != ns.id:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Experience not found")
+    if rec.ontology_id:
+        raise HTTPException(409, "请通过版本评审修改该方案")
     await session.delete(rec)
     await session.flush()
     return {"deleted": True, "id": str(recipe_id)}

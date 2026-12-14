@@ -186,7 +186,9 @@ async def test_agent_auto_metric_mining_publish_and_living_graph_pulse(tmp_path:
             assert "active_mrr_usd" in metric_names
             assert "contract_count" in metric_names
 
-            mrr_item = next(it for it in metric_items if it["payload_json"]["name"] == "active_mrr_usd")
+            mrr_item = next(
+                it for it in metric_items if it["payload_json"]["name"] == "active_mrr_usd"
+            )
             assert "SubscriptionContract" in mrr_item["payload_json"]["dependent_classes"]
             assert "status = 'ACTIVE'" in mrr_item["payload_json"]["sql_expression"]
             assert mrr_item["payload_json"]["unit"] == "USD"
@@ -196,6 +198,19 @@ async def test_agent_auto_metric_mining_publish_and_living_graph_pulse(tmp_path:
             assert any("指标口径冲突" in t and "MRR" in t for t in conflict_titles)
 
             # 3. Publish Changeset -> metrics are automatically published into Tier 1 (ZERO manual entry!)
+            review = f"/api/v1/namespaces/{slug}/changesets/{cs_id}"
+            blocked = await client.post(review + "/publish", json={"approve_all_pending": True})
+            assert blocked.status_code == 409
+            for decision in (await client.get(review)).json()["items"]:
+                if decision["decision_status"] == "pending" and (
+                    decision["triage_bucket"] == "p0_conflict"
+                    or decision["entity_kind"] == "conflict"
+                ):
+                    response = await client.patch(
+                        review + "/items/" + decision["id"],
+                        json={"decision_status": "approved", "human_rationale": "已核对当前口径"},
+                    )
+                    assert response.status_code == 200, response.text
             pub = await client.post(
                 f"/api/v1/namespaces/{slug}/changesets/{cs_id}/publish",
                 json={"auto_approve_p2": True, "approve_all_pending": True},
@@ -247,7 +262,9 @@ async def test_agent_auto_metric_mining_publish_and_living_graph_pulse(tmp_path:
             cnt_node = next(m for m in pulse_data["metrics"] if m["name"] == "contract_count")
             assert cnt_node["live_value"] == 4
 
-            sub_cls_pulsed = next(c for c in pulse_data["classes"] if c["name"] == "SubscriptionContract")
+            sub_cls_pulsed = next(
+                c for c in pulse_data["classes"] if c["name"] == "SubscriptionContract"
+            )
             assert sub_cls_pulsed["row_count"] == 5
     finally:
         await dispose_engine()

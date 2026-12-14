@@ -16,7 +16,7 @@ from ontopulse.api.deps import get_namespace_or_404
 from ontopulse.core.database import get_db_session
 from ontopulse.core.security import sha256_text
 from ontopulse.models.enums import AgentTaskStatus, AgentTaskType, RuntimeProvider, RuntimeStatus
-from ontopulse.models.orm import AgentRuntime, AgentTask
+from ontopulse.models.orm import AgentRuntime, AgentTask, Changeset, EvalRun
 
 router = APIRouter(prefix="/api/v1/namespaces/{slug}", tags=["agent-runtimes"])
 
@@ -50,7 +50,9 @@ def _serialize_runtime(rt: AgentRuntime) -> dict[str, Any]:
     }
 
 
-def _serialize_task(t: AgentTask, runtime_map: dict[uuid.UUID, AgentRuntime] | None = None) -> dict[str, Any]:
+def _serialize_task(
+    t: AgentTask, runtime_map: dict[uuid.UUID, AgentRuntime] | None = None
+) -> dict[str, Any]:
     rt = runtime_map.get(t.runtime_id) if (runtime_map and t.runtime_id) else None
     return {
         "id": str(t.id),
@@ -101,7 +103,11 @@ async def register_runtime(
     )
     if existing is not None:
         existing.hostname = body.hostname or existing.hostname
-        existing.display_name = body.display_name or existing.display_name or f"{body.provider} @ {body.hostname or body.machine_id}"
+        existing.display_name = (
+            body.display_name
+            or existing.display_name
+            or f"{body.provider} @ {body.hostname or body.machine_id}"
+        )
         existing.cli_command = body.cli_command or existing.cli_command
         existing.cli_version = body.cli_version or existing.cli_version
         existing.capabilities_json = body.capabilities or existing.capabilities_json
@@ -202,7 +208,9 @@ async def create_agent_task(
     if body.runtime_id is not None:
         rt = await session.get(AgentRuntime, body.runtime_id)
         if rt is None or rt.namespace_id != ns.id:
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Target AgentRuntime not found")
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND, detail="Target AgentRuntime not found"
+            )
 
     default_titles = {
         AgentTaskType.MINE_ONTOLOGY: "本机 Agent 本体与指标挖掘",
@@ -246,7 +254,9 @@ async def list_agent_tasks(
     rt_map = (
         {
             r.id: r
-            for r in (await session.scalars(select(AgentRuntime).where(AgentRuntime.id.in_(list(rt_ids))))).all()
+            for r in (
+                await session.scalars(select(AgentRuntime).where(AgentRuntime.id.in_(list(rt_ids))))
+            ).all()
         }
         if rt_ids
         else {}
@@ -277,7 +287,10 @@ async def claim_agent_task(
         select(AgentTask)
         .where(
             AgentTask.namespace_id == ns.id,
-            AgentTask.status == AgentTaskStatus.QUEUED,
+            or_(
+                AgentTask.status == AgentTaskStatus.QUEUED,
+                (AgentTask.status.in_(["claimed", "running"])) & (AgentTask.token_expires_at < now),
+            ),
             or_(AgentTask.runtime_id == rt.id, AgentTask.runtime_id.is_(None)),
         )
         .order_by(AgentTask.created_at.asc())
@@ -320,9 +333,12 @@ async def append_task_logs(
     session: AsyncSession = Depends(get_db_session),
 ) -> dict[str, Any]:
     ns = await get_namespace_or_404(session, slug)
-    task = await session.get(AgentTask, task_id)
+    task = await session.get(AgentTask, task_id, with_for_update=True)
     if task is None or task.namespace_id != ns.id:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Agent task not found")
+    if task.status not in ("claimed", "running") or body.status not in (None, "running"):
+        raise HTTPException(409, "任务已结束或状态无效")
+    task.token_expires_at = datetime.now(UTC) + timedelta(minutes=TASK_TOKEN_TTL_MINUTES)
     if body.status is not None:
         task.status = body.status
     elif task.status == AgentTaskStatus.CLAIMED:
@@ -335,6 +351,7 @@ async def append_task_logs(
 
 
 class TaskCompleteRequest(BaseModel):
+    no_changes: bool = False
     ok: bool = True
     result_summary: str = ""
     result_changeset_id: uuid.UUID | None = None
@@ -351,11 +368,33 @@ async def complete_agent_task(
     session: AsyncSession = Depends(get_db_session),
 ) -> dict[str, Any]:
     ns = await get_namespace_or_404(session, slug)
-    task = await session.get(AgentTask, task_id)
+    task = await session.get(AgentTask, task_id, with_for_update=True)
     if task is None or task.namespace_id != ns.id:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Agent task not found")
 
     now = datetime.now(UTC)
+    if task.status not in ("claimed", "running"):
+        raise HTTPException(409, "任务已完成或未领取")
+    if body.ok:
+        if body.result_changeset_id:
+            cs = await session.get(Changeset, body.result_changeset_id)
+            if not cs or cs.namespace_id != ns.id or cs.task_id != task.id:
+                raise HTTPException(409, "提案不属于当前任务")
+        if body.result_eval_run_id:
+            run = await session.get(EvalRun, body.result_eval_run_id)
+            if not run or run.namespace_id != ns.id or run.task_id != task.id:
+                raise HTTPException(409, "评测不属于当前任务")
+        if task.task_type == "eval_diagnose" and not body.result_eval_run_id:
+            raise HTTPException(409, "需要本次任务的评测结果")
+        if (
+            task.task_type != "eval_diagnose"
+            and not body.result_changeset_id
+            and not (body.no_changes and body.result_summary.strip())
+        ):
+            raise HTTPException(409, "需要提交提案，或说明无需变更的原因")
+    else:
+        body.result_changeset_id = None
+        body.result_eval_run_id = None
     task.status = AgentTaskStatus.COMPLETED if body.ok else AgentTaskStatus.FAILED
     task.result_summary = body.result_summary
     task.result_changeset_id = body.result_changeset_id
@@ -378,3 +417,22 @@ async def complete_agent_task(
 
     await session.flush()
     return _serialize_task(task, rt_map)
+
+
+@router.post("/tasks/{task_id}/cancel")
+async def cancel_task(
+    slug: str, task_id: uuid.UUID, session: AsyncSession = Depends(get_db_session)
+) -> dict[str, Any]:
+    """Revoke the lease immediately. A running daemon stops at its next heartbeat."""
+    ns = await get_namespace_or_404(session, slug)
+    task = await session.get(AgentTask, task_id, with_for_update=True)
+    if not task or task.namespace_id != ns.id:
+        raise HTTPException(404, "未找到任务")
+    if task.status not in ("queued", "claimed", "running"):
+        raise HTTPException(409, "任务已结束")
+    task.status = AgentTaskStatus.CANCELLED
+    task.task_token_hash = None
+    task.token_expires_at = None
+    task.completed_at = datetime.now(UTC)
+    await session.flush()
+    return _serialize_task(task, {})

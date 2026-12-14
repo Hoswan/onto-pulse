@@ -6,7 +6,8 @@ import uuid
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import select
+from fastapi import HTTPException
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -21,34 +22,50 @@ from ontopulse.models.orm import (
     BusinessRule,
     Changeset,
     ChangesetItem,
+    CrossSourceConflict,
     GovernedMetric,
     GroundingLink,
+    Namespace,
     Ontology,
     OntologyClass,
     OntologyProperty,
     OntologyRelation,
+    PhysicalAsset,
 )
 from ontopulse.retrieval.sql_firewall import validate_sql_firewall
 from ontopulse.w3c.codec import export_ontology_w3c, normalize_xsd_type
 
 
-async def publish_changeset(
+async def _apply_changeset(
     session: AsyncSession,
     changeset_id: uuid.UUID,
+    preview: bool = False,
     auto_approve_p2: bool = True,
     approve_all_pending: bool = False,
 ) -> dict[str, Any]:
     """Atomically apply approved/amended ChangesetItems to the live published Ontology."""
-    cs = await session.get(Changeset, changeset_id)
+    from ontopulse.curation.revisions import basis, snapshot
+
+    cs = await session.get(Changeset, changeset_id, with_for_update=True, populate_existing=True)
     if cs is None:
         raise ValueError(f"Changeset not found: {changeset_id}")
     if cs.ontology_id is None:
         raise ValueError("Changeset is not associated with a target Ontology")
 
-    onto = await session.get(Ontology, cs.ontology_id)
+    if cs.status not in {"draft", "in_review"}:
+        raise HTTPException(409, "该提案已发布或被新提案替代")
+    await session.get(Namespace, cs.namespace_id, with_for_update=True)
+    onto = await session.get(Ontology, cs.ontology_id, with_for_update=True, populate_existing=True)
     if onto is None:
         raise ValueError(f"Target Ontology not found: {cs.ontology_id}")
 
+    if onto.namespace_id != cs.namespace_id:
+        raise HTTPException(409, "工作空间不一致")
+    current = await basis(session, onto)
+    if any(cs.summary_json.get(k) != v for k, v in current.items()):
+        raise HTTPException(409, "来源或线上版本已变更，请基于最新数据重新生成提案")
+    if onto.status == "published" and not preview:
+        await snapshot(session, onto, "升级前版本")
     items = list(
         (
             await session.scalars(
@@ -57,6 +74,27 @@ async def publish_changeset(
         ).all()
     )
 
+    open_conflicts = (
+        await session.scalars(
+            select(CrossSourceConflict.title).where(
+                CrossSourceConflict.changeset_id == cs.id,
+                CrossSourceConflict.resolution_status == "open",
+            )
+        )
+    ).all()
+    unresolved = [
+        i
+        for i in items
+        if i.decision_status == "pending"
+        and (i.triage_bucket == "p0_conflict" or i.entity_kind == "conflict")
+    ]
+    if not preview and (open_conflicts or unresolved):
+        raise HTTPException(
+            409,
+            "请先裁决口径分歧，再发布。仍有 "
+            + str(max(len(open_conflicts), len(unresolved)))
+            + " 项待确认",
+        )
     if auto_approve_p2 or approve_all_pending:
         for it in items:
             if it.decision_status == DecisionStatus.PENDING and (
@@ -67,6 +105,48 @@ async def publish_changeset(
     actionable = [
         i for i in items if i.decision_status in (DecisionStatus.APPROVED, DecisionStatus.AMENDED)
     ]
+
+    if not any(i.entity_kind != "conflict" for i in actionable):
+        raise HTTPException(409, "没有可发布的变更")
+    available = {
+        a.id: a
+        for a in (
+            await session.scalars(
+                select(PhysicalAsset).where(
+                    PhysicalAsset.namespace_id == cs.namespace_id, PhysicalAsset.is_active.is_(True)
+                )
+            )
+        ).all()
+    }
+    for it in actionable:
+        if it.entity_kind != "conflict" and not it.payload_json.get("name"):
+            raise HTTPException(422, "提案缺少名称")
+        for spec in [
+            *it.payload_json.get("groundings", []),
+            *it.payload_json.get("properties", []),
+        ]:
+            if spec.get("asset_id"):
+                asset = available.get(uuid.UUID(str(spec["asset_id"])))
+                if not asset:
+                    raise HTTPException(409, "映射已失效，请重新扫描")
+                if it.entity_kind == "class" and spec.get("link_type") in {
+                    "r2rml_table",
+                    "mcp_tool",
+                    "api_endpoint",
+                }:
+                    mapping = spec.get("mapping_spec") or {}
+                    key = {"r2rml_table": "table", "mcp_tool": "tool_name", "api_endpoint": "path"}[
+                        spec["link_type"]
+                    ]
+                    if mapping.get(key) != (asset.metadata_json.get(key) or asset.name):
+                        raise HTTPException(422, "映射与实际来源不匹配")
+
+    async def clear_links(target: uuid.UUID) -> None:
+        await session.execute(
+            delete(GroundingLink).where(
+                GroundingLink.namespace_id == cs.namespace_id, GroundingLink.target_id == target
+            )
+        )
 
     # Load existing classes for upsert & relation wiring
     existing_classes = list(
@@ -115,6 +195,8 @@ async def publish_changeset(
             class_by_name[cls_name] = cls
             existing_props: dict[str, OntologyProperty] = {}
         else:
+            if cls.human_pinned and not pinned:
+                continue
             if not cls.human_pinned or pinned:
                 cls.display_name = str(p.get("display_name") or cls.display_name)
                 cls.description = str(p.get("description") or cls.description)
@@ -151,6 +233,7 @@ async def publish_changeset(
                     prop_obj.enum_values = dict(prop_spec["enum_values"])
 
             if prop_spec.get("asset_id"):
+                await clear_links(prop_obj.id)
                 session.add(
                     GroundingLink(
                         namespace_id=cs.namespace_id,
@@ -167,6 +250,8 @@ async def publish_changeset(
                 groundings_published += 1
 
         # Upsert Class Table/API/MCP/Code Groundings & enforce server-derived is_mapped trust boundary
+        if p.get("groundings"):
+            await clear_links(cls.id)
         has_query_binding = False
         for g_spec in p.get("groundings") or []:
             l_type = str(g_spec.get("link_type", GroundingLinkType.R2RML_TABLE))
@@ -191,7 +276,8 @@ async def publish_changeset(
             )
             groundings_published += 1
 
-        cls.is_mapped = cls.is_mapped or has_query_binding
+        if p.get("groundings"):
+            cls.is_mapped = has_query_binding
         it.entity_id = cls.id
         classes_published += 1
 
@@ -219,6 +305,13 @@ async def publish_changeset(
             src_cls = class_by_name.get(str(p.get("source_class_name", "")))
             dst_cls = class_by_name.get(str(p.get("target_class_name", "")))
             if src_cls is None or dst_cls is None:
+                raise HTTPException(422, "关系缺少可用的起点或终点，请检查提案")
+            prior_rel = await session.scalar(
+                select(OntologyRelation).where(
+                    OntologyRelation.ontology_id == onto.id, OntologyRelation.name == p["name"]
+                )
+            )
+            if prior_rel and prior_rel.human_pinned and not pinned:
                 continue
             rel = OntologyRelation(
                 namespace_id=cs.namespace_id,
@@ -233,6 +326,17 @@ async def publish_changeset(
                 human_pinned=pinned,
                 status=LifecycleStatus.PUBLISHED,
             )
+            if prior_rel:
+                for field in (
+                    "source_class_id",
+                    "target_class_id",
+                    "cardinality",
+                    "description",
+                    "join_hint",
+                    "human_pinned",
+                ):
+                    setattr(prior_rel, field, getattr(rel, field))
+                rel = prior_rel
             session.add(rel)
             await session.flush()
             it.entity_id = rel.id
@@ -251,6 +355,23 @@ async def publish_changeset(
                 human_pinned=pinned,
                 status=LifecycleStatus.PUBLISHED,
             )
+            prior_rule = await session.scalar(
+                select(BusinessRule).where(
+                    BusinessRule.ontology_id == onto.id, BusinessRule.name == p["name"]
+                )
+            )
+            if prior_rule:
+                if prior_rule.human_pinned and not pinned:
+                    continue
+                for field in (
+                    "target_class_id",
+                    "rule_type",
+                    "description",
+                    "expression",
+                    "human_pinned",
+                ):
+                    setattr(prior_rule, field, getattr(rule, field))
+                rule = prior_rule
             session.add(rule)
             await session.flush()
             it.entity_id = rule.id
@@ -259,10 +380,10 @@ async def publish_changeset(
         elif it.entity_kind == "metric":
             sql_expr = str(p.get("sql_expression") or "").strip()
             if not sql_expr:
-                continue
+                raise HTTPException(422, "指标缺少计算表达式")
             verdict = validate_sql_firewall(sql_expr, max_rows=50)
             if not verdict.allowed:
-                continue
+                raise HTTPException(422, verdict.reason)
             m_name = str(p["name"]).strip()
             bound_cls = class_by_name.get(str(p.get("bound_class_name") or ""))
             if bound_cls is None:
@@ -294,6 +415,12 @@ async def publish_changeset(
                 session.add(metric)
                 await session.flush()
             else:
+                if metric.ontology_id != onto.id:
+                    raise HTTPException(409, "同名指标已有其他归属")
+                if metric.human_pinned and not pinned:
+                    continue
+                if p.get("groundings"):
+                    await clear_links(metric.id)
                 metric.ontology_id = onto.id
                 metric.bound_class_id = bound_cls.id if bound_cls else metric.bound_class_id
                 metric.synonyms = list(p.get("synonyms") or metric.synonyms)
@@ -304,6 +431,8 @@ async def publish_changeset(
                 metric.time_grain = str(p.get("time_grain") or metric.time_grain)
                 metric.status = LifecycleStatus.PUBLISHED
 
+            metric.human_pinned = pinned or bool(metric.human_pinned)
+            await session.flush()
             for g_spec in p.get("groundings") or []:
                 if not g_spec.get("asset_id"):
                     continue
@@ -325,6 +454,16 @@ async def publish_changeset(
             it.entity_id = metric.id
             metrics_published += 1
 
+    await session.flush()
+    samples = []
+    for it in actionable:
+        if it.entity_kind == "recipe":
+            from ontopulse.retrieval.plans import publish_plan
+
+            it.entity_id, answer, checksum = await publish_plan(session, onto, it.payload_json)
+            samples.append(
+                {"name": it.payload_json["name"], "answer": answer, "checksum": checksum}
+            )
     # Bump Ontology version & mark Published
     onto.version = (onto.version + 1) if onto.status == LifecycleStatus.PUBLISHED else onto.version
     onto.status = LifecycleStatus.PUBLISHED
@@ -336,7 +475,11 @@ async def publish_changeset(
     # Validate published W3C OWL 2 / SHACL / R2RML output via Rust pyoxigraph
     w3c_report = await export_ontology_w3c(session, onto.id)
 
+    if not w3c_report.validation.valid:
+        raise HTTPException(409, "本体结构验证未通过，已取消发布")
     return {
+        "samples": samples,
+        "unresolved": max(len(open_conflicts), len(unresolved)),
         "changeset_id": str(cs.id),
         "ontology_slug": onto.slug,
         "published_version": onto.version,
@@ -348,3 +491,153 @@ async def publish_changeset(
         "w3c_valid": w3c_report.validation.valid,
         "w3c_issues": [i.model_dump() for i in w3c_report.validation.issues],
     }
+
+
+async def _metrics(session: AsyncSession, onto: Ontology) -> dict[str, Any]:
+    from ontopulse.retrieval.federated_sql import execute_federated_sql
+
+    values = {}
+    for metric in (
+        await session.scalars(
+            select(GovernedMetric).where(
+                GovernedMetric.ontology_id == onto.id, GovernedMetric.status == "published"
+            )
+        )
+    ).all():
+        result = await execute_federated_sql(
+            session, onto.namespace_id, metric.sql_expression, max_rows=2
+        )
+        rows = result.get("rows", [])
+        values[metric.name] = {
+            "value": next(iter(rows[0].values()), None) if rows and len(rows) == 1 else None,
+            "field": next(iter(rows[0]), None) if rows and len(rows[0]) == 1 else None,
+            "label": next(
+                (
+                    alias
+                    for alias in metric.synonyms or []
+                    if isinstance(alias, str)
+                    and alias != metric.name
+                    and not alias.startswith("指标口径")
+                ),
+                metric.name,
+            ),
+            "unit": metric.unit,
+            "ok": bool(
+                result.get("ok")
+                and len(rows) == 1
+                and len(rows[0]) == 1
+                and next(iter(rows[0].values())) is not None
+            ),
+        }
+    return values
+
+
+async def publish_changeset(
+    session: AsyncSession,
+    changeset_id: uuid.UUID,
+    auto_approve_p2: bool = True,
+    approve_all_pending: bool = False,
+    *,
+    preview: bool = False,
+    digest: str | None = None,
+) -> dict[str, Any]:
+    from ontopulse.core.config import get_settings
+    from ontopulse.curation.revisions import snapshot
+    from ontopulse.evaluation.evaluator import run_evaluation_suite
+    from ontopulse.models.orm import EvalRun
+
+    if not preview and get_settings().env == "production" and not digest:
+        raise HTTPException(409, "请先试算，再携带本次试算摘要发布")
+    cs = await session.get(Changeset, changeset_id, with_for_update=True, populate_existing=True)
+    if cs is None or cs.ontology_id is None:
+        raise HTTPException(404, "提案或目标本体不存在")
+    nsid = cs.namespace_id
+    onto = await session.get(Ontology, cs.ontology_id)
+    if not onto or onto.namespace_id != nsid:
+        raise HTTPException(404, "本体不存在")
+    before = await _metrics(session, onto) if preview else {}
+    checkpoint = await session.begin_nested()
+    try:
+        report = await _apply_changeset(
+            session, changeset_id, preview, auto_approve_p2, approve_all_pending
+        )
+        after = await _metrics(session, onto)
+        run = await run_evaluation_suite(
+            session, nsid, changeset_id, auto_generate_if_empty=False, staged=True
+        )
+        import hashlib
+        import json
+
+        reviewed = (
+            await session.execute(
+                select(ChangesetItem.id, ChangesetItem.decision_status, ChangesetItem.payload_json)
+                .where(ChangesetItem.changeset_id == changeset_id)
+                .order_by(ChangesetItem.id)
+            )
+        ).all()
+        data = [
+            changeset_id,
+            report["published_version"],
+            run.suite_hash,
+            after,
+            report["samples"],
+            [tuple(row) for row in reviewed],
+        ]
+        report["digest"] = hashlib.sha256(
+            json.dumps(data, sort_keys=True, default=str).encode()
+        ).hexdigest()
+        if digest and digest != report["digest"]:
+            raise HTTPException(409, "试算后口径、结果或检查项已变化，请重新试算")
+        failures = [r["name"] for r in run.results_json if not r["passed"]]
+        failures.extend(name for name, result in after.items() if not result["ok"])
+        business = [
+            {"question": r["question"], "answer": r["answer_preview"], "passed": r["passed"]}
+            for r in run.results_json
+            if any(a["type"] in {"value_equals", "ids_equal", "row_count"} for a in r["assertions"])
+        ]
+        if get_settings().require_business_checks and not business:
+            failures.append("请添加至少一个精确业务样本")
+        report.update(
+            business=business,
+            before=before,
+            after=after,
+            failures=failures,
+            checks=run.total_scenarios,
+            passed=run.passed_scenarios,
+            ready=not failures and not report["unresolved"],
+        )
+        if preview:
+            values = {
+                k: getattr(run, k)
+                for k in (
+                    "namespace_id",
+                    "changeset_id",
+                    "suite_hash",
+                    "total_scenarios",
+                    "passed_scenarios",
+                    "score",
+                    "results_json",
+                    "delta_score",
+                    "baseline_run_id",
+                )
+            }
+            await checkpoint.rollback()
+            trial = EvalRun(**values, is_preview=True)
+            session.add(trial)
+            await session.flush()
+            report["eval_run_id"] = str(trial.id)
+        else:
+            if failures:
+                raise HTTPException(409, "以下验证未通过，保留线上版本：" + "、".join(failures))
+            cs.summary_json = {
+                **cs.summary_json,
+                "checks": run.total_scenarios,
+                "passed": run.passed_scenarios,
+            }
+            await snapshot(session, onto, cs.title)
+            await checkpoint.commit()
+        return report
+    except Exception:
+        if checkpoint.is_active:
+            await checkpoint.rollback()
+        raise

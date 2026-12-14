@@ -25,7 +25,7 @@ logger = get_logger(__name__)
 SCHEDULER_TICK_SECONDS = 15.0
 
 
-async def process_one_job(worker_id: str) -> bool:
+async def process_one_job(worker_id: str, *, job_id_filter: uuid.UUID | None = None) -> bool:
     """Claim and execute at most one queued job. Returns True if a job was processed."""
     factory = get_session_factory()
     job_id: uuid.UUID | None = None
@@ -33,8 +33,9 @@ async def process_one_job(worker_id: str) -> bool:
     payload: dict[str, Any] = {}
 
     async with factory() as session:
-        job = await claim_next_job(session, worker_id=worker_id)
+        job = await claim_next_job(session, worker_id=worker_id, job_id=job_id_filter)
         if job is None:
+            await session.commit()
             return False
         job_id = job.id
         job_type = job.job_type
@@ -44,10 +45,14 @@ async def process_one_job(worker_id: str) -> bool:
     logger.info("worker_job_claimed", worker_id=worker_id, job_id=str(job_id), job_type=job_type)
 
     async with factory() as session:
-        job = await session.get(BackgroundJob, job_id)
-        if job is None:
+        job = await session.get(BackgroundJob, job_id, with_for_update=True)
+        if job is None or job.locked_by != worker_id or job.status != JobStatus.RUNNING:
             return True
         try:
+            # Serialize changes in a workspace while unrelated workspaces use separate worker slots.
+            from ontopulse.models.orm import Namespace
+
+            await session.get(Namespace, job.namespace_id, with_for_update=True)
             if job_type == JobType.SOURCE_SCAN:
                 job.progress_stage = "scanning"
                 job.progress_pct = 30
@@ -158,8 +163,17 @@ async def worker_loop() -> None:
                     logger.error("auto_sync_scheduler_tick_failed", error=str(exc))
                 last_schedule_check = now_mono
 
-            did_work = await process_one_job(worker_id)
-            if not did_work:
+            completed = await asyncio.gather(
+                *(
+                    process_one_job(f"{worker_id}-{idx}")
+                    for idx in range(settings.worker_concurrency)
+                ),
+                return_exceptions=True,
+            )
+            for outcome in completed:
+                if isinstance(outcome, Exception):
+                    logger.error("worker_slot_failed", error=str(outcome))
+            if not any(item is True for item in completed):
                 with contextlib.suppress(TimeoutError):
                     await asyncio.wait_for(stop_event.wait(), timeout=settings.worker_poll_interval)
     finally:

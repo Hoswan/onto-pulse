@@ -9,20 +9,24 @@ with the matching built-in Skill prompt, streams logs, and reports completion.
 from __future__ import annotations
 
 import contextlib
+import json
 import os
 import re
 import shlex
 import shutil
+import signal
 import socket
 import subprocess
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from ontopulse.cli.config import CliProfile, api_request, get_or_create_machine_id
 from ontopulse.cli.skills import SKILLS_CATALOG
 
-_UUID_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.IGNORECASE)
+_UUID_RE = re.compile(
+    r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.IGNORECASE
+)
 
 
 @dataclass
@@ -103,7 +107,10 @@ def build_task_prompt(task: dict[str, Any]) -> str:
         f"Specific Instruction: {user_prompt or 'Execute the workflow defined in the skill below.'}\n\n"
         f"Follow this Skill strictly (your environment already has ONTOPULSE_SERVER_URL, "
         f"ONTOPULSE_WORKSPACE, and short-lived ONTOPULSE_TASK_TOKEN configured for `ontopulse` CLI):\n\n"
-        f"{skill_md}"
+        f"{skill_md}\n"
+        f"The absolute CLI is {shutil.which('ontopulse') or 'ontopulse'}. Use it for all requests. "
+        "Return exactly one JSON line containing changeset_id and/or eval_run_id from this task and a short summary. "
+        'If mining found nothing, return {"no_changes":true,"summary":"specific reason"}. Do not print credentials.'
     )
 
 
@@ -111,7 +118,23 @@ def build_provider_argv(cli: DetectedCli, prompt: str) -> list[str]:
     if cli.provider == "claude":
         return [cli.executable_path, "-p", prompt, "--output-format", "text"]
     if cli.provider == "codex":
-        return [cli.executable_path, "exec", prompt]
+        return [
+            cli.executable_path,
+            "exec",
+            "--ephemeral",
+            "--ignore-user-config",
+            "-s",
+            "workspace-write",
+            "-c",
+            "sandbox_workspace_write.network_access=true",
+            "-c",
+            'model_reasoning_effort="medium"',
+            "-c",
+            'shell_environment_policy.inherit="all"',
+            "-c",
+            "shell_environment_policy.ignore_default_excludes=true",
+            prompt,
+        ]
     if cli.provider == "antigravity":
         return [cli.executable_path, "run", "--prompt", prompt]
     if cli.provider == "cursor":
@@ -122,19 +145,20 @@ def build_provider_argv(cli: DetectedCli, prompt: str) -> list[str]:
     return [*shlex.split(cli.command), prompt]
 
 
-def _extract_result_ids(output: str) -> tuple[str | None, str | None]:
-    cs_id: str | None = None
-    eval_id: str | None = None
-    for line in output.splitlines():
-        low = line.lower()
-        m = _UUID_RE.search(line)
-        if not m:
-            continue
-        if "changeset_id" in low or "changeset" in low:
-            cs_id = m.group(0)
-        elif "eval_run_id" in low or "eval_run" in low:
-            eval_id = m.group(0)
-    return cs_id, eval_id
+def _task_result(output: str) -> dict[str, Any]:
+    try:
+        obj = json.loads(output.strip().splitlines()[-1])
+    except (ValueError, IndexError):
+        return {}
+    if not isinstance(obj, dict):
+        return {}
+    return {
+        k: v
+        for k, v in obj.items()
+        if (k in ("changeset_id", "eval_run_id") and isinstance(v, str) and _UUID_RE.fullmatch(v))
+        or (k == "summary" and isinstance(v, str))
+        or (k == "no_changes" and v is True)
+    }
 
 
 def register_detected_runtimes(
@@ -155,7 +179,7 @@ def register_detected_runtimes(
                 "hostname": hostname,
                 "display_name": f"{cli.provider} @ {hostname}",
                 "provider": cli.provider,
-                "cli_command": cli.command,
+                "cli_command": cli.provider if cli.provider == "custom" else cli.command,
                 "cli_version": cli.version,
                 "capabilities": {"skills": ["onto-mine", "onto-eval", "onto-consume"]},
             },
@@ -190,58 +214,104 @@ def run_daemon_once(
         argv = build_provider_argv(cli, prompt)
 
         # Inject strictly task-scoped contract env vars; user CLI auth stays local on this machine
-        child_env = dict(os.environ)
-        child_env["ONTOPULSE_SERVER_URL"] = prof.server_url
-        child_env["ONTOPULSE_WORKSPACE"] = prof.workspace
-        child_env["ONTOPULSE_TASK_TOKEN"] = task_token
-        child_env["ONTOPULSE_TASK_ID"] = task_id
-
-        api_request(
-            prof,
-            "POST",
-            f"/namespaces/{prof.workspace}/tasks/{task_id}/logs",
-            json_body={
-                "status": "running",
-                "chunk": f"[daemon] Starting {cli.provider} ({cli.command}) for task {task_id}",
-            },
-        )
-
-        try:
-            proc = subprocess.run(
-                argv,
-                env=child_env,
-                capture_output=True,
-                text=True,
-                timeout=task_timeout_seconds,
-                check=False,
+        child_env = {
+            k: os.environ[k]
+            for k in (
+                "PATH",
+                "HOME",
+                "USER",
+                "LANG",
+                "LC_ALL",
+                "TMPDIR",
+                "SYSTEMROOT",
+                "CODEX_HOME",
             )
-            combined_out = "\n".join(p for p in [proc.stdout.strip(), proc.stderr.strip()] if p)
-            ok = proc.returncode == 0
-            cs_id, eval_id = _extract_result_ids(combined_out)
+            if k in os.environ
+        }
+        child_env.update(
+            ONTOPULSE_SERVER_URL=prof.server_url,
+            ONTOPULSE_WORKSPACE=prof.workspace,
+            ONTOPULSE_TASK_TOKEN=task_token,
+            ONTOPULSE_TASK_ID=task_id,
+        )
+        scoped = replace(prof, grant_key="", task_id=task_id, task_token=task_token)
+        api_path = f"/namespaces/{prof.workspace}/tasks/{task_id}"
+        api_request(
+            scoped,
+            "POST",
+            api_path + "/logs",
+            json_body={"status": "running", "chunk": f"Starting {cli.provider}"},
+        )
+        try:
+            deadline = time.monotonic() + task_timeout_seconds
+            with subprocess.Popen(
+                argv,
+                cwd=os.getcwd(),
+                env=child_env,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                start_new_session=True,
+            ) as proc:
+                try:
+                    while True:
+                        try:
+                            stdout, stderr = proc.communicate(
+                                timeout=min(25, max(0, deadline - time.monotonic()))
+                            )
+                            break
+                        except subprocess.TimeoutExpired:
+                            if time.monotonic() >= deadline:
+                                raise TimeoutError("任务执行超时") from None
+                            api_request(
+                                prof,
+                                "POST",
+                                f"/namespaces/{prof.workspace}/runtimes/{rt_id}/heartbeat",
+                                json_body={"status": "busy"},
+                            )
+                            api_request(
+                                scoped, "POST", api_path + "/logs", json_body={"status": "running"}
+                            )
+                finally:
+                    if proc.poll() is None:
+                        if os.name == "posix":
+                            with contextlib.suppress(ProcessLookupError):
+                                os.killpg(proc.pid, signal.SIGKILL)
+                        else:
+                            proc.kill()
+            output = _task_result(stdout)
+            summary = output.get("summary", "").replace(task_token, "[redacted]")[:800]
+            ok = proc.returncode == 0 and bool(output)
+            error = (
+                f"Runtime exit {proc.returncode}. 未取得有效的结构化结果，请检查本机模型与 CLI 配置"
+            )
+            if "model_not_in_accessible_catalog" in stderr:
+                error = "当前模型不可用，请检查本机 Codex CLI 版本及模型授权"
             api_request(
-                prof,
+                scoped,
                 "POST",
-                f"/namespaces/{prof.workspace}/tasks/{task_id}/complete",
+                api_path + "/complete",
                 json_body={
                     "ok": ok,
-                    "result_summary": combined_out[-800:] if ok else "",
-                    "result_changeset_id": cs_id,
-                    "result_eval_run_id": eval_id,
-                    "error_message": None if ok else f"Exit code {proc.returncode}: {combined_out[-600:]}",
-                    "log_tail": combined_out[-16000:],
+                    "result_summary": summary,
+                    "result_changeset_id": output.get("changeset_id"),
+                    "no_changes": output.get("no_changes", False),
+                    "result_eval_run_id": output.get("eval_run_id"),
+                    "error_message": None if ok else error,
                 },
             )
             processed += 1
         except Exception as exc:
-            api_request(
-                prof,
-                "POST",
-                f"/namespaces/{prof.workspace}/tasks/{task_id}/complete",
-                json_body={
-                    "ok": False,
-                    "error_message": f"Daemon execution error: {exc}",
-                },
-            )
+            with contextlib.suppress(RuntimeError):
+                api_request(
+                    scoped,
+                    "POST",
+                    api_path + "/complete",
+                    json_body={
+                        "ok": False,
+                        "error_message": str(exc).replace(task_token, "[redacted]")[:500],
+                    },
+                )
             processed += 1
 
     return processed
@@ -262,7 +332,9 @@ def run_daemon_loop(
         )
     print(f"[onto-pulse daemon] Connected to {prof.server_url} (workspace={prof.workspace})")
     for cli, rt in registered:
-        print(f"  - Registered runtime: {rt['display_name']} ({cli.provider} · {cli.version}) id={rt['id']}")
+        print(
+            f"  - Registered runtime: {rt['display_name']} ({cli.provider} · {cli.version}) id={rt['id']}"
+        )
 
     if once:
         n = run_daemon_once(prof, registered)

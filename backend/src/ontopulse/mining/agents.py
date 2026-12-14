@@ -16,6 +16,7 @@ import sqlglot
 from sqlglot import exp as sql_exp
 
 from ontopulse.core.llm import get_llm_client
+from ontopulse.core.privacy import sensitive
 from ontopulse.models.enums import (
     AssetKind,
     ConflictSeverity,
@@ -35,8 +36,24 @@ _PAREN_EN_RE = re.compile(r"\(([A-Za-z][A-Za-z0-9_ ]+)\)")
 _PAREN_ANY_RE = re.compile(r"[（(]([^()（）]{2,40})[)）]")
 _MD_TABLE_ROW_RE = re.compile(r"^\|\s*([^|]+?)\s*\|\s*([^|]+?)\s*\|\s*([^|]*?)\s*\|")
 _NOTE_RULE_RE = re.compile(r"(?:注[：:]|Note[:：]|规则[：:])\s*(.+)")
-_METRIC_HEADING_KW = ("mrr", "arr", "gmv", "dau", "mau", "kpi", "revenue", "rate", "指标", "口径", "收入", "总额", "营收")
-_FILTER_EXPR_RE = re.compile(r"^([a-zA-Z_][a-zA-Z0-9_.]*)\s*(=|!=|<>|>=|<=|>|<|IN\b)\s*(.+)$", re.IGNORECASE)
+_METRIC_HEADING_KW = (
+    "mrr",
+    "arr",
+    "gmv",
+    "dau",
+    "mau",
+    "kpi",
+    "revenue",
+    "rate",
+    "指标",
+    "口径",
+    "收入",
+    "总额",
+    "营收",
+)
+_FILTER_EXPR_RE = re.compile(
+    r"^([a-zA-Z_][a-zA-Z0-9_.]*)\s*(=|!=|<>|>=|<=|>|<|IN\b)\s*(.+)$", re.IGNORECASE
+)
 _EXCLUDED_LINE_RE = re.compile(r"(?:不计入|排除|剔除|exclude|not\s+included)", re.IGNORECASE)
 _UPPER_TOKEN_RE = re.compile(r"\b([A-Z][A-Z0-9_]{2,24})\b")
 _DBT_JINJA_REF_RE = re.compile(r"\{\{\s*ref\(\s*['\"]([^'\"]+)['\"]\s*\)\s*\}\}")
@@ -80,7 +97,9 @@ def _infer_domain(name: str, extra_text: str = "") -> str:
         return "order"
     if any(k in hay for k in ("fulfill", "ship", "warehouse", "track", "delivery", "履约", "发货")):
         return "fulfillment"
-    if any(k in hay for k in ("settle", "pay", "invoice", "gmv", "billing", "结算", "财务", "支付")):
+    if any(
+        k in hay for k in ("settle", "pay", "invoice", "gmv", "billing", "结算", "财务", "支付")
+    ):
         return "finance"
     if any(k in hay for k in ("customer", "user", "member", "account", "客户", "用户")):
         return "customer"
@@ -189,7 +208,11 @@ def run_document_miner_agent(chunks: list[DocumentChunk]) -> DocExtraction:
             if not m:
                 continue
             col1, col2, col3 = m.group(1).strip(), m.group(2).strip(), m.group(3).strip()
-            if col1.startswith(":---") or col1.startswith("---") or col1 in ("状态码", "代码", "Code", "Value"):
+            if (
+                col1.startswith(":---")
+                or col1.startswith("---")
+                or col1 in ("状态码", "代码", "Code", "Value")
+            ):
                 continue
             if re.match(r"^[0-9A-Za-z_-]{1,24}$", col1):
                 enum_entries[col1] = {"label": col2, "description": col3}
@@ -260,11 +283,23 @@ def run_document_miner_agent(chunks: list[DocumentChunk]) -> DocExtraction:
 
                 # Extract explicitly excluded enum/status values
                 excluded_statuses: list[str] = []
-                for line in ch.content.splitlines():
+                for line in re.split(r"[。；;\n]|(?<=\.)\s+", ch.content):
                     if _EXCLUDED_LINE_RE.search(line):
                         for tok in _UPPER_TOKEN_RE.findall(line):
                             if (
-                                tok not in {"MRR", "ARR", "GMV", "PRD", "USD", "CNY", "SQL", "PII", "VIP", "SLA"}
+                                tok
+                                not in {
+                                    "MRR",
+                                    "ARR",
+                                    "GMV",
+                                    "PRD",
+                                    "USD",
+                                    "CNY",
+                                    "SQL",
+                                    "PII",
+                                    "VIP",
+                                    "SLA",
+                                }
                                 and tok not in excluded_statuses
                             ):
                                 excluded_statuses.append(tok)
@@ -272,7 +307,9 @@ def run_document_miner_agent(chunks: list[DocumentChunk]) -> DocExtraction:
                 # Collect key semantic tokens for cross-matching SQL models & code services
                 key_tokens = {
                     t.lower()
-                    for t in re.findall(r"[A-Za-z][A-Za-z0-9_]{1,24}", f"{clean_title} {ch.heading_path}")
+                    for t in re.findall(
+                        r"[A-Za-z][A-Za-z0-9_]{1,24}", f"{clean_title} {ch.heading_path}"
+                    )
                     if t.lower() not in {"the", "and", "for", "with", "prd", "v2", "section"}
                 }
 
@@ -354,7 +391,10 @@ async def run_multi_agent_synthesis(
         confidence = 0.78
 
         if matched_orm is not None:
-            cls_name = re.sub(r"(Model|Entity|DAO|Record|Schema)$", "", matched_orm.name) or matched_orm.name
+            cls_name = (
+                re.sub(r"(Model|Entity|DAO|Record|Schema)$", "", matched_orm.name)
+                or matched_orm.name
+            )
             confidence += 0.14
             evidences.append(
                 EvidenceAnchor(
@@ -396,7 +436,9 @@ async def run_multi_agent_synthesis(
 
         # Link services referencing this ORM model as supporting architectural evidence
         for svc in services:
-            if matched_orm and matched_orm.name.lower() in (svc.description.lower() + str(svc.metadata_json).lower()):
+            if matched_orm and matched_orm.name.lower() in (
+                svc.description.lower() + str(svc.metadata_json).lower()
+            ):
                 evidences.append(
                     EvidenceAnchor(
                         type="code_ast",
@@ -424,7 +466,9 @@ async def run_multi_agent_synthesis(
                         ref=col.source_anchor,
                         summary=(
                             f"字段 `{tbl.name}.{col.name}` 实测值分布: "
-                            + ", ".join(f"{v['value']}({int(v['ratio']*100)}%)" for v in top_vals[:6])
+                            + ", ".join(
+                                f"{v['value']}({int(v['ratio'] * 100)}%)" for v in top_vals[:6]
+                            )
                         ),
                     )
                 )
@@ -460,12 +504,17 @@ async def run_multi_agent_synthesis(
                 matched_doc_enum: dict[str, Any] | None = None
                 for de in doc_ext.enum_tables:
                     doc_vals = set(de["entries"].keys())
-                    if doc_vals and (len(doc_vals & db_val_set) >= 1 or len(doc_vals & set(code_val_map.keys())) >= 2):
+                    if doc_vals and (
+                        len(doc_vals & db_val_set) >= 1
+                        or len(doc_vals & set(code_val_map.keys())) >= 2
+                    ):
                         matched_doc_enum = de
                         break
 
                 # Conflict Check A: Undocumented DB values not in Code or Doc
-                known_vals = set(code_val_map.keys()) | (set(matched_doc_enum["entries"].keys()) if matched_doc_enum else set())
+                known_vals = set(code_val_map.keys()) | (
+                    set(matched_doc_enum["entries"].keys()) if matched_doc_enum else set()
+                )
                 if known_vals:
                     unknown_db_vals = sorted(db_val_set - known_vals)
                     if unknown_db_vals:
@@ -505,9 +554,18 @@ async def run_multi_agent_synthesis(
                                 severity=ConflictSeverity.HIGH,
                                 description=q_text,
                                 involved_refs=[
-                                    {"kind": "column", "anchor": col.source_anchor, "values": unknown_db_vals},
+                                    {
+                                        "kind": "column",
+                                        "anchor": col.source_anchor,
+                                        "values": unknown_db_vals,
+                                    },
                                     *(
-                                        [{"kind": "code_enum", "anchor": matched_enum.source_anchor}]
+                                        [
+                                            {
+                                                "kind": "code_enum",
+                                                "anchor": matched_enum.source_anchor,
+                                            }
+                                        ]
                                         if matched_enum
                                         else []
                                     ),
@@ -520,7 +578,9 @@ async def run_multi_agent_synthesis(
 
                 # Conflict Check B: Code Enum vs Doc Enum semantic label contradiction
                 if matched_enum is not None and matched_doc_enum is not None:
-                    for shared_val in sorted(set(code_val_map.keys()) & set(matched_doc_enum["entries"].keys())):
+                    for shared_val in sorted(
+                        set(code_val_map.keys()) & set(matched_doc_enum["entries"].keys())
+                    ):
                         code_label = code_val_map[shared_val]["label"].lower()
                         code_meaning = code_val_map[shared_val]["meaning"]
                         doc_label = matched_doc_enum["entries"][shared_val]["label"]
@@ -542,8 +602,16 @@ async def run_multi_agent_synthesis(
                                     severity=ConflictSeverity.HIGH,
                                     description=c_desc,
                                     involved_refs=[
-                                        {"kind": "code_enum", "anchor": matched_enum.source_anchor, "value": code_val_map[shared_val]["label"]},
-                                        {"kind": "doc_table", "anchor": matched_doc_enum["anchor"], "value": doc_label},
+                                        {
+                                            "kind": "code_enum",
+                                            "anchor": matched_enum.source_anchor,
+                                            "value": code_val_map[shared_val]["label"],
+                                        },
+                                        {
+                                            "kind": "doc_table",
+                                            "anchor": matched_doc_enum["anchor"],
+                                            "value": doc_label,
+                                        },
                                     ],
                                     domain_tag=_infer_domain(cls_name, description),
                                     open_question=q_text,
@@ -563,7 +631,7 @@ async def run_multi_agent_synthesis(
                                 )
                             )
 
-            is_pii = any(p in col.name.lower() for p in ("phone", "mobile", "email", "id_card", "ssn", "address"))
+            is_pii = sensitive(col.name)
             prop_specs.append(
                 {
                     "name": col.name,
@@ -594,7 +662,11 @@ async def run_multi_agent_synthesis(
         bucket = (
             TriageBucket.P0_CONFLICT
             if has_conflict_on_class or open_questions
-            else (TriageBucket.P2_BATCH if confidence >= 0.92 and not alternatives else TriageBucket.P1_CORE)
+            else (
+                TriageBucket.P2_BATCH
+                if confidence >= 0.92 and not alternatives
+                else TriageBucket.P1_CORE
+            )
         )
 
         bundle.proposals.append(
@@ -609,7 +681,7 @@ async def run_multi_agent_synthesis(
                     "display_name": display_name,
                     "description": description or rationale,
                     "domain_tag": domain_tag,
-                    "synonyms": list({tbl.name, *( [matched_orm.name] if matched_orm else [] )}),
+                    "synonyms": list({tbl.name, *([matched_orm.name] if matched_orm else [])}),
                     "properties": prop_specs,
                     "groundings": [
                         {
@@ -626,7 +698,10 @@ async def run_multi_agent_synthesis(
                                 {
                                     "asset_id": str(matched_orm.id),
                                     "link_type": "code_orm",
-                                    "mapping_spec": {"model": matched_orm.name, "anchor": matched_orm.source_anchor},
+                                    "mapping_spec": {
+                                        "model": matched_orm.name,
+                                        "anchor": matched_orm.source_anchor,
+                                    },
                                 }
                             ]
                             if matched_orm
@@ -736,18 +811,26 @@ async def run_multi_agent_synthesis(
                     )
                 ],
                 f"通过字段命名与主键匹配发现 `{src_tbl}.{src_col}` 逻辑关联 `{dst_tbl}.{dst_col}`。",
-                open_q=[f"请确认 `{src_tbl}.{src_col} = {dst_tbl}.{dst_col}` 是否为正式业务关联且无孤儿脏数据？"],
+                open_q=[
+                    f"请确认 `{src_tbl}.{src_col} = {dst_tbl}.{dst_col}` 是否为正式业务关联且无孤儿脏数据？"
+                ],
             )
 
     # 3. SQL / dbt Model JOINs & WHERE Filter Business Rules
     for sql_a in sql_models:
-        ref_tables = [t.split(".")[-1].lower() for t in (sql_a.metadata_json.get("referenced_tables") or [])]
+        ref_tables = [
+            t.split(".")[-1].lower() for t in (sql_a.metadata_json.get("referenced_tables") or [])
+        ]
         for join in sql_a.metadata_json.get("joins") or []:
             on_expr = str(join.get("on", ""))
             # Extract table pairs from referenced_tables + join target
             target_raw = str(join.get("target", "")).split()[0].split(".")[-1].lower()
             for candidate_src in ref_tables:
-                if candidate_src != target_raw and candidate_src in table_to_class and target_raw in table_to_class:
+                if (
+                    candidate_src != target_raw
+                    and candidate_src in table_to_class
+                    and target_raw in table_to_class
+                ):
                     dst_cls = table_to_class[target_raw]
                     _add_relation(
                         candidate_src,
@@ -779,7 +862,9 @@ async def run_multi_agent_synthesis(
                             "rule_type": RuleType.FILTER.value,
                             "description": f"来自 SQL 模型 `{sql_a.name}` 的默认有效数据过滤规则",
                             "expression": w_clause,
-                            "target_class_name": table_to_class.get(ref_tables[0]) if ref_tables else None,
+                            "target_class_name": table_to_class.get(ref_tables[0])
+                            if ref_tables
+                            else None,
                         },
                         dossier=DecisionDossier(
                             rationale=f"生产数仓模型 `{sql_a.name}` 在 WHERE 子句中强制过滤 `{w_clause}`，建议沉淀为默认查询业务规则避免统计脏数据。",
@@ -852,8 +937,12 @@ async def run_multi_agent_synthesis(
                     {
                         "name": str(p_def["name"]),
                         "xsd_type": sql_type_to_xsd(str(p_def.get("type", "string"))),
-                        "description": str(p_def.get("description") or f"API field `{p_def['name']}`"),
-                        "enum_values": {str(v): {"label": str(v)} for v in (p_def.get("enum") or [])},
+                        "description": str(
+                            p_def.get("description") or f"API field `{p_def['name']}`"
+                        ),
+                        "enum_values": {
+                            str(v): {"label": str(v)} for v in (p_def.get("enum") or [])
+                        },
                         "is_required": bool(p_def.get("required", False)),
                         "is_pii": False,
                     }
@@ -870,7 +959,8 @@ async def run_multi_agent_synthesis(
                     "iri": f"{base_iri}{cls_name}",
                     "name": cls_name,
                     "display_name": f"{cls_name} (REST API)",
-                    "description": ep.description or f"Federated REST API entity served by GET {path_str}",
+                    "description": ep.description
+                    or f"Federated REST API entity served by GET {path_str}",
                     "domain_tag": domain_tag,
                     "synonyms": [ep.name, path_str],
                     "properties": prop_specs,
@@ -914,7 +1004,9 @@ async def run_multi_agent_synthesis(
         prop_specs = [
             {
                 "name": str(k),
-                "xsd_type": sql_type_to_xsd(str(v.get("type", "string"))) if isinstance(v, dict) else "xsd:string",
+                "xsd_type": sql_type_to_xsd(str(v.get("type", "string")))
+                if isinstance(v, dict)
+                else "xsd:string",
                 "description": str(v.get("description", "")) if isinstance(v, dict) else "",
                 "enum_values": {},
                 "is_required": False,
@@ -976,7 +1068,9 @@ async def run_multi_agent_synthesis(
 
     col_names_by_table: dict[str, set[str]] = {}
     for tbl_short, tbl_asset in table_by_short.items():
-        col_names_by_table[tbl_short] = {c.name.lower() for c in columns_by_parent.get(tbl_asset.id, [])}
+        col_names_by_table[tbl_short] = {
+            c.name.lower() for c in columns_by_parent.get(tbl_asset.id, [])
+        }
 
     # Detect Code vs. PRD Metric Definition Conflicts first so mined metrics can reference them
     metric_conflict_notes: dict[str, list[str]] = {}
@@ -1024,7 +1118,11 @@ async def run_multi_agent_synthesis(
                         severity=ConflictSeverity.HIGH,
                         description=conflict_desc,
                         involved_refs=[
-                            {"source": "docs", "ref": sec["anchor"], "excluded_statuses": offending},
+                            {
+                                "source": "docs",
+                                "ref": sec["anchor"],
+                                "excluded_statuses": offending,
+                            },
                             {"source": "code", "ref": svc.source_anchor, "service": svc.name},
                         ],
                         domain_tag=_infer_domain(sec["title"], sec["content"]),
@@ -1054,7 +1152,8 @@ async def run_multi_agent_synthesis(
         alias_tokens = {
             t.lower()
             for t in re.split(r"[_\-\s]+", metric_alias)
-            if len(t) >= 3 and t.lower() not in {"usd", "cny", "cnt", "count", "sum", "avg", "total", "net"}
+            if len(t) >= 3
+            and t.lower() not in {"usd", "cny", "cnt", "count", "sum", "avg", "total", "net"}
         }
         best: dict[str, Any] | None = None
         best_score = 0
@@ -1112,13 +1211,19 @@ async def run_multi_agent_synthesis(
                     alias_name = f"{sql_a.name}_metric"
                 metric_candidates.append((alias_name.lower(), proj.copy(), True))
 
-        if not metric_candidates:
-            # Fallback for non-aggregated analytical marts (e.g. mart_daily_gmv.sql): wrap monetary projection in ROUND(SUM(...), 2)
+        # A detail join can repeat the parent amount. Never infer an additive metric from a joined projection.
+        if not metric_candidates and not parsed.args.get("joins") and not parsed.args.get("group"):
             for proj in parsed.expressions:
                 alias_name = (proj.alias or "").lower()
-                if any(k in alias_name for k in ("gmv", "mrr", "arr", "revenue", "amount", "sales")):
+                if any(
+                    k in alias_name for k in ("gmv", "mrr", "arr", "revenue", "amount", "sales")
+                ):
                     inner = proj.this.copy() if isinstance(proj, sql_exp.Alias) else proj.copy()
-                    target_alias = f"net_{sql_a.name.replace('mart_', '').replace('daily_', '')}" if "gmv" in sql_a.name.lower() else f"total_{alias_name}"
+                    target_alias = (
+                        f"net_{sql_a.name.replace('mart_', '').replace('daily_', '')}"
+                        if "gmv" in sql_a.name.lower()
+                        else f"total_{alias_name}"
+                    )
                     wrapped = sql_exp.alias_(
                         sql_exp.func("ROUND", sql_exp.Sum(this=inner), sql_exp.Literal.number(2)),
                         target_alias,
@@ -1152,13 +1257,9 @@ async def run_multi_agent_synthesis(
             # Align official PRD WHERE filters if missing from SQL model
             applied_prd_filters: list[str] = []
             if prd_sec is not None:
-                where_node = scalar_select.args.get("where")
-                existing_where_low = where_node.sql().lower() if where_node is not None else ""
                 for flt in prd_sec.get("filters") or []:
                     col_name = flt["column"]
-                    rhs_low = flt["rhs"].lower()
-                    if col_name in existing_where_low and rhs_low in existing_where_low:
-                        continue
+
                     # Find which referenced table owns this column so we qualify cleanly
                     owner_alias: str | None = None
                     for t_short in ref_tables_in_sql:
@@ -1167,12 +1268,25 @@ async def run_multi_agent_synthesis(
                             break
                     if owner_alias is None:
                         continue
-                    qualified_filter = f"{owner_alias}.{flt['raw']}" if len(ref_tables_in_sql) > 1 or owner_alias != ref_tables_in_sql[0] else flt["raw"]
+                    qualified_filter = (
+                        f"{owner_alias}.{flt['raw']}"
+                        if len(ref_tables_in_sql) > 1 or owner_alias != ref_tables_in_sql[0]
+                        else flt["raw"]
+                    )
                     try:
-                        scalar_select = scalar_select.where(qualified_filter)
+                        # A wider IN or OR predicate is not proof that the approved restriction applies.
+                        where = scalar_select.args.get("where")
+                        predicate = sqlglot.parse_one(qualified_filter)
+                        if where and predicate in list(
+                            where.this.flatten()
+                            if isinstance(where.this, sql_exp.And)
+                            else [where.this]
+                        ):
+                            continue
+                        scalar_select = scalar_select.where(predicate)
                         applied_prd_filters.append(qualified_filter)
-                    except Exception:
-                        pass
+                    except Exception as exc:
+                        raise ValueError("文档筛选条件无法验证，请核对口径") from exc
 
             final_sql = scalar_select.sql()
             verdict = validate_sql_firewall(final_sql, max_rows=50)
@@ -1218,13 +1332,21 @@ async def run_multi_agent_synthesis(
             elif "gmv" in metric_name:
                 synonyms.extend(["有效GMV", "净GMV", "成交总额"])
 
-            unit = (prd_sec["unit"] if prd_sec and prd_sec.get("unit") else "") or _infer_unit(f"{metric_name} {sql_a.name}")
-            time_grain = (prd_sec["time_grain"] if prd_sec and prd_sec.get("time_grain") else "") or _infer_time_grain(f"{metric_name} {sql_a.name}")
+            unit = (prd_sec["unit"] if prd_sec and prd_sec.get("unit") else "") or _infer_unit(
+                f"{metric_name} {sql_a.name}"
+            )
+            time_grain = (
+                prd_sec["time_grain"] if prd_sec and prd_sec.get("time_grain") else ""
+            ) or _infer_time_grain(f"{metric_name} {sql_a.name}")
             display_name = prd_sec["title"] if prd_sec else metric_name
             desc = (
                 f"Agent 自动挖掘自 SQL 模型 `{sql_a.name}`"
                 + (f" 并对齐 PRD《{prd_sec['title']}》官方口径" if prd_sec else "")
-                + (f"（已补全过滤条件 `{' AND '.join(applied_prd_filters)}`）" if applied_prd_filters else "")
+                + (
+                    f"（已补全过滤条件 `{' AND '.join(applied_prd_filters)}`）"
+                    if applied_prd_filters
+                    else ""
+                )
                 + f"；依赖本体类：{', '.join(dependent_classes) or '物理表'}。"
             )
 
@@ -1257,7 +1379,9 @@ async def run_multi_agent_synthesis(
                     )
                 )
 
-            open_qs: list[str] = list(metric_conflict_notes.get(prd_sec["anchor"], [])) if prd_sec else []
+            open_qs: list[str] = (
+                list(metric_conflict_notes.get(prd_sec["anchor"], [])) if prd_sec else []
+            )
             has_conflict = bool(open_qs)
             conf = 0.78 if has_conflict else (0.91 if prd_sec else 0.85)
             bucket = TriageBucket.P1_CORE
@@ -1298,14 +1422,18 @@ async def run_multi_agent_synthesis(
     llm = get_llm_client()
     if llm.is_configured and bundle.proposals:
         class_summaries = [
-            {"name": p.payload["name"], "table": p.payload.get("synonyms"), "desc": p.payload.get("description", "")[:120]}
+            {
+                "name": p.payload["name"],
+                "table": p.payload.get("synonyms"),
+                "desc": p.payload.get("description", "")[:120],
+            }
             for p in bundle.proposals
             if p.entity_kind == "class"
         ]
         enriched = await llm.chat_json(
             system_prompt=(
                 "You are an enterprise ontology architect. Given candidate mined classes, "
-                "return JSON {\"classes\": {\"<Name>\": {\"display_name\": \"...\", \"description\": \"...\", \"domain_tag\": \"...\"}}} "
+                'return JSON {"classes": {"<Name>": {"display_name": "...", "description": "...", "domain_tag": "..."}}} '
                 "keeping exact class keys. Respond concisely in the user's domain language."
             ),
             user_prompt=f"User prompt: {user_prompt or 'Build clean B2B domain ontology'}\nCandidates: {class_summaries}",

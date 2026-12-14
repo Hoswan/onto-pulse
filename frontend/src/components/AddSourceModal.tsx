@@ -12,7 +12,7 @@ interface Props {
 const SOURCE_KINDS: Array<{ kind: DataSource["kind"]; label: string; hint: string }> = [
   { kind: "postgres", label: "PostgreSQL", hint: "只读 Schema 采集与联邦直连查询" },
   { kind: "mysql", label: "MySQL / MariaDB", hint: "只读 Schema 采集与联邦直连查询" },
-  { kind: "duckdb", label: "DuckDB / Parquet / CSV", hint: "零拷贝分析湖仓文件或本地库" },
+  { kind: "duckdb", label: "DuckDB / Parquet / CSV", hint: "直接读取湖仓文件或本地库" },
   { kind: "sqlite", label: "SQLite", hint: "本地 SQLite 文件" },
   { kind: "codebase", label: "代码库 (Git / 本地)", hint: "AST 与 SQLGlot 挖掘 ORM、枚举和血缘" },
   { kind: "documents", label: "业务文档 (上传 / 目录)", hint: "支持 PDF、DOCX、Markdown、TXT" },
@@ -21,6 +21,7 @@ const SOURCE_KINDS: Array<{ kind: DataSource["kind"]; label: string; hint: strin
 ];
 
 export function AddSourceModal({ namespaceSlug, onClose, onCreated }: Props) {
+  const [minimal,setMinimal]=useState(false);
   const [kind, setKind] = useState<DataSource["kind"]>("postgres");
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
@@ -120,6 +121,7 @@ export function AddSourceModal({ namespaceSlug, onClose, onCreated }: Props) {
           kind,
           description,
           config: buildConfig(),
+          scope_filter: minimal?{profile_values:"none",index_content:false}:{},
         });
         await api.scanSource(namespaceSlug, created.id);
       }
@@ -142,7 +144,7 @@ export function AddSourceModal({ namespaceSlug, onClose, onCreated }: Props) {
         <div className="modal-header">
           <div>
             <h2 style={{ fontSize: 16 }}>添加数据源</h2>
-            <p className="card-desc">直连只读、不搬运数据，仅采集结构元数据并按需执行联邦查询</p>
+            <p className="card-desc">业务记录按需读取。默认保存结构、统计、部分枚举值及文档与代码索引。</p>
           </div>
           <button type="button" className="btn btn-ghost btn-icon" onClick={onClose} aria-label="关闭">
             <X size={16} strokeWidth={1.5} />
@@ -394,6 +396,7 @@ export function AddSourceModal({ namespaceSlug, onClose, onCreated }: Props) {
             </div>
           )}
 
+          {kind==="documents"&&docMode==="upload"?<p>上传的文件及正文索引会保存在服务端。</p>:<label className="field-label"><input type="checkbox" checked={minimal} onChange={e=>setMinimal(e.target.checked)} /> 仅保留结构和统计数量，关闭枚举值及正文索引。部分规则将无法自动发现。</label>}
           {testResult && (
             <div
               style={{

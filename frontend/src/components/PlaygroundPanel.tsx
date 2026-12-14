@@ -26,6 +26,7 @@ interface DynamicPreset {
 
 const ROUTE_LABEL: Record<string, string> = {
   tier1_governed_metric: "治理指标直算",
+  tier2_recipe: "跨源计算方案",
   tier2_ontology_sql: "本体联邦 SQL",
   tier2_federated_api: "联邦 API 直连",
   tier2_federated_mcp: "外部 MCP 直连",

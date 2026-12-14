@@ -158,6 +158,7 @@ class JobStatus(StrEnum):
 
 
 class PersonaRole(StrEnum):
+    RUNTIME = "runtime"
     ADMIN = "admin"
     DATA_ENGINEER = "data_engineer"
     STEWARD = "steward"

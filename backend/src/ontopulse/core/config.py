@@ -32,6 +32,7 @@ class Settings(BaseSettings):
     encryption_key: str = ""
     # Optional control-plane auth token (when non-empty, requires X-Admin-Token or Bearer token)
     admin_token: str = ""
+    require_business_checks: bool = False
     redact_pii_for_llm: bool = True
 
     # Persistent local cache directory (for shallow Git repo clones & uploaded docs)

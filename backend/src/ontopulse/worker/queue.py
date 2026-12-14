@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from sqlalchemy import select
@@ -33,19 +33,34 @@ async def enqueue_job(
     return job
 
 
-async def claim_next_job(session: AsyncSession, worker_id: str) -> BackgroundJob | None:
+async def claim_next_job(
+    session: AsyncSession, worker_id: str, job_id: uuid.UUID | None = None
+) -> BackgroundJob | None:
     """Atomically claim the oldest queued job using FOR UPDATE SKIP LOCKED."""
     stmt = (
         select(BackgroundJob)
-        .where(BackgroundJob.status == JobStatus.QUEUED)
+        .where(
+            (BackgroundJob.status == JobStatus.QUEUED)
+            | (
+                (BackgroundJob.status == JobStatus.RUNNING)
+                & (BackgroundJob.locked_at < datetime.now(UTC) - timedelta(minutes=15))
+            )
+        )
         .order_by(BackgroundJob.created_at.asc())
         .with_for_update(skip_locked=True)
         .limit(1)
     )
+    if job_id is not None:
+        stmt = stmt.where(BackgroundJob.id == job_id)
     job = await session.scalar(stmt)
     if job is None:
         return None
 
+    if job.attempts >= job.max_attempts:
+        job.status = JobStatus.FAILED
+        job.error_message = "任务租约过期，超过最大重试次数"
+        await session.flush()
+        return None
     job.status = JobStatus.RUNNING
     job.progress_stage = "starting"
     job.progress_pct = 5

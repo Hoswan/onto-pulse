@@ -1,0 +1,46 @@
+name: verify
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:pg17
+        env:
+          POSTGRES_USER: ontopulse
+          POSTGRES_PASSWORD: ontopulse
+          POSTGRES_DB: ontopulse
+        ports: ['5432:5432']
+        options: --health-cmd "pg_isready -U ontopulse" --health-interval 5s --health-timeout 5s --health-retries 12
+    env:
+      ONTOPULSE_ENV: test
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uv sync --frozen --all-extras --python 3.12
+      - run: PGPASSWORD=ontopulse psql -U ontopulse -h 127.0.0.1 -d ontopulse -v ON_ERROR_STOP=1 -f ../docker/init-postgres.sql
+      - run: uv run --no-sync alembic upgrade head
+      - run: uv run --no-sync alembic check
+      - run: uv run --no-sync ruff check src tests ../examples/cold_chain --config pyproject.toml
+      - run: uv run --no-sync pyright src
+      - run: uv run --no-sync pytest -q
+  studio:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build

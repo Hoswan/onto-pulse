@@ -114,3 +114,69 @@ async def pulse_living_graph(
     """Execute Keep-Data-In-Place read-only federated probes to populate live metric values and class row counts."""
     ns = await get_namespace_or_404(session, slug)
     return await build_living_graph(session, ns.id, run_pulse=True)
+
+
+@router.get("/{ontology_slug}/versions")
+async def versions(
+    slug: str, ontology_slug: str, session: AsyncSession = Depends(get_db_session)
+) -> list[dict[str, Any]]:
+    from ontopulse.models.orm import OntologyRevision
+
+    onto = await _get_ontology_or_404(session, slug, ontology_slug)
+    rows = (
+        await session.execute(
+            select(OntologyRevision.version, OntologyRevision.title, OntologyRevision.created_at)
+            .where(OntologyRevision.ontology_id == onto.id)
+            .order_by(OntologyRevision.version.desc())
+        )
+    ).all()
+    return [{"version": v, "title": t, "created_at": ts.isoformat()} for v, t, ts in rows]
+
+
+@router.post("/{ontology_slug}/versions/{version}/restore")
+async def restore_revision(
+    slug: str,
+    ontology_slug: str,
+    version: int,
+    expected_version: int,
+    session: AsyncSession = Depends(get_db_session),
+) -> dict[str, Any]:
+    from ontopulse.curation.revisions import restore, snapshot
+    from ontopulse.evaluation.evaluator import run_evaluation_suite
+    from ontopulse.models.orm import Namespace
+
+    onto = await _get_ontology_or_404(session, slug, ontology_slug)
+    await session.get(Namespace, onto.namespace_id, with_for_update=True)
+    await session.refresh(onto, with_for_update=True)
+    if onto.version != expected_version:
+        raise HTTPException(409, "线上版本已变化，请刷新")
+    await restore(session, onto, version)
+    onto.version += 1
+    await session.flush()
+    report = await export_ontology_w3c(session, onto.id)
+    run = await run_evaluation_suite(session, onto.namespace_id, auto_generate_if_empty=False)
+    from ontopulse.core.config import get_settings
+    from ontopulse.curation.publisher import _metrics
+    from ontopulse.models.orm import ExecutionRecipe
+    from ontopulse.retrieval.plans import verify_plan
+
+    if get_settings().require_business_checks and not any(
+        a["type"] in {"value_equals", "ids_equal", "row_count"}
+        for r in run.results_json
+        for a in r["assertions"]
+    ):
+        raise HTTPException(409, "恢复需要精确业务样本")
+    if any(not result["ok"] for result in (await _metrics(session, onto)).values()):
+        raise HTTPException(409, "历史指标已不可用")
+    for plan in (
+        await session.scalars(
+            select(ExecutionRecipe).where(
+                ExecutionRecipe.ontology_id == onto.id, ExecutionRecipe.trust_status == "verified"
+            )
+        )
+    ).all():
+        await verify_plan(session, plan)
+    if not report.validation.valid or run.total_scenarios != run.passed_scenarios:
+        raise HTTPException(409, "历史版本未通过当前验证，已取消恢复")
+    await snapshot(session, onto, f"恢复至 v{version}")
+    return {"restored": version, "published_version": onto.version}

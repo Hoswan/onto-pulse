@@ -28,6 +28,15 @@ from ontopulse.core.logging import configure_logging
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+    from ontopulse.core.config import get_settings
+
+    s = get_settings()
+    if s.env == "production" and (
+        not s.admin_token.strip()
+        or len(s.secret_key) < 32
+        or s.secret_key.startswith(("dev-secret", "change-me"))
+    ):
+        raise RuntimeError("生产模式需设置独立的 ONTOPULSE_ADMIN_TOKEN 和 ONTOPULSE_SECRET_KEY")
     configure_logging()
     yield
     await dispose_engine()
@@ -47,7 +56,7 @@ def create_app() -> FastAPI:
     app.add_middleware(OptionalAdminTokenMiddleware)
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=["*"],
+        allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],

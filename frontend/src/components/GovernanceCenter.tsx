@@ -31,6 +31,7 @@ export type GovernanceSection = "ontologies" | "metrics" | "serving" | "eval" | 
 
 const EVAL_ROUTE_LABEL: Record<string, string> = {
   tier1_governed_metric: "治理指标直算",
+  tier2_recipe: "跨源计算方案",
   tier2_ontology_sql: "本体联邦 SQL",
   tier2_federated_api: "联邦 API 直连",
   tier2_federated_mcp: "外部 MCP 直连",
@@ -178,6 +179,8 @@ export function GovernanceCenter({
   } | null>(null);
 
   // Local Agent Runtime & Tasks state (Multica-style)
+  const [daemonKey,setDaemonKey]=useState("");
+  useEffect(()=>setDaemonKey(""),[namespaceSlug]);
   const [runtimes, setRuntimes] = useState<AgentRuntimeInfo[]>([]);
   const [agentTasks, setAgentTasks] = useState<AgentTaskInfo[]>([]);
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
@@ -189,6 +192,7 @@ export function GovernanceCenter({
   const [scName, setScName] = useState("");
   const [scQuestion, setScQuestion] = useState("");
   const [scExpectedTier, setScExpectedTier] = useState("");
+  const [scField,setScField]=useState("");
   const [scAssertType, setScAssertType] = useState("has_data");
   const [scAssertVal, setScAssertVal] = useState("true");
 
@@ -267,7 +271,7 @@ export function GovernanceCenter({
   const onlineRuntimes = runtimes.filter((r) => r.status === "online" || r.status === "busy");
 
   const cliSetupCommand = hasRealKey
-    ? `ontopulse setup --url "${window.location.origin}" --workspace "${namespaceSlug}" --grant-key "${latestApiKey}"`
+    ? `ontopulse setup --url "${window.location.origin}" --workspace "${namespaceSlug}" --key-stdin`
     : `ontopulse setup --url "${window.location.origin}" --workspace "${namespaceSlug}"`;
 
   const clientSnippets: Record<
@@ -1442,6 +1446,7 @@ export function GovernanceCenter({
                         >
                           <option value="">不限定</option>
                           <option value="tier1_governed_metric">治理指标直算</option>
+                          <option value="tier2_recipe">跨源计算方案</option>
                           <option value="tier2_ontology_sql">本体联邦 SQL</option>
                           <option value="tier3_agentic_graphrag">图谱与文档检索</option>
                         </select>
@@ -1459,6 +1464,9 @@ export function GovernanceCenter({
                             else if (scAssertVal === "true") setScAssertVal("");
                           }}
                         >
+                          <option value="value_equals">数值相等</option>
+                          <option value="ids_equal">编号名单一致</option>
+                          <option value="row_count">返回行数</option>
                           <option value="has_data">返回非空数据</option>
                           <option value="contains">回答包含关键词</option>
                           <option value="cites_anchor">引用指定锚点</option>
@@ -1466,7 +1474,9 @@ export function GovernanceCenter({
                         </select>
                       </div>
                       <div className="field">
-                        <label className="field-label">断言目标值</label>
+                        {["value_equals","ids_equal"].includes(scAssertType)&&
+                          <input className="input" placeholder="结果字段，如 amount 或 ids" value={scField} onChange={e=>setScField(e.target.value)}/>}
+                        <label className="field-label">目标值{scAssertType==="ids_equal"&&"（编号用逗号分隔）"}</label>
                         <input
                           className="input mono"
                           placeholder={scAssertType === "has_data" ? "true" : "例如 t_sub_contract 或 16500"}
@@ -1481,14 +1491,16 @@ export function GovernanceCenter({
                         onClick={async () => {
                           setBusy(true);
                           try {
+                            const expected=scAssertVal.trim();
+                            if(!expected||(["value_equals","ids_equal"].includes(scAssertType)&&!scField.trim()))throw new Error("请补全结果字段或目标值");
+                            const numeric=["value_equals","row_count"].includes(scAssertType);
+                            if(numeric&&!Number.isFinite(Number(expected)))throw new Error("请填写有效数值");
+                            const value=scAssertType==="ids_equal"?expected.split(/[,，]/).map(x=>x.trim()).map(x=>/^(0|[1-9][0-9]*)$/.test(x)&&Number.isSafeInteger(Number(x))?Number(x):x):numeric?Number(expected):expected;
                             await api.createEvalScenario(namespaceSlug, {
                               name: scName.trim(),
                               question: scQuestion.trim(),
                               expected_tier: scExpectedTier || null,
-                              assertions:
-                                scAssertType === "has_data" || scAssertVal.trim()
-                                  ? [{ type: scAssertType, value: scAssertVal.trim() || "true" }]
-                                  : [],
+                              assertions:[{type:scAssertType,value,field:scField.trim()||undefined}],
                             });
                             setScName("");
                             setScQuestion("");
@@ -1497,8 +1509,9 @@ export function GovernanceCenter({
                             setScAssertVal("true");
                             setShowNewScenarioForm(false);
                             await loadGovernance();
+                            setScField("");
                             onBanner("评测场景已保存。");
-                          } finally {
+                          } catch(e){onBanner(String(e))} finally {
                             setBusy(false);
                           }
                         }}
@@ -1566,7 +1579,7 @@ export function GovernanceCenter({
                                     }}
                                   >
                                     {ASSERTION_TYPE_LABEL[a.type] || a.type}
-                                    {a.type !== "has_data" && a.value ? `: ${a.value}` : ""}
+                                    {a.type !== "has_data" && a.value != null ? ` · ${a.field ? a.field + " = " : ""}${String(a.value)}` : ""}
                                   </span>
                                 ))}
                               </div>
@@ -1604,7 +1617,7 @@ export function GovernanceCenter({
                   <div className="card-header">
                     <div>
                       <h2 className="card-title">
-                        逐场景执行与断言明细
+                        {selectedRun.is_preview ? "候选试算" : "线上评测"} · 场景与断言明细
                         <span
                           className="tabular"
                           style={{ fontWeight: 400, fontSize: 12.5, color: "var(--ink-muted)", marginLeft: 8 }}
@@ -1620,7 +1633,7 @@ export function GovernanceCenter({
                       className={`tag mono tabular ${
                         selectedRun.total_scenarios === 0
                           ? "tag-warning"
-                          : selectedRun.score >= 0.8
+                          : selectedRun.passed_scenarios === selectedRun.total_scenarios
                           ? "tag-positive"
                           : selectedRun.score >= 0.5
                           ? "tag-warning"
@@ -1773,7 +1786,7 @@ export function GovernanceCenter({
                             }}
                           >
                             <td className="tabular" style={{ color: "var(--ink-secondary)" }}>
-                              {new Date(r.created_at).toLocaleString()}
+                              {r.is_preview ? "候选试算" : "线上评测"} · {new Date(r.created_at).toLocaleString()}
                             </td>
                             <td className="mono tabular">
                               {r.passed_scenarios} / {r.total_scenarios}
@@ -1787,7 +1800,7 @@ export function GovernanceCenter({
                               ) : (
                                 <span
                                   className={`tag mono tabular ${
-                                    r.score >= 0.8
+                                    r.passed_scenarios === r.total_scenarios
                                       ? "tag-positive"
                                       : r.score >= 0.5
                                       ? "tag-warning"
@@ -1818,7 +1831,7 @@ export function GovernanceCenter({
             5. Agent Runtime (Multica-style Local Agent Runtime + Optional LLM Fallback)
             ============================================================ */}
         {section === "settings" && (() => {
-          const daemonSetupSnippet = `ontopulse setup --url "${window.location.origin}" --workspace "${namespaceSlug}"\nontopulse skill install --target all\nontopulse daemon start`;
+          const daemonSetupSnippet = `ontopulse --profile agent setup --url "${window.location.origin}" --workspace "${namespaceSlug}" --key-stdin\nontopulse --profile agent daemon start`;
           const selectedTask =
             agentTasks.find((t) => t.id === selectedTaskId) || agentTasks[0] || null;
           return (
@@ -1827,7 +1840,7 @@ export function GovernanceCenter({
                 <div>
                   <h1 className="page-title">Agent Runtime</h1>
                   <p className="page-subtitle">
-                    复用你本机已有的 Claude Code、Codex、Antigravity 或 Cursor 执行本体挖掘、漂移修复与评测诊断；代码与密钥始终保留在本地，无需在服务端重复维护模型 Key
+                    复用你本机已有的 Claude Code、Codex、Antigravity 或 Cursor 执行本体挖掘、漂移修复与评测诊断；请在专用目录启动，模型提供方可能接收任务上下文和查询结果
                   </p>
                 </div>
                 <div style={{ display: "flex", gap: 8, alignItems: "center", flexShrink: 0 }}>
@@ -1880,7 +1893,7 @@ export function GovernanceCenter({
                       fontSize: 13,
                     }}
                   >
-                    尚未检测到在线的本机 Agent Runtime。在你的开发机终端执行下方 3 行命令即可挂载 Claude Code / Codex / Antigravity / Cursor。
+                    尚未检测到在线的本机 Agent Runtime。请先在下方生成专用密钥并按提示连接。
                   </div>
                 ) : (
                   <table className="table-clean">
@@ -2009,7 +2022,7 @@ export function GovernanceCenter({
                   <div>
                     <h2 className="card-title">快速挂载本机 Coding Agent</h2>
                     <p className="card-desc">
-                      在装有 Claude Code、Codex、Antigravity、Cursor 或 OpenCode 的开发机上运行以下命令，即可零配置加入当前工作空间
+                      在专用工作目录执行第一行，按提示输入运行端密钥，再执行第二行。请勿把密钥写入命令历史。
                     </p>
                   </div>
                   <button
@@ -2022,6 +2035,13 @@ export function GovernanceCenter({
                     <Copy size={13} strokeWidth={1.5} /> 一键复制
                   </button>
                 </div>
+                <button className="btn btn-secondary" disabled={busy||!!daemonKey} onClick={async()=>{
+                  try {
+                    const result=await api.createGrant(namespaceSlug,{role:"runtime",name:"运行端-"+Date.now(),table_allowlist:[],column_denylist:[],doc_acl_tags:[]});
+                    setDaemonKey(String(result.api_key));
+                  }catch(e){onBanner(String(e))}
+                }}>生成运行端密钥</button>
+                {daemonKey&&<button className="btn" onClick={async()=>{await navigator.clipboard.writeText(daemonKey);setDaemonKey("");onBanner("已复制，请在终端密钥提示处粘贴。")}}>复制一次并隐藏</button>}
                 <pre className="code-block">{daemonSetupSnippet}</pre>
                 <div
                   style={{

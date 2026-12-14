@@ -166,7 +166,9 @@ async def search_ontology(
     scored: list[tuple[float, OntologyClass]] = []
     for cls in classes:
         identity_text = " ".join([cls.name, cls.display_name, *(cls.synonyms or [])])
-        body_text = " ".join([cls.description, cls.domain_tag, " ".join(p.name for p in cls.properties)])
+        body_text = " ".join(
+            [cls.description, cls.domain_tag, " ".join(p.name for p in cls.properties)]
+        )
         hay = f"{identity_text} {body_text}".lower()
         score = 0.0
         if q_low and (q_low in hay or (cls.name.lower() and cls.name.lower() in q_low)):
@@ -175,11 +177,18 @@ async def search_ontology(
             id_tokens = _tokenize(identity_text)
             body_tokens = _tokenize(body_text)
             # Strong boost for matching entity name / display_name / synonyms
-            id_specific_hits = len(q_specific & id_tokens) if q_specific else len(q_tokens & id_tokens)
+            id_specific_hits = (
+                len(q_specific & id_tokens) if q_specific else len(q_tokens & id_tokens)
+            )
             id_generic_hits = len((q_tokens - q_specific) & id_tokens)
             body_specific_hits = len(q_specific & body_tokens) if q_specific else 0
             body_generic_hits = len((q_tokens - q_specific) & body_tokens)
-            score += id_specific_hits * 2.5 + id_generic_hits * 0.4 + body_specific_hits * 1.0 + body_generic_hits * 0.2
+            score += (
+                id_specific_hits * 2.5
+                + id_generic_hits * 0.4
+                + body_specific_hits * 1.0
+                + body_generic_hits * 0.2
+            )
         if query_vec is not None and cls.embedding is not None:
             sim = _cosine_sim(query_vec, cls.embedding)
             if sim > 0.35:
@@ -224,13 +233,19 @@ async def search_ontology(
         assets_map = (
             {
                 a.id: a
-                for a in (await session.scalars(select(PhysicalAsset).where(PhysicalAsset.id.in_(asset_ids)))).all()
+                for a in (
+                    await session.scalars(
+                        select(PhysicalAsset).where(PhysicalAsset.id.in_(asset_ids))
+                    )
+                ).all()
             }
             if asset_ids
             else {}
         )
         for g in g_rows:
             a = assets_map.get(g.asset_id)
+            if not a or not a.is_active or a.namespace_id != namespace_id:
+                continue
             groundings_by_cls.setdefault(g.target_id, []).append(
                 {
                     "link_type": g.link_type,
@@ -252,7 +267,7 @@ async def search_ontology(
                 "iri": c.iri,
                 "domain_tag": c.domain_tag,
                 "description": c.description,
-                "is_mapped": c.is_mapped,
+                "is_mapped": c.is_mapped and bool(groundings_by_cls.get(c.id)),
                 "human_pinned": c.human_pinned,
                 "synonyms": c.synonyms,
                 "properties": [
@@ -386,6 +401,11 @@ async def agentic_retrieve(
     from ontopulse.models.orm import DataSource
 
     t0 = time.monotonic()
+    from ontopulse.retrieval.plans import answer_plan
+
+    plan = await answer_plan(session, namespace_id, question, grant)
+    if plan is not None:
+        return plan
     q_low = question.lower().strip()
     q_tokens = _tokenize(question)
     q_specific = q_tokens - _GENERIC_QUERY_STOPWORDS
@@ -428,7 +448,9 @@ async def agentic_retrieve(
         if overlap >= 2 and coverage >= 0.4 and overlap > best_metric_score:
             best_metric_score = float(overlap)
             matched_metric = m
-            matched_reason = f"语义词重叠命中指标「{m.name}」（{', '.join(sorted(overlap_tokens))}）"
+            matched_reason = (
+                f"语义词重叠命中指标「{m.name}」（{', '.join(sorted(overlap_tokens))}）"
+            )
 
     if matched_metric is not None:
         trace.append(
@@ -518,10 +540,27 @@ async def agentic_retrieve(
                 "llm_configured": llm_configured,
                 "latency_ms": int((time.monotonic() - t0) * 1000),
                 "blocked_by_firewall": True,
+                "incomplete": True,
+                "ok": False,
                 "trace": trace,
                 "answer": f"权限拦截：无法执行治理指标 `{matched_metric.name}` — {exec_res['error']}",
-                "citations": [{"type": "governed_metric", "ref": f"metric:{matched_metric.name}", "summary": exec_res["error"]}],
+                "citations": [
+                    {
+                        "type": "governed_metric",
+                        "ref": f"metric:{matched_metric.name}",
+                        "summary": exec_res["error"],
+                    }
+                ],
             }
+        return {
+            "tier": "tier1_governed_metric",
+            "ok": False,
+            "incomplete": True,
+            "data": [],
+            "answer": "指标来源不可用，请检查连接或重新扫描。",
+            "citations": [],
+            "trace": trace,
+        }
     else:
         trace.append(
             {
@@ -538,7 +577,8 @@ async def agentic_retrieve(
     # =========================================================================
     q_ascii_words = {w.lower() for w in _ASCII_TOKEN_RE.findall(question)}
     wants_structured_agg = any(
-        k in q_low for k in ("多少", "总数", "数量", "统计", "分布", "列出", "明细", "哪些", "查询", "获取")
+        k in q_low
+        for k in ("多少", "总数", "数量", "统计", "分布", "列出", "明细", "哪些", "查询", "获取")
     ) or bool(q_ascii_words & {"count", "sum", "total", "list", "get"})
     t_search = time.monotonic()
     search_res = await search_ontology(session, namespace_id, question, limit=5)
@@ -563,18 +603,44 @@ async def agentic_retrieve(
 
         # 2A. Federated REST API Dispatch (Keep Data In Place)
         api_grounding = next(
-            (g for g in top_entity["groundings"] if g["link_type"] == GroundingLinkType.API_ENDPOINT),
+            (
+                g
+                for g in top_entity["groundings"]
+                if g["link_type"] == GroundingLinkType.API_ENDPOINT
+            ),
             None,
         )
         if api_grounding and api_grounding.get("data_source_id"):
             src = await session.get(DataSource, uuid.UUID(str(api_grounding["data_source_id"])))
             if src is not None:
-                connector = build_connector(src.kind, decrypt_config(src.encrypted_config), src.scope_filter_json)
+                connector = build_connector(
+                    src.kind, decrypt_config(src.encrypted_config), src.scope_filter_json
+                )
                 path_str = str(api_grounding["mapping_spec"].get("path", ""))
                 if path_str and "{" not in path_str:
                     t_api = time.monotonic()
-                    probe_res = await asyncio.to_thread(connector.probe, "call_get", {"path": path_str})
+                    probe_res = await asyncio.to_thread(
+                        connector.probe, "call_get", {"path": path_str}
+                    )
+                    if not probe_res.ok:
+                        return {
+                            "ok": False,
+                            "tier": "tier2_unavailable",
+                            "incomplete": True,
+                            "answer": "外部来源未能返回完整结果，请检查连接和分页。",
+                            "data": [],
+                            "trace": trace,
+                        }
                     if probe_res.ok:
+                        from ontopulse.core.privacy import clean_record
+
+                        safe_data = clean_record(
+                            probe_res.data,
+                            {
+                                key.lower().split(".")[-1]
+                                for key in (grant.column_denylist if grant else [])
+                            },
+                        )
                         trace.append(
                             {
                                 "step": "federated_exec",
@@ -591,8 +657,8 @@ async def agentic_retrieve(
                             "latency_ms": int((time.monotonic() - t0) * 1000),
                             "execution_mode": "federated_api",
                             "data_source_name": src.name,
-                            "answer": f"基于本体类 **{top_entity['name']}** 实时调用接口 `{path_str}`：`{str(probe_res.data)[:500]}`",
-                            "data": probe_res.data,
+                            "answer": f"基于本体类 **{top_entity['name']}** 实时调用接口 `{path_str}`：`{str(safe_data)[:500]}`",
+                            "data": safe_data,
                             "trace": trace,
                             "citations": [
                                 {
@@ -611,14 +677,34 @@ async def agentic_retrieve(
         if mcp_grounding and mcp_grounding.get("data_source_id"):
             src = await session.get(DataSource, uuid.UUID(str(mcp_grounding["data_source_id"])))
             if src is not None:
-                connector = build_connector(src.kind, decrypt_config(src.encrypted_config), src.scope_filter_json)
+                connector = build_connector(
+                    src.kind, decrypt_config(src.encrypted_config), src.scope_filter_json
+                )
                 t_name = str(mcp_grounding["mapping_spec"].get("tool_name", ""))
                 if t_name:
                     t_mcp = time.monotonic()
                     probe_res = await asyncio.to_thread(
                         connector.probe, "call_tool", {"tool_name": t_name, "arguments": {}}
                     )
+                    if not probe_res.ok:
+                        return {
+                            "ok": False,
+                            "tier": "tier2_unavailable",
+                            "incomplete": True,
+                            "answer": "外部来源未能返回完整结果，请检查连接和分页。",
+                            "data": [],
+                            "trace": trace,
+                        }
                     if probe_res.ok:
+                        from ontopulse.core.privacy import clean_record
+
+                        safe_data = clean_record(
+                            probe_res.data,
+                            {
+                                key.lower().split(".")[-1]
+                                for key in (grant.column_denylist if grant else [])
+                            },
+                        )
                         trace.append(
                             {
                                 "step": "federated_exec",
@@ -635,8 +721,8 @@ async def agentic_retrieve(
                             "latency_ms": int((time.monotonic() - t0) * 1000),
                             "execution_mode": "federated_mcp",
                             "data_source_name": src.name,
-                            "answer": f"基于本体类 **{top_entity['name']}** 实时调用上游 MCP 工具 `{t_name}`：`{str(probe_res.data)[:500]}`",
-                            "data": probe_res.data,
+                            "answer": f"基于本体类 **{top_entity['name']}** 实时调用上游 MCP 工具 `{t_name}`：`{str(safe_data)[:500]}`",
+                            "data": safe_data,
                             "trace": trace,
                             "citations": [
                                 {
@@ -649,7 +735,11 @@ async def agentic_retrieve(
 
         # 2C. Federated SQL Dispatch (PostgreSQL / MySQL / DuckDB / SQLite)
         tbl_grounding = next(
-            (g for g in top_entity["groundings"] if g["link_type"] == GroundingLinkType.R2RML_TABLE),
+            (
+                g
+                for g in top_entity["groundings"]
+                if g["link_type"] == GroundingLinkType.R2RML_TABLE
+            ),
             None,
         )
         if tbl_grounding and tbl_grounding["mapping_spec"].get("table"):
@@ -686,17 +776,27 @@ async def agentic_retrieve(
                 if sql_json and sql_json.get("sql"):
                     generated_sql = str(sql_json["sql"])
 
-            sql_gen_source = "大模型结合本体映射生成" if generated_sql else "基于本体映射与属性确定性生成（离线模式）"
+            sql_gen_source = (
+                "大模型结合本体映射生成"
+                if generated_sql
+                else "基于本体映射与属性确定性生成（离线模式）"
+            )
 
             # Deterministic ontology-backed SQL fallback when offline/unconfigured
             if not generated_sql:
                 prop_names = [p["name"] for p in top_entity["properties"]]
-                if ("分布" in q_low or "distribution" in q_low or "status" in q_low) and "status" in prop_names:
+                if (
+                    "分布" in q_low or "distribution" in q_low or "status" in q_low
+                ) and "status" in prop_names:
                     generated_sql = f"SELECT status, COUNT(*) AS cnt FROM {table_name} GROUP BY status ORDER BY cnt DESC"
                 elif any(k in q_low for k in ("多少", "总数", "数量", "count", "total")):
                     generated_sql = f"SELECT COUNT(*) AS total_count FROM {table_name}"
                 else:
-                    safe_cols = [c for c in prop_names if not any(p["name"] == c and p["is_pii"] for p in top_entity["properties"])]
+                    safe_cols = [
+                        c
+                        for c in prop_names
+                        if not any(p["name"] == c and p["is_pii"] for p in top_entity["properties"])
+                    ]
                     proj = ", ".join(safe_cols[:8]) if safe_cols else "*"
                     generated_sql = f"SELECT {proj} FROM {table_name} LIMIT 20"
 
@@ -711,7 +811,9 @@ async def agentic_retrieve(
             )
 
             t_exec = time.monotonic()
-            exec_res = await execute_federated_sql(session, namespace_id, generated_sql, grant=grant)
+            exec_res = await execute_federated_sql(
+                session, namespace_id, generated_sql, grant=grant
+            )
             exec_ms = int((time.monotonic() - t_exec) * 1000)
             if exec_res.get("ok"):
                 src_label = str(exec_res.get("data_source_name") or "目标数据源")
@@ -778,7 +880,9 @@ async def agentic_retrieve(
                     "blocked_by_firewall": True,
                     "trace": trace,
                     "answer": f"SQL 安全防火墙拦截：{exec_res['error']}",
-                    "citations": [{"type": "sql_firewall", "ref": table_name, "summary": exec_res["error"]}],
+                    "citations": [
+                        {"type": "sql_firewall", "ref": table_name, "summary": exec_res["error"]}
+                    ],
                 }
 
     # =========================================================================
@@ -793,12 +897,22 @@ async def agentic_retrieve(
             f"- 本体类 `{ent['name']}`（{ent['display_name']} · {mapped_lbl}）：{ent['description']}"
         )
         for g in ent["groundings"]:
-            citations.append({"type": g["link_type"], "ref": g["anchor"], "summary": f"类 {ent['name']} 物理接地"})
+            citations.append(
+                {
+                    "type": g["link_type"],
+                    "ref": g["anchor"],
+                    "summary": f"类 {ent['name']} 物理接地",
+                }
+            )
 
     # Traverse 1 hop from top matched mapped entity (or top entity)
     t_trav = time.monotonic()
     trav_edges: list[dict[str, Any]] = []
-    trav_start = (mapped_entities[0] if mapped_entities else (search_res["entities"][0] if search_res["entities"] else None))
+    trav_start = (
+        mapped_entities[0]
+        if mapped_entities
+        else (search_res["entities"][0] if search_res["entities"] else None)
+    )
     if trav_start is not None:
         trav = await traverse_ontology(session, namespace_id, trav_start["name"], max_hops=1)
         trav_edges = trav.get("edges", [])[:5]
@@ -830,7 +944,7 @@ async def agentic_retrieve(
             )
         ).all()
     )
-    allowed_acl = set(grant.doc_acl_tags) if (grant and grant.doc_acl_tags) else None
+    allowed_acl = set(grant.doc_acl_tags) if grant else None
     matched_chunks: list[tuple[int, DocumentChunk]] = []
     for ch in all_chunks:
         if allowed_acl is not None and ch.acl_tags and not (set(ch.acl_tags) & allowed_acl):
@@ -841,7 +955,9 @@ async def agentic_retrieve(
     matched_chunks.sort(key=lambda x: -x[0])
 
     for _s, ch in matched_chunks[:3]:
-        context_lines.append(f"- 文档/代码片段 `{ch.source_anchor}`（{ch.heading_path}）：{ch.content[:260]}")
+        context_lines.append(
+            f"- 文档/代码片段 `{ch.source_anchor}`（{ch.heading_path}）：{ch.content[:260]}"
+        )
         citations.append(
             {"type": "doc_or_code_chunk", "ref": ch.source_anchor, "summary": ch.heading_path}
         )
@@ -883,7 +999,11 @@ async def agentic_retrieve(
                     "role": "system",
                     "content": "Answer the user question strictly grounded in the retrieved enterprise ontology graph, documents, and code snippets. Always cite source anchors.",
                 },
-                {"role": "user", "content": f"Question: {question}\n\nRetrieved Context:\n" + "\n".join(context_lines)},
+                {
+                    "role": "user",
+                    "content": f"Question: {question}\n\nRetrieved Context:\n"
+                    + "\n".join(context_lines),
+                },
             ]
         )
         if synth:

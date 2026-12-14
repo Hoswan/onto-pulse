@@ -18,7 +18,9 @@ from ontopulse.main import app
 from ontopulse.models.orm import PhysicalAsset
 
 
-async def test_progressive_schema_object_query_experience_and_runtime_dispatch(tmp_path: Path) -> None:
+async def test_progressive_schema_object_query_experience_and_runtime_dispatch(
+    tmp_path: Path,
+) -> None:
     try:
         db_file = tmp_path / "ops_runtime.duckdb"
         conn = duckdb.connect(str(db_file))
@@ -41,7 +43,9 @@ async def test_progressive_schema_object_query_experience_and_runtime_dispatch(t
 
         slug = f"rt-exp-{uuid.uuid4().hex[:8]}"
         async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
-            assert (await client.post("/api/v1/namespaces", json={"slug": slug, "name": "Runtime Test"})).status_code == 201
+            assert (
+                await client.post("/api/v1/namespaces", json={"slug": slug, "name": "Runtime Test"})
+            ).status_code == 201
 
             src = await client.post(
                 f"/api/v1/namespaces/{slug}/sources",
@@ -50,14 +54,20 @@ async def test_progressive_schema_object_query_experience_and_runtime_dispatch(t
             assert src.status_code == 201
             src_id = src.json()["id"]
 
-            assert (await client.post(f"/api/v1/namespaces/{slug}/sources/{src_id}/scan")).status_code == 200
+            assert (
+                await client.post(f"/api/v1/namespaces/{slug}/sources/{src_id}/scan")
+            ).status_code == 200
             assets_res = await client.get(f"/api/v1/namespaces/{slug}/sources/{src_id}/assets")
             assert assets_res.status_code == 200
             tbl_asset = next(a for a in assets_res.json() if a["name"] == "t_ent_account")
 
             mine = await client.post(
                 f"/api/v1/namespaces/{slug}/mining/run",
-                json={"ontology_slug": "crm", "ontology_name": "CRM Ontology", "source_ids": [src_id]},
+                json={
+                    "ontology_slug": "crm",
+                    "ontology_name": "CRM Ontology",
+                    "source_ids": [src_id],
+                },
             )
             assert mine.status_code == 200
             cs_id = mine.json()["id"]
@@ -171,7 +181,11 @@ async def test_progressive_schema_object_query_experience_and_runtime_dispatch(t
 
             act_missing = await client.post(
                 f"/api/v1/namespaces/{slug}/exec/action",
-                json={"action_name": "notify_account_owner", "params": {"account_id": 10}, "dry_run": True},
+                json={
+                    "action_name": "notify_account_owner",
+                    "params": {"account_id": 10},
+                    "dry_run": True,
+                },
             )
             assert act_missing.json()["ok"] is False
 
@@ -205,7 +219,9 @@ async def test_progressive_schema_object_query_experience_and_runtime_dispatch(t
                                 "expression": "tier = 'VIP' => renew_notice_days >= 30",
                             },
                             "rationale": "从本地 PRD 文档中提取",
-                            "evidences": [{"type": "doc_section", "ref": "prd.md#L12", "summary": "VIP SLA"}],
+                            "evidences": [
+                                {"type": "doc_section", "ref": "prd.md#L12", "summary": "VIP SLA"}
+                            ],
                         }
                     ],
                 },
@@ -255,6 +271,24 @@ async def test_progressive_schema_object_query_experience_and_runtime_dispatch(t
             assert log_res.status_code == 200
             assert log_res.json()["status"] == "running"
 
+            token = {"Authorization": "Bearer " + claimed.json()["task_token"]}
+            rejected = await client.post(
+                f"/api/v1/namespaces/{slug}/tasks/{task_id}/complete",
+                headers=token,
+                json={"ok": True, "result_changeset_id": proposed_cs_id},
+            )
+            assert rejected.status_code == 409
+            own = await client.post(
+                f"/api/v1/namespaces/{slug}/changesets/propose",
+                headers=token,
+                json={
+                    "title": "current",
+                    "ontology_slug": "crm",
+                    "items": [{"entity_kind": "rule", "payload": {"name": "review"}}],
+                },
+            )
+            assert own.status_code == 201
+            proposed_cs_id = own.json()["changeset_id"]
             done = await client.post(
                 f"/api/v1/namespaces/{slug}/tasks/{task_id}/complete",
                 json={
@@ -265,6 +299,9 @@ async def test_progressive_schema_object_query_experience_and_runtime_dispatch(t
             )
             assert done.status_code == 200
             assert done.json()["status"] == "completed"
+            assert (
+                await client.get(f"/api/v1/namespaces/{slug}/sources", headers=token)
+            ).status_code == 401
             assert done.json()["result_changeset_id"] == proposed_cs_id
 
             # Runtime should be back online after task completes
@@ -289,4 +326,5 @@ def test_cli_helpers_and_portable_skill_installer(tmp_path: Path) -> None:
     assert len(installed) == 3
     assert all(Path(p).exists() for p in installed)
     argv = build_provider_argv(DetectedCli("codex", "codex", "/usr/bin/codex", "1.0"), "mine now")
-    assert argv == ["/usr/bin/codex", "exec", "mine now"]
+    assert argv[:2] == ["/usr/bin/codex", "exec"] and argv[-1] == "mine now"
+    assert "--ephemeral" in argv and "workspace-write" in argv

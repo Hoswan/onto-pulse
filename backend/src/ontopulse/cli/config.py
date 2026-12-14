@@ -76,7 +76,7 @@ def load_profile(
     env_task_id = os.environ.get("ONTOPULSE_TASK_ID", "").strip()
     env_server = os.environ.get("ONTOPULSE_SERVER_URL", "").strip()
     env_workspace = os.environ.get("ONTOPULSE_WORKSPACE", "").strip()
-    env_key = os.environ.get("ONTOPULSE_GRANT_KEY", "").strip()
+    env_key = "" if env_task_token else os.environ.get("ONTOPULSE_GRANT_KEY", "").strip()
 
     # Inside a daemon-dispatched agent task, do not load human profile secrets implicitly
     saved: dict[str, Any] = {}
@@ -88,9 +88,13 @@ def load_profile(
             except Exception:
                 saved = {}
 
-    final_url = (server_url or env_server or str(saved.get("server_url") or "http://localhost:8000")).rstrip("/")
+    final_url = (
+        server_url or env_server or str(saved.get("server_url") or "http://localhost:8000")
+    ).rstrip("/")
     final_ws = workspace or env_workspace or str(saved.get("workspace") or "")
-    final_key = grant_key if grant_key is not None else (env_key or str(saved.get("grant_key") or ""))
+    final_key = (
+        grant_key if grant_key is not None else (env_key or str(saved.get("grant_key") or ""))
+    )
 
     return CliProfile(
         server_url=final_url,
@@ -104,10 +108,10 @@ def load_profile(
 
 def build_headers(prof: CliProfile) -> dict[str, str]:
     headers: dict[str, str] = {"Content-Type": "application/json"}
-    if prof.grant_key:
-        headers["X-Grant-Key"] = prof.grant_key
-    elif prof.task_token:
+    if prof.task_token:
         headers["Authorization"] = f"Bearer {prof.task_token}"
+    elif prof.grant_key:
+        headers["X-Grant-Key"] = prof.grant_key
     return headers
 
 

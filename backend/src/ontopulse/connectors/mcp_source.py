@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 
 import httpx
+from mcp import ClientSession, types
+from mcp.client.streamable_http import streamable_http_client
+from mcp.shared._httpx_utils import create_mcp_http_client
 
 from ontopulse.connectors.base import (
     BaseConnector,
@@ -15,18 +19,32 @@ from ontopulse.connectors.base import (
 )
 from ontopulse.models.enums import AssetKind, DataSourceKind
 
-_MUTATING_PREFIXES = ("delete", "drop", "remove", "destroy", "update", "write", "insert", "create", "mutate", "set_")
+_MUTATING_PREFIXES = (
+    "delete",
+    "drop",
+    "remove",
+    "destroy",
+    "update",
+    "write",
+    "insert",
+    "create",
+    "mutate",
+    "set_",
+)
 
 
 class McpSourceConnector(BaseConnector):
     """Connects to an external HTTP JSON-RPC 2.0 MCP server to mine tools & federate read-only queries."""
 
     kind = DataSourceKind.MCP_SERVER
+    legacy: bool = False
 
     def _endpoint(self) -> str:
         url = str(self.config.get("endpoint_url") or "").strip()
         if not url:
-            raise ValueError("MCP source connector requires `endpoint_url` (HTTP JSON-RPC 2.0 MCP URL)")
+            raise ValueError(
+                "MCP source connector requires `endpoint_url` (HTTP JSON-RPC 2.0 MCP URL)"
+            )
         return url
 
     def _headers(self) -> dict[str, str]:
@@ -38,7 +56,9 @@ class McpSourceConnector(BaseConnector):
             headers[hdr_name] = str(api_key)
         return headers
 
-    def _rpc(self, method: str, params: dict[str, Any] | None = None, req_id: int = 1) -> dict[str, Any]:
+    def _rpc(
+        self, method: str, params: dict[str, Any] | None = None, req_id: int = 1
+    ) -> dict[str, Any]:
         payload = {"jsonrpc": "2.0", "id": req_id, "method": method, "params": params or {}}
         with httpx.Client(timeout=20.0) as client:
             resp = client.post(self._endpoint(), headers=self._headers(), json=payload)
@@ -48,10 +68,57 @@ class McpSourceConnector(BaseConnector):
                 raise RuntimeError(f"Upstream MCP error: {data['error']}")
             return data.get("result") or {}
 
+    async def _sdk(
+        self, tool_name: str = "", arguments: dict[str, Any] | None = None
+    ) -> tuple[dict[str, Any], dict[str, Any]]:
+        headers = {k: v for k, v in self._headers().items() if k not in {"Content-Type", "Accept"}}
+        async with (
+            asyncio.timeout(25),
+            create_mcp_http_client(headers=headers) as http_client,
+            streamable_http_client(self._endpoint(), http_client=http_client) as pipes,
+            ClientSession(*pipes[:2]) as client,
+        ):
+            init = await client.initialize()
+            info = init.model_dump(by_alias=True)
+            if tool_name:
+                result = await client.call_tool(tool_name, arguments or {})
+                return info, result.model_dump(by_alias=True, exclude_none=True)
+            tools = []
+            cursor = None
+            for _ in range(100):
+                page = await client.list_tools(
+                    params=types.PaginatedRequestParams(cursor=cursor) if cursor else None
+                )
+                tools.extend(t.model_dump(by_alias=True, exclude_none=True) for t in page.tools)
+                cursor = page.next_cursor
+                if not cursor:
+                    return info, {"tools": tools}
+            raise ValueError("工具列表分页超限")
+
+    def _request(
+        self, tool_name: str = "", arguments: dict[str, Any] | None = None
+    ) -> tuple[dict[str, Any], dict[str, Any]]:
+        mode = self.config.get("transport", "auto")
+        if mode != "legacy":
+            try:
+                return asyncio.run(self._sdk(tool_name, arguments))
+            except Exception as exc:
+                # Only retry discovery against a legacy JSON-RPC endpoint. Never retry a tool call.
+                if mode != "auto" or tool_name:
+                    while isinstance(exc, BaseExceptionGroup):
+                        exc = exc.exceptions[0]
+                    raise ValueError(str(exc)) from exc
+        init = self._rpc("initialize", {})
+        if tool_name:
+            return init, self._rpc(
+                "tools/call", {"name": tool_name, "arguments": arguments or {}}, req_id=3
+            )
+        self.legacy = True
+        return init, self._rpc("tools/list", {}, req_id=2)
+
     def test_connection(self) -> tuple[bool, str, dict[str, Any]]:
         try:
-            init_res = self._rpc("initialize", {})
-            tools_res = self._rpc("tools/list", {}, req_id=2)
+            init_res, tools_res = self._request()
             tools = tools_res.get("tools") or []
             server_info = init_res.get("serverInfo") or {}
             return (
@@ -63,11 +130,12 @@ class McpSourceConnector(BaseConnector):
             return False, f"External MCP connection failed: {exc}", {}
 
     def scan(self) -> ScanResult:
-        init_res = self._rpc("initialize", {})
-        tools_res = self._rpc("tools/list", {}, req_id=2)
+        init_res, tools_res = self._request()
         tools = tools_res.get("tools") or []
         server_name = str(
-            self.config.get("name") or (init_res.get("serverInfo") or {}).get("name") or "external-mcp"
+            self.config.get("name")
+            or (init_res.get("serverInfo") or {}).get("name")
+            or "external-mcp"
         )
 
         result = ScanResult()
@@ -79,7 +147,10 @@ class McpSourceConnector(BaseConnector):
                 qualified_name=root_qname,
                 source_anchor=f"{root_qname}@{self._endpoint()}",
                 description=f"External MCP Server ({len(tools)} discovered tools)",
-                metadata={"endpoint_url": self._endpoint(), "server_info": init_res.get("serverInfo") or {}},
+                metadata={
+                    "endpoint_url": self._endpoint(),
+                    "server_info": init_res.get("serverInfo") or {},
+                },
             )
         )
 
@@ -89,7 +160,7 @@ class McpSourceConnector(BaseConnector):
             t_name = str(tool.get("name") or f"tool_{idx}")
             t_desc = str(tool.get("description") or "")
             schema = tool.get("inputSchema") or {}
-            is_read_only = not t_name.lower().startswith(_MUTATING_PREFIXES)
+            is_read_only = self._readable(t_name, tool)
             anchor = f"mcp:{server_name}:tool/{t_name}"
 
             result.assets.append(
@@ -120,6 +191,31 @@ class McpSourceConnector(BaseConnector):
 
         return result
 
+    def _readable(self, name: str, tool: dict[str, Any]) -> bool:
+        hint = (tool.get("annotations") or {}).get("readOnlyHint")
+        return (
+            hint is not False
+            and not name.lower().startswith(_MUTATING_PREFIXES)
+            and (
+                hint is True
+                or name in self.scope_filter.get("read_tools", [])
+                or name.lower().startswith(
+                    (
+                        "get",
+                        "list",
+                        "lookup",
+                        "find",
+                        "read",
+                        "search",
+                        "query",
+                        "fetch",
+                        "count",
+                        "describe",
+                    )
+                )
+            )
+        )
+
     def probe(self, action: str, params: dict[str, Any]) -> ProbeResult:
         """Execute a live read-only tool call against the external MCP server."""
         if action != "call_tool":
@@ -136,8 +232,25 @@ class McpSourceConnector(BaseConnector):
 
         arguments = dict(params.get("arguments") or {})
         try:
-            res = self._rpc("tools/call", {"name": tool_name, "arguments": arguments}, req_id=3)
-            data = res.get("structuredContent") or res.get("content") or res
+            _, listed = self._request()
+            tool = next((x for x in listed["tools"] if x["name"] == tool_name), None)
+            if not tool or not self._readable(tool_name, tool):
+                return ProbeResult(ok=False, summary="该工具未确认为只读")
+            if self.legacy:
+                res = self._rpc("tools/call", {"name": tool_name, "arguments": arguments}, req_id=3)
+            else:
+                _, res = self._request(tool_name, arguments)
+            if res.get("isError"):
+                return ProbeResult(ok=False, summary="上游工具执行失败")
+            data = (
+                res["structuredContent"]
+                if "structuredContent" in res
+                else res.get("content") or res
+            )
+            if isinstance(data, dict) and any(
+                data.get(k) for k in ("nextCursor", "next_cursor", "has_more", "hasMore")
+            ):
+                return ProbeResult(ok=False, summary="工具返回结果不全，尚有后续分页")
             return ProbeResult(
                 ok=True,
                 summary=f"Invoked upstream MCP tool `{tool_name}`",

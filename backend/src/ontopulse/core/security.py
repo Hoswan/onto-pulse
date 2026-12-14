@@ -40,7 +40,7 @@ def redact_config(config: dict[str, Any]) -> dict[str, Any]:
     sensitive_tokens = ("password", "secret", "token", "api_key", "key", "credential")
     redacted: dict[str, Any] = {}
     for k, v in config.items():
-        if any(tok in k.lower() for tok in sensitive_tokens) and v:
+        if any(tok in k.lower() for tok in sensitive_tokens) and v or isinstance(v, str) and "://" in v and ("@" in v or "?" in v):
             redacted[k] = "******"
         elif isinstance(v, dict):
             redacted[k] = redact_config(v)

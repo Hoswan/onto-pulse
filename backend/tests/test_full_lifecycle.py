@@ -5,18 +5,21 @@ import uuid
 import pytest
 from httpx import ASGITransport, AsyncClient
 
+from ontopulse.core.config import get_settings
 from ontopulse.core.database import dispose_engine
 from ontopulse.main import app
 
 
 @pytest.mark.asyncio
-async def test_complete_ontopulse_lifecycle() -> None:
+async def test_complete_ontopulse_lifecycle(monkeypatch) -> None:
     ns_slug = f"full-e2e-{uuid.uuid4().hex[:8]}"
     try:
         transport = ASGITransport(app=app)
         async with AsyncClient(transport=transport, base_url="http://test") as client:
             # 1. Create namespace & one-click bootstrap OMS Demo (DuckDB + Codebase + PRD Docs + Mining)
-            r = await client.post("/api/v1/namespaces", json={"slug": ns_slug, "name": "OMS Full E2E"})
+            r = await client.post(
+                "/api/v1/namespaces", json={"slug": ns_slug, "name": "OMS Full E2E"}
+            )
             assert r.status_code == 201
 
             boot = await client.post(f"/api/v1/namespaces/{ns_slug}/demo/bootstrap")
@@ -30,6 +33,12 @@ async def test_complete_ontopulse_lifecycle() -> None:
             cs_resp = await client.get(f"/api/v1/namespaces/{ns_slug}/changesets/{cs_id}")
             assert cs_resp.status_code == 200
             cs_detail = cs_resp.json()
+            assert not any(
+                i["entity_kind"] == "metric" and i["payload_json"]["name"] == "net_gmv"
+                for i in cs_detail["items"]
+            )
+            metrics_path = f"/api/v1/namespaces/{ns_slug}/metrics"
+            assert not (await client.get(metrics_path)).json()
             conflicts = cs_detail["conflicts"]
             conflict_titles = " ".join(c["title"] for c in conflicts)
             assert "9" in conflict_titles  # Undocumented DB enum status=9 detected
@@ -37,7 +46,8 @@ async def test_complete_ontopulse_lifecycle() -> None:
 
             # Find the Fulfillment class item
             fulfill_item = next(
-                i for i in cs_detail["items"]
+                i
+                for i in cs_detail["items"]
                 if i["entity_kind"] == "class" and i["payload_json"]["name"] == "Fulfillment"
             )
             ev_types = {e["type"] for e in fulfill_item["decision_dossier"]["evidences"]}
@@ -69,10 +79,57 @@ async def test_complete_ontopulse_lifecycle() -> None:
             assert any(p["action"] == "resolve_conflict" for p in chat2.json()["applied_patches"])
 
             # 4. Publish Changeset (approve remaining items -> live Published Ontology + W3C validation)
-            pub = await client.post(
-                f"/api/v1/namespaces/{ns_slug}/changesets/{cs_id}/publish",
-                json={"auto_approve_p2": True, "approve_all_pending": True},
-            )
+            review = f"/api/v1/namespaces/{ns_slug}/changesets/{cs_id}"
+            blocked = await client.post(review + "/publish", json={"approve_all_pending": True})
+            assert blocked.status_code == 409
+            for decision in (await client.get(review)).json()["items"]:
+                if decision["decision_status"] == "pending" and (
+                    decision["triage_bucket"] == "p0_conflict"
+                    or decision["entity_kind"] == "conflict"
+                ):
+                    response = await client.patch(
+                        review + "/items/" + decision["id"],
+                        json={"decision_status": "approved", "human_rationale": "已核对当前口径"},
+                    )
+                    assert response.status_code == 200, response.text
+            with monkeypatch.context() as cfg:
+                cfg.setattr(get_settings(), "env", "production")
+                cfg.setattr(get_settings(), "admin_token", uuid.uuid4().hex)
+                cfg.setitem(client.headers, "X-Admin-Token", get_settings().admin_token)
+                cfg.setattr(get_settings(), "require_business_checks", True)
+                unsigned = await client.post(
+                    review + "/publish", json={"approve_all_pending": True}
+                )
+                assert unsigned.status_code == 409 and "试算摘要" in unsigned.text
+                # Model first launch without the demo's built-in accounting reference.
+                scenarios = f"/api/v1/namespaces/{ns_slug}/evaluations/scenarios"
+                reference = next(
+                    sc
+                    for sc in (await client.get(scenarios)).json()
+                    if sc["name"] == "gmv_tier1_metric"
+                )
+                removed = await client.delete(scenarios + "/" + reference.pop("id"))
+                assert removed.is_success
+                unverified = (await client.post(review + "/preview")).json()
+                assert (
+                    not unverified["ready"]
+                    and "请添加至少一个精确业务样本" in unverified["failures"]
+                )
+                assert not (await client.get(metrics_path)).json()
+                assert unverified["after"]["net_gmv_cny"]["field"] == "net_gmv_cny"
+                assert unverified["after"]["net_gmv_cny"]["label"] == "有效GMV"
+                rejected = await client.post(
+                    review + "/publish",
+                    json={"approve_all_pending": True, "digest": unverified["digest"]},
+                )
+                assert rejected.status_code == 409 and "精确业务样本" in rejected.text
+                assert (await client.post(scenarios, json=reference)).is_success
+                verified = (await client.post(review + "/preview")).json()
+                assert verified["ready"] and verified["digest"] != unverified["digest"]
+                pub = await client.post(
+                    review + "/publish",
+                    json={"approve_all_pending": True, "digest": verified["digest"]},
+                )
             assert pub.status_code == 200, pub.text
             pub_data = pub.json()
             assert pub_data["classes_published"] >= 3
@@ -138,7 +195,13 @@ async def test_complete_ontopulse_lifecycle() -> None:
             )
             assert mcp_list.status_code == 200
             tool_names = {t["name"] for t in mcp_list.json()["result"]["tools"]}
-            assert {"onto_search", "onto_traverse", "onto_retrieve", "onto_execute_sql", "onto_report_trace"} == tool_names
+            assert {
+                "onto_search",
+                "onto_traverse",
+                "onto_retrieve",
+                "onto_execute_sql",
+                "onto_report_trace",
+            } == tool_names
 
             mcp_sql = await client.post(
                 "/api/v1/mcp",
@@ -212,12 +275,19 @@ async def test_complete_ontopulse_lifecycle() -> None:
             """
             byoo = await client.post(
                 f"/api/v1/namespaces/{ns_slug}/ontologies/import/w3c",
-                json={"slug": "finance-byoo", "name": "Finance BYOO", "turtle_content": ttl_sample, "publish_immediately": True},
+                json={
+                    "slug": "finance-byoo",
+                    "name": "Finance BYOO",
+                    "turtle_content": ttl_sample,
+                    "publish_immediately": True,
+                },
             )
             assert byoo.status_code == 201, byoo.text
             assert byoo.json()["classes_imported"] == 1
 
-            byoo_graph = await client.get(f"/api/v1/namespaces/{ns_slug}/ontologies/finance-byoo/graph")
+            byoo_graph = await client.get(
+                f"/api/v1/namespaces/{ns_slug}/ontologies/finance-byoo/graph"
+            )
             assert byoo_graph.json()["classes"][0]["is_mapped"] is False
     finally:
         await dispose_engine()

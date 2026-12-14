@@ -95,7 +95,10 @@ class DataSource(Base):
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     namespace_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), ForeignKey("namespaces.id", ondelete="CASCADE"), nullable=False, index=True
+        UUID(as_uuid=True),
+        ForeignKey("namespaces.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
     )
     name: Mapped[str] = mapped_column(String(128), nullable=False)
     kind: Mapped[str] = mapped_column(String(32), default=DataSourceKind.POSTGRES, nullable=False)
@@ -148,10 +151,16 @@ class PhysicalAsset(Base):
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     namespace_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), ForeignKey("namespaces.id", ondelete="CASCADE"), nullable=False, index=True
+        UUID(as_uuid=True),
+        ForeignKey("namespaces.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
     )
     data_source_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), ForeignKey("data_sources.id", ondelete="CASCADE"), nullable=False, index=True
+        UUID(as_uuid=True),
+        ForeignKey("data_sources.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
     )
     parent_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("physical_assets.id", ondelete="CASCADE"), nullable=True
@@ -204,7 +213,9 @@ class DocumentChunk(Base):
     embedding: Mapped[list[float] | None] = mapped_column(Vector(EMBEDDING_DIM), nullable=True)
     tsv: Mapped[str | None] = mapped_column(
         TSVECTOR,
-        Computed("to_tsvector('simple', coalesce(heading_path, '') || ' ' || content)", persisted=True),
+        Computed(
+            "to_tsvector('simple', coalesce(heading_path, '') || ' ' || content)", persisted=True
+        ),
         nullable=True,
     )
     acl_tags: Mapped[list[str]] = mapped_column(JSONB, default=list, nullable=False)
@@ -228,7 +239,10 @@ class Ontology(Base):
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     namespace_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), ForeignKey("namespaces.id", ondelete="CASCADE"), nullable=False, index=True
+        UUID(as_uuid=True),
+        ForeignKey("namespaces.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
     )
     slug: Mapped[str] = mapped_column(String(128), nullable=False)
     name: Mapped[str] = mapped_column(String(256), nullable=False)
@@ -272,7 +286,10 @@ class OntologyClass(Base):
         UUID(as_uuid=True), ForeignKey("namespaces.id", ondelete="CASCADE"), nullable=False
     )
     ontology_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), ForeignKey("ontologies.id", ondelete="CASCADE"), nullable=False, index=True
+        UUID(as_uuid=True),
+        ForeignKey("ontologies.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
     )
     parent_class_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("ontology_classes.id", ondelete="SET NULL"), nullable=True
@@ -309,7 +326,10 @@ class OntologyProperty(Base):
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     class_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), ForeignKey("ontology_classes.id", ondelete="CASCADE"), nullable=False, index=True
+        UUID(as_uuid=True),
+        ForeignKey("ontology_classes.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
     )
     iri: Mapped[str] = mapped_column(String(512), nullable=False)
     name: Mapped[str] = mapped_column(String(128), nullable=False)
@@ -341,7 +361,10 @@ class OntologyRelation(Base):
         UUID(as_uuid=True), ForeignKey("namespaces.id", ondelete="CASCADE"), nullable=False
     )
     ontology_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), ForeignKey("ontologies.id", ondelete="CASCADE"), nullable=False, index=True
+        UUID(as_uuid=True),
+        ForeignKey("ontologies.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
     )
     iri: Mapped[str] = mapped_column(String(512), nullable=False)
     name: Mapped[str] = mapped_column(String(128), nullable=False)
@@ -373,10 +396,16 @@ class BusinessRule(Base):
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     namespace_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), ForeignKey("namespaces.id", ondelete="CASCADE"), nullable=False, index=True
+        UUID(as_uuid=True),
+        ForeignKey("namespaces.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
     )
     ontology_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), ForeignKey("ontologies.id", ondelete="CASCADE"), nullable=False, index=True
+        UUID(as_uuid=True),
+        ForeignKey("ontologies.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
     )
     target_class_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("ontology_classes.id", ondelete="SET NULL"), nullable=True
@@ -399,11 +428,15 @@ class GovernedMetric(Base):
     """Pre-compiled deterministic KPI definition for Tier-1 zero-LLM query resolution."""
 
     __tablename__ = "governed_metrics"
+    human_pinned: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
     __table_args__ = (UniqueConstraint("namespace_id", "name", name="uq_metric_ns_name"),)
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     namespace_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), ForeignKey("namespaces.id", ondelete="CASCADE"), nullable=False, index=True
+        UUID(as_uuid=True),
+        ForeignKey("namespaces.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
     )
     ontology_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("ontologies.id", ondelete="SET NULL"), nullable=True
@@ -472,10 +505,16 @@ class CrossSourceConflict(Base):
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     namespace_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), ForeignKey("namespaces.id", ondelete="CASCADE"), nullable=False, index=True
+        UUID(as_uuid=True),
+        ForeignKey("namespaces.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
     )
     changeset_id: Mapped[uuid.UUID | None] = mapped_column(
-        UUID(as_uuid=True), ForeignKey("changesets.id", ondelete="CASCADE"), nullable=True, index=True
+        UUID(as_uuid=True),
+        ForeignKey("changesets.id", ondelete="CASCADE"),
+        nullable=True,
+        index=True,
     )
     title: Mapped[str] = mapped_column(String(256), nullable=False)
     conflict_type: Mapped[str] = mapped_column(
@@ -502,6 +541,7 @@ class Changeset(Base):
     """Atomic governed unit of change evaluated and published through CDLC."""
 
     __tablename__ = "changesets"
+    task_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
     __table_args__ = (Index("ix_changesets_ns_status", "namespace_id", "status"),)
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
@@ -530,7 +570,9 @@ class ChangesetItem(Base):
     """Single proposed ontology/grounding mutation backed by a structured DecisionDossier."""
 
     __tablename__ = "changeset_items"
-    __table_args__ = (Index("ix_cs_items_bucket", "changeset_id", "triage_bucket", "decision_status"),)
+    __table_args__ = (
+        Index("ix_cs_items_bucket", "changeset_id", "triage_bucket", "decision_status"),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     changeset_id: Mapped[uuid.UUID] = mapped_column(
@@ -583,9 +625,15 @@ class CurationMessage(Base):
     )
     role: Mapped[str] = mapped_column(String(16), nullable=False)  # "user" | "assistant" | "system"
     content: Mapped[str] = mapped_column(Text, nullable=False)
-    evidences_json: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, default=list, nullable=False)
-    probe_results_json: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, default=list, nullable=False)
-    applied_patches_json: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, default=list, nullable=False)
+    evidences_json: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSONB, default=list, nullable=False
+    )
+    probe_results_json: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSONB, default=list, nullable=False
+    )
+    applied_patches_json: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSONB, default=list, nullable=False
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
@@ -599,7 +647,10 @@ class GrantProfile(Base):
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     namespace_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), ForeignKey("namespaces.id", ondelete="CASCADE"), nullable=False, index=True
+        UUID(as_uuid=True),
+        ForeignKey("namespaces.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
     )
     name: Mapped[str] = mapped_column(String(128), nullable=False)
     role: Mapped[str] = mapped_column(String(32), default="consumer", nullable=False)
@@ -650,13 +701,18 @@ class EvalScenario(Base):
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     namespace_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), ForeignKey("namespaces.id", ondelete="CASCADE"), nullable=False, index=True
+        UUID(as_uuid=True),
+        ForeignKey("namespaces.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
     )
     name: Mapped[str] = mapped_column(String(128), nullable=False)
     question: Mapped[str] = mapped_column(Text, nullable=False)
     expected_tier: Mapped[str | None] = mapped_column(String(32), nullable=True)
     # e.g. [{"type": "contains", "value": "Fulfillment"}, {"type": "cites_anchor", "value": "t_ord_sub"}]
-    assertions_json: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, default=list, nullable=False)
+    assertions_json: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSONB, default=list, nullable=False
+    )
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
@@ -667,10 +723,16 @@ class EvalRun(Base):
     """Recorded evaluation run comparing ontology retrieval quality against a baseline."""
 
     __tablename__ = "eval_runs"
+    suite_hash: Mapped[str] = mapped_column(String(64), default="", server_default="")
+    is_preview: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+    task_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     namespace_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), ForeignKey("namespaces.id", ondelete="CASCADE"), nullable=False, index=True
+        UUID(as_uuid=True),
+        ForeignKey("namespaces.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
     )
     changeset_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("changesets.id", ondelete="SET NULL"), nullable=True
@@ -696,7 +758,10 @@ class BackgroundJob(Base):
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     namespace_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), ForeignKey("namespaces.id", ondelete="CASCADE"), nullable=False, index=True
+        UUID(as_uuid=True),
+        ForeignKey("namespaces.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
     )
     job_type: Mapped[str] = mapped_column(String(32), default=JobType.SOURCE_SCAN, nullable=False)
     status: Mapped[str] = mapped_column(String(32), default=JobStatus.QUEUED, nullable=False)
@@ -721,6 +786,9 @@ class ExecutionRecipe(Base):
     """Multi-protocol reusable execution experience (SQL / REST API / External MCP / Composite) with drift invalidation."""
 
     __tablename__ = "execution_recipes"
+    ontology_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("ontologies.id", ondelete="CASCADE")
+    )
     __table_args__ = (
         UniqueConstraint("namespace_id", "name", name="uq_recipe_ns_name"),
         Index("ix_recipes_ns_trust", "namespace_id", "trust_status"),
@@ -765,7 +833,10 @@ class OntologyAction(Base):
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     namespace_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), ForeignKey("namespaces.id", ondelete="CASCADE"), nullable=False, index=True
+        UUID(as_uuid=True),
+        ForeignKey("namespaces.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
     )
     target_class_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("ontology_classes.id", ondelete="SET NULL"), nullable=True
@@ -783,7 +854,9 @@ class OntologyAction(Base):
     # e.g. {"method": "POST", "path": "/v1/contracts/{contract_id}/pause"} or {"tool_name": "pause_contract"}
     binding_spec_json: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict, nullable=False)
     requires_confirmation: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
-    status: Mapped[str] = mapped_column(String(32), default=LifecycleStatus.PUBLISHED, nullable=False)
+    status: Mapped[str] = mapped_column(
+        String(32), default=LifecycleStatus.PUBLISHED, nullable=False
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
@@ -794,7 +867,9 @@ class AgentRuntime(Base):
 
     __tablename__ = "agent_runtimes"
     __table_args__ = (
-        UniqueConstraint("namespace_id", "machine_id", "provider", name="uq_runtime_ns_machine_provider"),
+        UniqueConstraint(
+            "namespace_id", "machine_id", "provider", name="uq_runtime_ns_machine_provider"
+        ),
         Index("ix_runtimes_ns_status", "namespace_id", "status"),
     )
 
@@ -805,8 +880,10 @@ class AgentRuntime(Base):
     machine_id: Mapped[str] = mapped_column(String(128), nullable=False)
     hostname: Mapped[str] = mapped_column(String(256), default="", nullable=False)
     display_name: Mapped[str] = mapped_column(String(256), default="", nullable=False)
-    provider: Mapped[str] = mapped_column(String(32), nullable=False)  # claude | codex | antigravity | cursor | opencode
-    cli_command: Mapped[str] = mapped_column(String(128), default="", nullable=False)
+    provider: Mapped[str] = mapped_column(
+        String(32), nullable=False
+    )  # claude | codex | antigravity | cursor | opencode
+    cli_command: Mapped[str] = mapped_column(Text, default="", nullable=False)
     cli_version: Mapped[str] = mapped_column(String(128), default="", nullable=False)
     status: Mapped[str] = mapped_column(String(32), default="online", nullable=False)
     capabilities_json: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict, nullable=False)
@@ -838,7 +915,9 @@ class AgentTask(Base):
     context_json: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict, nullable=False)
     # Ephemeral task-scoped bearer token hash (short-lived, bound strictly to this task & namespace)
     task_token_hash: Mapped[str | None] = mapped_column(String(64), unique=True, nullable=True)
-    token_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    token_expires_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
     log_tail: Mapped[str] = mapped_column(Text, default="", nullable=False)
     result_summary: Mapped[str] = mapped_column(Text, default="", nullable=False)
     result_changeset_id: Mapped[uuid.UUID | None] = mapped_column(
@@ -856,3 +935,16 @@ class AgentTask(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
     )
+
+
+class OntologyRevision(Base):
+    """Immutable, scoped snapshot of one published ontology."""
+
+    __tablename__ = "ontology_revisions"
+    __table_args__ = (UniqueConstraint("ontology_id", "version", name="uq_ontology_revision"),)
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    ontology_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("ontologies.id", ondelete="CASCADE"))
+    version: Mapped[int] = mapped_column(Integer)
+    title: Mapped[str] = mapped_column(Text)
+    payload: Mapped[dict[str, Any]] = mapped_column(JSONB)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

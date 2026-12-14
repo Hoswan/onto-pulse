@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, useRef, Suspense, lazy } from "react";
 import {
   Activity,
   BarChart3,
@@ -16,12 +16,13 @@ import {
   Search,
   X,
 } from "lucide-react";
-import { api } from "./api";
+import { DecisionDesk } from "./components/DecisionDesk";
+import { api, setAdminKey } from "./api";
 import { AddSourceModal } from "./components/AddSourceModal";
-import { GovernanceCenter, type GovernanceSection } from "./components/GovernanceCenter";
-import { LivingGraphView } from "./components/LivingGraphView";
+import type { GovernanceSection } from "./components/GovernanceCenter";
+
 import { PlaygroundPanel } from "./components/PlaygroundPanel";
-import { ReviewWorkbench } from "./components/ReviewWorkbench";
+
 import type {
   ChangesetDetail,
   ChangesetSummary,
@@ -31,7 +32,12 @@ import type {
   OntologyInfo,
 } from "./types";
 
+const ReviewWorkbench=lazy(()=>import("./components/ReviewWorkbench").then(m=>({default:m.ReviewWorkbench})));
+const LivingGraphView=lazy(()=>import("./components/LivingGraphView").then(m=>({default:m.LivingGraphView})));
+const GovernanceCenter=lazy(()=>import("./components/GovernanceCenter").then(m=>({default:m.GovernanceCenter})));
+
 type ActiveView =
+  | "desk"
   | "live"
   | "review"
   | "ontologies"
@@ -43,6 +49,7 @@ type ActiveView =
   | "settings";
 
 const VIEW_META: Record<ActiveView, { group: string; label: string }> = {
+  desk: { group: "业务", label: "决策台" },
   live: { group: "本体建模", label: "本体图谱" },
   review: { group: "本体建模", label: "变更评审" },
   ontologies: { group: "本体建模", label: "本体目录" },
@@ -51,14 +58,25 @@ const VIEW_META: Record<ActiveView, { group: string; label: string }> = {
   playground: { group: "服务与消费", label: "检索验证" },
   serving: { group: "服务与消费", label: "Agent 接入" },
   eval: { group: "服务与消费", label: "质量评测" },
-  settings: { group: "平台", label: "Agent Runtime" },
+  settings: { group: "平台", label: "助手与接入设置" },
 };
 
 export function App() {
   const [namespaces, setNamespaces] = useState<Namespace[]>([]);
   const [activeNs, setActiveNs] = useState<string>("");
-  const [view, setView] = useState<ActiveView>("live");
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const currentSpace=useRef(activeNs);
+  currentSpace.current=activeNs;
+  const [loadedSpace,setLoadedSpace]=useState("");
+  const [view, setView] = useState<ActiveView>("desk");
+  const [locked,setLocked] = useState(false);
+  const [attempt,setAttempt] = useState("");
+  const [advanced,setAdvanced] = useState(false);
+  useEffect(()=>{
+    const lock=()=>setLocked(true);
+    window.addEventListener("need-admin",lock);
+    return ()=>window.removeEventListener("need-admin",lock);
+  }, []);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(()=>window.innerWidth<760);
 
   const [sources, setSources] = useState<DataSource[]>([]);
   const [changesets, setChangesets] = useState<ChangesetSummary[]>([]);
@@ -91,6 +109,8 @@ export function App() {
       api.listEvalRuns(slug),
       api.getDrift(slug),
     ]);
+    if(currentSpace.current!==slug)return;
+    setLoadedSpace(slug);
     setSources(srcList);
     setChangesets(csList);
     setOntologies(ontoList);
@@ -101,6 +121,7 @@ export function App() {
       const targetId = csList[0].id;
       setActiveCsId(targetId);
       const detail = await api.getChangesetDetail(slug, targetId);
+      if(currentSpace.current!==slug)return;
       setCsDetail(detail);
       if (detail.agenda.next_recommended_item) {
         setSelectedItemId(detail.agenda.next_recommended_item.id);
@@ -115,12 +136,12 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    void loadNamespaces();
+    void loadNamespaces().catch(e=>setStatusBanner(e.message));
   }, [loadNamespaces]);
 
   useEffect(() => {
     if (activeNs) {
-      void loadWorkspace(activeNs);
+      void loadWorkspace(activeNs).catch(e=>setStatusBanner(e.message));
     }
   }, [activeNs, loadWorkspace]);
 
@@ -135,6 +156,7 @@ export function App() {
           api.listChangesets(activeNs),
           api.getDrift(activeNs),
         ]);
+        if(currentSpace.current!==activeNs)return;
         setSources(srcList);
         setChangesets(csList);
         setDrift(driftRes);
@@ -148,8 +170,10 @@ export function App() {
   const refreshChangeset = async (csId = activeCsId) => {
     if (!activeNs || !csId) return;
     const detail = await api.getChangesetDetail(activeNs, csId);
+    const catalog=await api.listOntologies(activeNs);
+    if(currentSpace.current!==activeNs)return;
     setCsDetail(detail);
-    setOntologies(await api.listOntologies(activeNs));
+    setOntologies(catalog);
   };
 
   const handleCreateNamespace = async () => {
@@ -172,7 +196,7 @@ export function App() {
 
   const handleBootstrapDemo = async () => {
     setBusy(true);
-    setStatusBanner("正在接入 OMS 示例（DuckDB 湖仓、代码库与 PRD 文档）并执行多 Agent 挖掘…");
+    setStatusBanner("正在核对订单、履约记录和业务规范…");
     try {
       let targetSlug = activeNs;
       if (!targetSlug) {
@@ -186,9 +210,10 @@ export function App() {
         setActiveNs(targetSlug);
       }
       const res = await api.bootstrapDemo(targetSlug);
-      setStatusBanner(`OMS 示例已就绪，已生成提案 ${res.changeset_id.slice(0, 8)}。`);
+      if (!res.ok) throw new Error("未找到示例，请检查部署中的 examples 目录");
+      setStatusBanner("订单示例已就绪，试算后即可核对业务分歧。");
       await loadWorkspace(targetSlug);
-      setView("review");
+      setView("desk");
     } catch (e) {
       setStatusBanner(`初始化失败：${String(e)}`);
     } finally {
@@ -223,7 +248,10 @@ export function App() {
     if (!activeNs || !activeCsId) return;
     setBusy(true);
     try {
-      const res = await api.publishChangeset(activeNs, activeCsId, true);
+      const trial=await api.preview(activeNs,activeCsId);
+      if(!trial.ready)throw new Error(trial.unresolved?"还有待裁决的口径分歧":"有检查未通过，"+trial.failures.join("、"));
+      if(!confirm(`试算通过 ${trial.passed}/${trial.checks} 项检查，含 ${trial.business.length} 项业务样本。确认发布全部未拒绝的变更？`))return;
+      const res = await api.publishChangeset(activeNs, activeCsId, true,trial.digest);
       const metricsPub = Number(res.metrics_published || 0);
       setStatusBanner(
         `本体 v${String(res.published_version)} 已发布：${String(res.classes_published)} 个类、${String(
@@ -233,7 +261,7 @@ export function App() {
           `，W3C 校验${res.w3c_valid ? "通过" : "发现问题"}。`
       );
       await loadWorkspace(activeNs);
-    } finally {
+    } catch(e) { setStatusBanner(String(e)); } finally {
       setBusy(false);
     }
   };
@@ -334,6 +362,18 @@ export function App() {
 
   return (
     <div className="app-shell">
+      {locked && <div className="desk-lock"><form onSubmit={async e=>{
+        e.preventDefault();
+        setAdminKey(attempt.trim());
+        try {await loadNamespaces();setAttempt("");setLocked(false);setStatusBanner(""); if(activeNs) await loadWorkspace(activeNs);}
+        catch { setStatusBanner("凭据无效或服务不可达，请重试"); }
+      }}>
+        <h2>登录管理工作台</h2>
+        <p>管理员密钥只在当前页面内存中使用，刷新即清除。</p>
+        <input required type="password" aria-label="管理员密钥" value={attempt} onChange={e=>setAttempt(e.target.value)}/>
+        <p role="alert">{statusBanner}</p>
+        <button className="btn btn-primary">进入工作台</button>
+      </form></div>}
       {/* ================================================================
           Enterprise Collapsible Left Navigation Sidebar
           ================================================================ */}
@@ -378,7 +418,7 @@ export function App() {
                   className="ns-select"
                   aria-label="切换工作空间"
                   value={activeNs}
-                  onChange={(e) => setActiveNs(e.target.value)}
+                  onChange={e=>{setStatusBanner("");setSources([]);setChangesets([]);setCsDetail(null);setActiveCsId("");setOntologies([]);setEvalRuns([]);setLoadedSpace("");setActiveNs(e.target.value);setView("desk")}}
                 >
                   {namespaces.map((ns) => (
                     <option key={ns.id} value={ns.slug}>
@@ -403,7 +443,9 @@ export function App() {
 
         {/* Grouped Lifecycle Navigation */}
         <nav className="sidebar-nav" aria-label="主导航">
-          {navGroups.map((group, gi) => (
+          <button className={`sidebar-item ${view==="desk"?"active":""}`} title="决策台" onClick={()=>{setView("desk");setAdvanced(false)}}><Activity size={17}/>{!sidebarCollapsed && "决策台"}</button>
+          <button className="sidebar-item" title="专业工具" aria-expanded={advanced} onClick={()=>setAdvanced(!advanced)}><Boxes size={17}/>{!sidebarCollapsed && (advanced?"收起专业工具":"展开专业工具")}</button>
+          {(advanced || view!=="desk") && navGroups.map((group, gi) => (
             <div key={group.label} className="sidebar-group">
               {sidebarCollapsed ? (
                 gi > 0 && <div className="sidebar-divider" />
@@ -451,10 +493,10 @@ export function App() {
             type="button"
             className={`sidebar-item ${view === "settings" ? "active" : ""}`}
             onClick={() => setView("settings")}
-            title={sidebarCollapsed ? "Agent Runtime" : undefined}
+            title={sidebarCollapsed ? "助手与接入设置" : undefined}
           >
             <Cpu size={16} strokeWidth={1.5} style={{ flexShrink: 0 }} />
-            {!sidebarCollapsed && <span className="sidebar-item-label">Agent Runtime</span>}
+            {!sidebarCollapsed && <span className="sidebar-item-label">助手与接入设置</span>}
           </button>
         </div>
       </aside>
@@ -514,6 +556,12 @@ export function App() {
           </div>
         )}
 
+        {view==="desk" && loadedSpace===activeNs && <DecisionDesk key={activeNs} ns={activeNs} sources={sources} changes={changesets}
+          ontologies={ontologies} runs={evalRuns} busy={busy}
+          refresh={()=>{setStatusBanner("");return loadWorkspace(activeNs)}} demo={handleBootstrapDemo}
+          add={()=>activeNs?setShowAddSource(true):void handleCreateNamespace()}
+          settings={()=>setView("settings")} review={async id=>{setActiveCsId(id); await refreshChangeset(id);setView("review");}}/>}
+        <Suspense fallback={<p role="status">正在打开工作区…</p>}>
         {/* View 0: 本体图谱 */}
         {view === "live" && activeNs && (
           <LivingGraphView
@@ -543,6 +591,7 @@ export function App() {
             onSelectChangeset={async (csId) => {
               setActiveCsId(csId);
               const detail = await api.getChangesetDetail(activeNs, csId);
+              if(currentSpace.current!==activeNs)return;
               setCsDetail(detail);
               if (detail.agenda.next_recommended_item) {
                 setSelectedItemId(detail.agenda.next_recommended_item.id);
@@ -568,7 +617,7 @@ export function App() {
                 <div>
                   <h1 className="page-title">数据源连接</h1>
                   <p className="page-subtitle">
-                    直连只读、不搬运数据，接入即默认开启自动增量巡检，支持关系型数据库、湖仓、代码库、文档、REST API 与外部 MCP
+                    按需读取业务数据，定期巡检来源变化。支持关系型数据库、湖仓、代码库、文档、REST API 与外部 MCP
                   </p>
                 </div>
                 <div style={{ display: "flex", gap: 8 }}>
@@ -779,6 +828,7 @@ export function App() {
             onBanner={setStatusBanner}
           />
         )}
+        </Suspense>
       </div>
 
       {showAddSource && activeNs && (
@@ -786,7 +836,7 @@ export function App() {
           namespaceSlug={activeNs}
           onClose={() => setShowAddSource(false)}
           onCreated={async () => {
-            setStatusBanner("数据源已添加并完成零拷贝扫描。");
+            setStatusBanner("已完成扫描，可以整理业务规则。");
             await loadWorkspace(activeNs);
           }}
         />

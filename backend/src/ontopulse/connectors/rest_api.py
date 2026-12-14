@@ -51,7 +51,9 @@ class RestApiConnector(BaseConnector):
         if not spec_url:
             base = str(self.config.get("base_url") or "").rstrip("/")
             if not base:
-                raise ValueError("REST API connector requires `base_url`, `openapi_url`, or `openapi_spec`")
+                raise ValueError(
+                    "REST API connector requires `base_url`, `openapi_url`, or `openapi_spec`"
+                )
             spec_url = f"{base}/openapi.json"
 
         with httpx.Client(timeout=15.0, follow_redirects=True) as client:
@@ -112,8 +114,12 @@ class RestApiConnector(BaseConnector):
             prop_list = [
                 {
                     "name": p_name,
-                    "type": str(p_def.get("type") or "string") if isinstance(p_def, dict) else "string",
-                    "description": str(p_def.get("description") or "") if isinstance(p_def, dict) else "",
+                    "type": str(p_def.get("type") or "string")
+                    if isinstance(p_def, dict)
+                    else "string",
+                    "description": str(p_def.get("description") or "")
+                    if isinstance(p_def, dict)
+                    else "",
                     "enum": p_def.get("enum") if isinstance(p_def, dict) else None,
                     "required": p_name in required,
                 }
@@ -127,7 +133,10 @@ class RestApiConnector(BaseConnector):
                     qualified_name=s_qname,
                     parent_qualified_name=root_qname,
                     source_anchor=f"openapi:{api_title}#/components/schemas/{schema_name}",
-                    description=str(schema_def.get("description") or f"API schema `{schema_name}` ({len(prop_list)} fields)"),
+                    description=str(
+                        schema_def.get("description")
+                        or f"API schema `{schema_name}` ({len(prop_list)} fields)"
+                    ),
                     metadata={"schema_name": schema_name, "properties": prop_list},
                 )
             )
@@ -143,8 +152,12 @@ class RestApiConnector(BaseConnector):
                     continue
                 if not isinstance(op, dict):
                     continue
-                op_id = str(op.get("operationId") or f"{method_up}_{path_str.strip('/').replace('/', '_')}")
-                summary = str(op.get("summary") or op.get("description") or f"{method_up} {path_str}")
+                op_id = str(
+                    op.get("operationId") or f"{method_up}_{path_str.strip('/').replace('/', '_')}"
+                )
+                summary = str(
+                    op.get("summary") or op.get("description") or f"{method_up} {path_str}"
+                )
                 params = [
                     {
                         "name": pr.get("name"),
@@ -206,7 +219,9 @@ class RestApiConnector(BaseConnector):
         base_url = str(self.config.get("base_url") or "").rstrip("/") + "/"
         path = str(params.get("path") or "").lstrip("/")
         if not base_url.strip("/") or not path:
-            return ProbeResult(ok=False, summary="Both `base_url` (in source config) and `path` are required")
+            return ProbeResult(
+                ok=False, summary="Both `base_url` (in source config) and `path` are required"
+            )
 
         # Substitute path template parameters e.g. /orders/{id}
         path_params = params.get("path_params") or {}
@@ -214,12 +229,14 @@ class RestApiConnector(BaseConnector):
             path = path.replace(f"{{{k}}}", str(v))
 
         target_url = urljoin(base_url, path)
+        if not target_url.startswith(base_url):
+            return ProbeResult(ok=False, summary="请求路径不属于已登记的接口范围")
         query_params = params.get("query") or params.get("params") or {}
         method = "GET" if action == "call_get" else str(params.get("method") or "POST").upper()
         json_body = params.get("json_body") if action == "call_request" else None
 
         try:
-            with httpx.Client(timeout=15.0, follow_redirects=True) as client:
+            with httpx.Client(timeout=15.0, follow_redirects=False) as client:
                 resp = client.request(
                     method,
                     target_url,
@@ -232,11 +249,25 @@ class RestApiConnector(BaseConnector):
                     body = resp.json()
                 except Exception:
                     body = resp.text[:2000]
+                if action == "call_get" and (
+                    "next" in resp.links
+                    or resp.status_code == 206
+                    or (
+                        isinstance(body, dict)
+                        and any(
+                            body.get(k)
+                            for k in ("next", "next_cursor", "nextCursor", "has_more", "hasMore")
+                        )
+                    )
+                ):
+                    return ProbeResult(ok=False, summary="接口还有未获取的分页，请配置完整只读结果")
                 return ProbeResult(
                     ok=True,
                     summary=f"{method} {target_url} returned HTTP {resp.status_code}",
                     data=body,
                     source_anchor=f"api_{method.lower()}:{target_url}",
                 )
-        except Exception as exc:
-            return ProbeResult(ok=False, summary=f"REST API {method} request failed: {exc}")
+        except Exception:
+            return ProbeResult(
+                ok=False, summary=f"REST API {method} 请求失败，请检查服务和访问权限"
+            )

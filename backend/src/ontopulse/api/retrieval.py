@@ -3,7 +3,7 @@
 import json
 from typing import Any
 
-from fastapi import APIRouter, Depends, Header, HTTPException, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -109,7 +109,9 @@ async def api_resolve_intent(
 ) -> dict[str, Any]:
     """Fast-Path First resolver: metric / verified multi-protocol recipe hit or single-shot Context Pack."""
     ns = await get_namespace_or_404(session, slug)
-    grant = await _resolve_optional_grant(session, ns.id, _extract_grant_header(x_grant_key, authorization))
+    grant = await _resolve_optional_grant(
+        session, ns.id, _extract_grant_header(x_grant_key, authorization)
+    )
     return await resolve_intent(
         session,
         ns.id,
@@ -125,6 +127,7 @@ class ObjectQueryRequest(BaseModel):
     filters: dict[str, Any] = Field(default_factory=dict)
     fields: list[str] | None = None
     limit: int = Field(default=20, ge=1, le=200)
+    offset: int = Field(default=0, ge=0, le=10000000)
 
 
 @router.post("/api/v1/namespaces/{slug}/query/object")
@@ -137,13 +140,16 @@ async def api_query_object(
 ) -> dict[str, Any]:
     """Protocol-transparent ontology object query across DB, REST API, and External MCP with auto PII redaction."""
     ns = await get_namespace_or_404(session, slug)
-    grant = await _resolve_optional_grant(session, ns.id, _extract_grant_header(x_grant_key, authorization))
+    grant = await _resolve_optional_grant(
+        session, ns.id, _extract_grant_header(x_grant_key, authorization)
+    )
     return await query_ontology_object(
         session,
         ns.id,
         class_name=body.class_name,
         filters=body.filters,
         fields=body.fields,
+        offset=body.offset,
         limit=body.limit,
         grant=grant,
     )
@@ -213,7 +219,9 @@ async def api_agentic_retrieve(
     session: AsyncSession = Depends(get_db_session),
 ) -> dict[str, Any]:
     ns = await get_namespace_or_404(session, slug)
-    grant = await _resolve_optional_grant(session, ns.id, _extract_grant_header(x_grant_key, authorization))
+    grant = await _resolve_optional_grant(
+        session, ns.id, _extract_grant_header(x_grant_key, authorization)
+    )
     return await agentic_retrieve(session, ns.id, body.question, grant=grant)
 
 
@@ -231,8 +239,12 @@ async def api_execute_sql(
     session: AsyncSession = Depends(get_db_session),
 ) -> dict[str, Any]:
     ns = await get_namespace_or_404(session, slug)
-    grant = await _resolve_optional_grant(session, ns.id, _extract_grant_header(x_grant_key, authorization))
-    return await execute_federated_sql(session, ns.id, body.sql, grant=grant, max_rows=body.max_rows)
+    grant = await _resolve_optional_grant(
+        session, ns.id, _extract_grant_header(x_grant_key, authorization)
+    )
+    return await execute_federated_sql(
+        session, ns.id, body.sql, grant=grant, max_rows=body.max_rows
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -261,7 +273,9 @@ async def _handle_mcp_jsonrpc(
             "result": {
                 "protocolVersion": "2024-11-05",
                 "serverInfo": {
-                    "name": f"onto-pulse:{bound_namespace_slug}" if bound_namespace_slug else "onto-pulse",
+                    "name": f"onto-pulse:{bound_namespace_slug}"
+                    if bound_namespace_slug
+                    else "onto-pulse",
                     "version": "0.1.0",
                 },
                 "capabilities": {"tools": {}},
@@ -269,13 +283,36 @@ async def _handle_mcp_jsonrpc(
         }
     if req.method == "tools/list":
         tools = PROGRESSIVE_MCP_TOOL_SPECS if bound_namespace_slug else MCP_TOOL_SPECS
+        if bound_grant_key:
+            tools = [t for t in tools if t["name"] != "onto_exec_action"]
         return {"jsonrpc": "2.0", "id": req.id, "result": {"tools": tools}}
     if req.method == "tools/call":
         tool_name = str(req.params.get("name", ""))
         arguments = dict(req.params.get("arguments") or {})
-        if bound_namespace_slug and not arguments.get("namespace_slug"):
+        if bound_grant_key and tool_name not in {t["name"] for t in PROGRESSIVE_MCP_TOOL_SPECS}:
+            return {
+                "jsonrpc": "2.0",
+                "id": req.id,
+                "error": {"code": -32601, "message": "Tool not available"},
+            }
+        if (
+            bound_namespace_slug
+            and arguments.get("namespace_slug", bound_namespace_slug) != bound_namespace_slug
+        ):
+            return {
+                "jsonrpc": "2.0",
+                "id": req.id,
+                "error": {"code": -32003, "message": "Workspace mismatch"},
+            }
+        if bound_namespace_slug:
             arguments["namespace_slug"] = bound_namespace_slug
-        if bound_grant_key and not arguments.get("grant_api_key"):
+        if bound_grant_key and arguments.get("grant_api_key", bound_grant_key) != bound_grant_key:
+            return {
+                "jsonrpc": "2.0",
+                "id": req.id,
+                "error": {"code": -32003, "message": "Credential mismatch"},
+            }
+        if bound_grant_key:
             arguments["grant_api_key"] = bound_grant_key
         try:
             data = await dispatch_mcp_tool(session, tool_name, arguments)
@@ -283,7 +320,9 @@ async def _handle_mcp_jsonrpc(
                 "jsonrpc": "2.0",
                 "id": req.id,
                 "result": {
-                    "content": [{"type": "text", "text": json.dumps(data, ensure_ascii=False, default=str)}],
+                    "content": [
+                        {"type": "text", "text": json.dumps(data, ensure_ascii=False, default=str)}
+                    ],
                     "structuredContent": data,
                 },
             }
@@ -301,6 +340,7 @@ async def _handle_mcp_jsonrpc(
 
 @router.post("/api/v1/mcp")
 async def mcp_jsonrpc_endpoint(
+    request: Request,
     req: JsonRpcRequest,
     x_grant_key: str | None = Header(default=None),
     authorization: str | None = Header(default=None),
@@ -308,7 +348,12 @@ async def mcp_jsonrpc_endpoint(
 ) -> dict[str, Any]:
     """Global HTTP JSON-RPC 2.0 MCP endpoint supporting initialize, tools/list, and tools/call."""
     header_key = _extract_grant_header(x_grant_key, authorization)
-    return await _handle_mcp_jsonrpc(req, session, bound_grant_key=header_key)
+    return await _handle_mcp_jsonrpc(
+        req,
+        session,
+        bound_namespace_slug=getattr(request.state, "grant_slug", None),
+        bound_grant_key=header_key,
+    )
 
 
 @router.post("/api/v1/namespaces/{slug}/mcp")

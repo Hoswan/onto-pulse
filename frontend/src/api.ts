@@ -14,21 +14,57 @@ import type {
 } from "./types";
 
 const BASE = "/api/v1";
+let adminKey = "";
+export function setAdminKey(value: string) {
+  adminKey = value;
+}
+function authHeaders(): Record<string, string> {
+  return adminKey ? { "X-Admin-Token": adminKey } : {};
+}
+export interface Trial {
+  digest: string;
+  samples: { name: string; answer: string }[];
+  ready: boolean;
+  passed: number;
+  checks: number;
+  failures: string[];
+  unresolved: number;
+  business: { question: string; answer: string; passed: boolean }[];
+  before: Record<string, { value: number | null; unit: string }>;
+  after: Record<string, { value: number | null; unit: string; field?: string; label?: string }>;
+}
 
 async function req<T>(path: string, init?: RequestInit): Promise<T> {
   const { headers, ...rest } = init || {};
   const res = await fetch(`${BASE}${path}`, {
     ...rest,
-    headers: { "Content-Type": "application/json", ...(headers || {}) },
+    headers: { "Content-Type": "application/json", ...authHeaders(), ...(headers || {}) },
   });
   if (!res.ok) {
     const errText = await res.text();
-    throw new Error(`HTTP ${res.status}: ${errText}`);
+    if (res.status === 401) window.dispatchEvent(new Event("need-admin"));
+    let message = errText;
+    try {
+      const detail = JSON.parse(errText).detail;
+      if (typeof detail === "string") message = detail;
+    } catch {
+      /* upstream returned plain text */
+    }
+    throw new Error(message || "请求失败，请稍后重试");
   }
   return (await res.json()) as T;
 }
 
 export const api = {
+  preview: (ns: string, id: string) =>
+    req<Trial>(`/namespaces/${ns}/changesets/${id}/preview`, { method: "POST" }),
+  versions: (ns: string, slug: string) =>
+    req<{ version: number; title: string }[]>(`/namespaces/${ns}/ontologies/${slug}/versions`),
+  restore: (ns: string, slug: string, v: number, expected: number) =>
+    req<{ published_version: number }>(
+      `/namespaces/${ns}/ontologies/${slug}/versions/${v}/restore?expected_version=${expected}`,
+      { method: "POST" },
+    ),
   listNamespaces: () => req<Namespace[]>("/namespaces"),
   createNamespace: (slug: string, name: string) =>
     req<Namespace>("/namespaces", {
@@ -38,21 +74,24 @@ export const api = {
   bootstrapDemo: (slug: string) =>
     req<{ ok: boolean; changeset_id: string; mining_summary: Record<string, unknown> }>(
       `/namespaces/${slug}/demo/bootstrap`,
-      { method: "POST" }
+      { method: "POST" },
     ),
 
   listSources: (slug: string) => req<DataSource[]>(`/namespaces/${slug}/sources`),
-  testSourceConfig: (
-    slug: string,
-    body: { kind: DataSource["kind"]; config: Record<string, unknown> }
-  ) =>
+  testSourceConfig: (slug: string, body: { kind: DataSource["kind"]; config: Record<string, unknown> }) =>
     req<{ ok: boolean; message: string; details: Record<string, unknown> }>(
       `/namespaces/${slug}/sources/test-config`,
-      { method: "POST", body: JSON.stringify(body) }
+      { method: "POST", body: JSON.stringify(body) },
     ),
   createSource: (
     slug: string,
-    body: { name: string; kind: DataSource["kind"]; description: string; config: Record<string, unknown> }
+    body: {
+      name: string;
+      kind: DataSource["kind"];
+      description: string;
+      scope_filter?: Record<string, unknown>;
+      config: Record<string, unknown>;
+    },
   ) =>
     req<DataSource>(`/namespaces/${slug}/sources`, {
       method: "POST",
@@ -65,6 +104,7 @@ export const api = {
     Array.from(files).forEach((f) => form.append("files", f));
     const res = await fetch(`${BASE}/namespaces/${slug}/sources/upload-docs`, {
       method: "POST",
+      headers: authHeaders(),
       body: form,
     });
     if (!res.ok) throw new Error(`HTTP ${res.status}: ${await res.text()}`);
@@ -81,14 +121,18 @@ export const api = {
       auto_sync_enabled?: boolean;
       sync_interval_minutes?: number;
       auto_mine_on_drift?: boolean;
-    }
+    },
   ) =>
     req<DataSource>(`/namespaces/${slug}/sources/${sourceId}/schedule`, {
       method: "PATCH",
       body: JSON.stringify(body),
     }),
 
-  runMining: (slug: string, ontology_slug = "enterprise-domain", ontology_name = "Enterprise Domain Ontology") =>
+  runMining: (
+    slug: string,
+    ontology_slug = "enterprise-domain",
+    ontology_name = "Enterprise Domain Ontology",
+  ) =>
     req<ChangesetSummary>(`/namespaces/${slug}/mining/run`, {
       method: "POST",
       body: JSON.stringify({ ontology_slug, ontology_name }),
@@ -108,7 +152,7 @@ export const api = {
     csId: string,
     itemId: string,
     decision_status: string,
-    human_rationale = ""
+    human_rationale = "",
   ) =>
     req<Record<string, unknown>>(`/namespaces/${slug}/changesets/${csId}/items/${itemId}`, {
       method: "PATCH",
@@ -118,10 +162,10 @@ export const api = {
     req<{ approved_count: number }>(`/namespaces/${slug}/changesets/${csId}/batch-approve-p2`, {
       method: "POST",
     }),
-  publishChangeset: (slug: string, csId: string, approve_all_pending = false) =>
+  publishChangeset: (slug: string, csId: string, approve_all_pending = false, digest?: string) =>
     req<Record<string, unknown>>(`/namespaces/${slug}/changesets/${csId}/publish`, {
       method: "POST",
-      body: JSON.stringify({ auto_approve_p2: true, approve_all_pending }),
+      body: JSON.stringify({ auto_approve_p2: true, approve_all_pending, digest }),
     }),
 
   listOntologies: (slug: string) => req<OntologyInfo[]>(`/namespaces/${slug}/ontologies`),
@@ -132,7 +176,7 @@ export const api = {
     req<W3CExport>(`/namespaces/${slug}/ontologies/${ontoSlug}/export/w3c`),
   importW3C: (
     slug: string,
-    body: { slug: string; name: string; turtle_content: string; publish_immediately: boolean }
+    body: { slug: string; name: string; turtle_content: string; publish_immediately: boolean },
   ) =>
     req<Record<string, unknown>>(`/namespaces/${slug}/ontologies/import/w3c`, {
       method: "POST",
@@ -159,7 +203,7 @@ export const api = {
       description: string;
       sql_expression: string;
       unit: string;
-    }
+    },
   ) =>
     req<Record<string, unknown>>(`/namespaces/${slug}/metrics`, {
       method: "POST",
@@ -176,7 +220,7 @@ export const api = {
       column_denylist: string[];
       doc_acl_tags: string[];
       auto_deny_pii?: boolean;
-    }
+    },
   ) =>
     req<Record<string, unknown>>(`/namespaces/${slug}/grants`, {
       method: "POST",
@@ -197,31 +241,29 @@ export const api = {
       body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list", params: {} }),
     }),
 
-  listEvalScenarios: (slug: string) =>
-    req<EvalScenario[]>(`/namespaces/${slug}/evaluations/scenarios`),
+  listEvalScenarios: (slug: string) => req<EvalScenario[]>(`/namespaces/${slug}/evaluations/scenarios`),
   createEvalScenario: (
     slug: string,
     body: {
       name: string;
       question: string;
       expected_tier?: string | null;
-      assertions: Array<{ type: string; value: string }>;
-    }
+      assertions: Array<{ type: string; value: unknown; field?: string }>;
+    },
   ) =>
-    req<{ id: string; name: string; question: string }>(
-      `/namespaces/${slug}/evaluations/scenarios`,
-      { method: "POST", body: JSON.stringify(body) }
-    ),
+    req<{ id: string; name: string; question: string }>(`/namespaces/${slug}/evaluations/scenarios`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
   autoGenerateEvalScenarios: (slug: string) =>
     req<{ created_count: number; scenarios: EvalScenario[] }>(
       `/namespaces/${slug}/evaluations/scenarios/auto-generate`,
-      { method: "POST" }
+      { method: "POST" },
     ),
   deleteEvalScenario: (slug: string, scenarioId: string) =>
-    req<{ deleted: boolean; id: string }>(
-      `/namespaces/${slug}/evaluations/scenarios/${scenarioId}`,
-      { method: "DELETE" }
-    ),
+    req<{ deleted: boolean; id: string }>(`/namespaces/${slug}/evaluations/scenarios/${scenarioId}`, {
+      method: "DELETE",
+    }),
   listEvalRuns: (slug: string) => req<EvalRun[]>(`/namespaces/${slug}/evaluations/runs`),
   runEvaluation: (slug: string) =>
     req<EvalRun>(`/namespaces/${slug}/evaluations/runs`, {
@@ -242,11 +284,9 @@ export const api = {
       method: "PUT",
       body: JSON.stringify(body),
     }),
-  testLlmSettings: () =>
-    req<{ ok: boolean; message: string }>("/system/llm/test", { method: "POST" }),
+  testLlmSettings: () => req<{ ok: boolean; message: string }>("/system/llm/test", { method: "POST" }),
 
-  listExperiences: (slug: string) =>
-    req<ExecutionRecipe[]>(`/namespaces/${slug}/experiences`),
+  listExperiences: (slug: string) => req<ExecutionRecipe[]>(`/namespaces/${slug}/experiences`),
   verifyExperience: (slug: string, recipeId: string) =>
     req<ExecutionRecipe>(`/namespaces/${slug}/experiences/${recipeId}/verify`, { method: "POST" }),
   deleteExperience: (slug: string, recipeId: string) =>
@@ -259,6 +299,8 @@ export const api = {
     req<{ deleted: boolean; id: string }>(`/namespaces/${slug}/runtimes/${runtimeId}`, {
       method: "DELETE",
     }),
+  cancelTask: (ns: string, id: string) =>
+    req<AgentTaskInfo>(`/namespaces/${ns}/tasks/${id}/cancel`, { method: "POST" }),
   listAgentTasks: (slug: string) => req<AgentTaskInfo[]>(`/namespaces/${slug}/tasks`),
   createAgentTask: (
     slug: string,
@@ -268,7 +310,7 @@ export const api = {
       title?: string;
       prompt?: string;
       context?: Record<string, unknown>;
-    }
+    },
   ) =>
     req<AgentTaskInfo>(`/namespaces/${slug}/tasks`, {
       method: "POST",

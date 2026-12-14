@@ -14,7 +14,7 @@ migrate:
 	cd backend && uv run alembic upgrade head
 
 api:
-	cd backend && uv run uvicorn ontopulse.main:app --reload --host 0.0.0.0 --port 8000
+	cd backend && uv run uvicorn ontopulse.main:app --reload --host 127.0.0.1 --port 8000
 
 worker:
 	cd backend && uv run ontopulse-worker

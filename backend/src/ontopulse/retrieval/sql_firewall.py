@@ -63,6 +63,7 @@ def validate_sql_firewall(
 
     # Reject dangerous nested commands or mutating expressions
     forbidden_nodes = (
+        exp.Into,
         exp.Insert,
         exp.Update,
         exp.Delete,
@@ -74,6 +75,22 @@ def validate_sql_firewall(
         exp.Merge,
     )
     for node in stmt.walk():
+        if isinstance(node, exp.Anonymous) and node.name.lower() not in {
+            "date_trunc",
+            "strftime",
+            "ifnull",
+            "round",
+            "year",
+            "month",
+            "day",
+            "median",
+            "approx_count_distinct",
+        }:
+            return FirewallVerdict(False, "仅支持已知只读函数")
+        if isinstance(node, exp.Table) and (
+            not isinstance(node.this, exp.Identifier) or node.catalog
+        ):
+            return FirewallVerdict(False, "只允许已登记的表和视图")
         if isinstance(node, forbidden_nodes):
             return FirewallVerdict(
                 allowed=False,
@@ -87,7 +104,7 @@ def validate_sql_firewall(
     alias_to_table: dict[str, str] = {}
     for tbl in stmt.find_all(exp.Table):
         t_name = _normalize_ident(tbl.name)
-        if not t_name or t_name in cte_names:
+        if not t_name or (t_name in cte_names and not tbl.db):
             continue
         if t_name not in tables_ref:
             tables_ref.append(t_name)
@@ -127,7 +144,9 @@ def validate_sql_firewall(
             if isinstance(parent, exp.Count):
                 continue
             if isinstance(parent, exp.Column) and parent.table:
-                resolved = alias_to_table.get(_normalize_ident(parent.table), _normalize_ident(parent.table))
+                resolved = alias_to_table.get(
+                    _normalize_ident(parent.table), _normalize_ident(parent.table)
+                )
                 if _table_has_denied(resolved):
                     return FirewallVerdict(
                         allowed=False,
@@ -172,17 +191,19 @@ def validate_sql_firewall(
                         )
 
     # 6. Inject or clamp LIMIT
-    if isinstance(stmt, exp.Select):
+    if isinstance(stmt, (exp.Select, exp.Union)):
         limit_node = stmt.args.get("limit")
         if limit_node is None:
             stmt = stmt.limit(max_rows)
         else:
             try:
                 lit = limit_node.expression
-                if isinstance(lit, exp.Literal) and lit.is_int and int(lit.this) > max_rows:
+                if not isinstance(lit, exp.Literal) or not lit.is_int or int(lit.this) < 0:
+                    return FirewallVerdict(False, "LIMIT 必须为非负整数")
+                if int(lit.this) > max_rows:
                     stmt = stmt.limit(max_rows)
             except Exception:
-                pass
+                return FirewallVerdict(False, "无法校验 LIMIT")
 
     return FirewallVerdict(
         allowed=True,

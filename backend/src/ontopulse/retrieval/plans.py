@@ -1,0 +1,284 @@
+"""Bounded, read-only set plans. Missing inputs must never look like empty results."""
+
+import json
+import re
+import time
+import uuid
+from datetime import UTC, datetime
+from decimal import Decimal
+from typing import Any
+
+from fastapi import HTTPException
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from ontopulse.core.security import sha256_json
+from ontopulse.models.orm import (
+    ExecutionRecipe,
+    GrantProfile,
+    GroundingLink,
+    Ontology,
+    OntologyClass,
+)
+
+OPERATORS = {"group_sum", "semi_join", "anti_join", "summarize"}
+MAX_ROWS = 10000
+Row = dict[str, Any]
+
+
+def number(value: Any) -> Decimal:
+    amount = Decimal(str(value))
+    if not amount.is_finite():
+        raise ValueError("数值不可用")
+    return amount
+
+
+def scalar(value: Any) -> str | int:
+    if type(value) not in (int, str) or value == "":
+        raise ValueError("关联键缺失或类型不支持")
+    return value
+
+
+def aggregate(step: Row, outputs: dict[str, Any]) -> list[Row]:
+    kind = step["kind"]
+    rows = outputs[step["input"]]
+    if kind in {"semi_join", "anti_join"}:
+        members = set()
+        for other in outputs[step["right"]]:
+            group = other[step["right_key"]]
+            for x in group if isinstance(group, list) else [group]:
+                members.add(scalar(x))
+        keys = [scalar(row[step["key"]]) for row in rows]
+        if len({type(key) for key in (*members, *keys)}) > 1:
+            raise ValueError("关联键类型不一致")
+        return [
+            row
+            for row, k in zip(rows, keys, strict=True)
+            if (k in members) == (kind == "semi_join")
+        ]
+    values: dict[Any, Decimal] = {}
+    key, field = step["key"], step["field"]
+    for row in rows:
+        k = scalar(row[key])
+        value = number(row[field])
+        if kind == "group_sum":
+            values[k] = values.get(k, Decimal(0)) + value
+        else:
+            if k in values and values[k] != value:
+                raise ValueError("同一对象有多个不同金额")
+            values[k] = value
+    if kind == "group_sum":
+        return [
+            {key: k, field: v}
+            for k, v in values.items()
+            if "min" not in step or v >= number(step["min"])
+        ]
+    if kind != "summarize":
+        raise ValueError("未知运算")
+    total = sum(values.values(), Decimal(0))
+    return [
+        {
+            "ids": sorted(values),
+            "count": len(values),
+            "amount": int(total) if total == total.to_integral() else format(total, "f"),
+        }
+    ]
+
+
+def validate_graph(steps: list[Row]) -> None:
+    if not 1 <= len(steps) <= 24:
+        raise ValueError("查询需要 1 到 24 步")
+    pending: set[str] = set()
+    seen: set[str] = set()
+    for i, step in enumerate(steps):
+        sid = str(step.get("id") or f"s{i + 1}")
+        kind = step.get("kind", "object_query")
+        if not re.fullmatch(r"[A-Za-z0-9_]+", sid) or sid in seen or sid == "params":
+            raise ValueError("步骤名称重复或无效")
+        deps = set()
+        if kind in OPERATORS:
+            deps.add(step["input"])
+            if kind in {"semi_join", "anti_join"}:
+                deps.add(step["right"])
+        elif kind not in {"object_query", "metric", "sql"}:
+            raise ValueError("请通过只读业务对象接入 API 或 MCP")
+        if "{{" in json.dumps(step):
+            if kind != "object_query":
+                raise ValueError("仅对象过滤条件允许参数")
+            deps.update(
+                x
+                for x in re.findall(r"\{\{\s*(\w+)\.", json.dumps(step.get("filters", {})))
+                if x != "params"
+            )
+            if "{{" in json.dumps({k: v for k, v in step.items() if k != "filters"}):
+                raise ValueError("仅过滤条件允许参数")
+        if not deps <= seen:
+            raise ValueError("引用的前置步骤不存在")
+        pending.difference_update(deps)
+        pending.add(sid)
+        seen.add(sid)
+    if len(pending) != 1:
+        raise ValueError("存在未参与最终计算的取数步骤")
+
+
+async def verify_plan(session: AsyncSession, r: ExecutionRecipe) -> tuple[str, str]:
+    from ontopulse.retrieval.resolver import execute_recipe
+
+    result = await execute_recipe(session, r.namespace_id, r)
+    if not result.get("ok"):
+        raise HTTPException(422, result.get("error", "无法复算"))
+    names = sorted(
+        {s["class_name"] for s in r.steps_json if s.get("kind", "object_query") == "object_query"}
+    )
+    links = await session.scalars(
+        select(GroundingLink.asset_id)
+        .join(OntologyClass, OntologyClass.id == GroundingLink.target_id)
+        .where(
+            OntologyClass.namespace_id == r.namespace_id,
+            OntologyClass.name.in_(names),
+            OntologyClass.status == "published",
+            GroundingLink.status == "published",
+        )
+    )
+    r.involved_class_names = names
+    r.involved_asset_ids = sorted(set(r.involved_asset_ids or []) | {str(i) for i in links})
+    r.trust_status = "verified"
+    r.stale_reason = ""
+    await session.flush()
+    rows = result["data"]
+    checksum = sha256_json(json.loads(json.dumps(rows, default=str)))
+    if len(rows) == 1 and all(k in rows[0] for k in ("amount", "count", "ids")):
+        label = r.steps_json[-1].get("label", "")
+        unit = r.steps_json[-1].get("unit", "")
+        return f"{label}共 {rows[0]['count']} 项，合计 {rows[0]['amount']}{unit}", checksum
+    return f"共 {len(rows)} 条记录", checksum
+
+
+async def publish_plan(session: AsyncSession, onto: Ontology, p: Row) -> tuple[uuid.UUID, str, str]:
+    steps = p.get("steps")
+    patterns = p.get("question_patterns")
+    if (
+        not isinstance(steps, list)
+        or not steps
+        or not all(
+            isinstance(s, dict)
+            and s.get("kind") in OPERATORS | {"object_query"}
+            and (s["kind"] != "object_query" or s.get("class_name"))
+            for s in steps
+        )
+    ):
+        raise HTTPException(422, "请使用业务对象和集合运算定义只读方案")
+    if (
+        not isinstance(patterns, list)
+        or not patterns
+        or not all(isinstance(x, str) and x.strip() for x in patterns)
+    ):
+        raise HTTPException(422, "请提供方案可回答的完整问题")
+    rec = await session.scalar(
+        select(ExecutionRecipe).where(
+            ExecutionRecipe.namespace_id == onto.namespace_id, ExecutionRecipe.name == p["name"]
+        )
+    )
+    if rec is None:
+        rec = ExecutionRecipe(
+            namespace_id=onto.namespace_id, ontology_id=onto.id, name=p["name"], success_count=0
+        )
+        session.add(rec)
+    elif rec.ontology_id != onto.id:
+        raise HTTPException(409, "同名方案已被占用")
+    rec.summary = str(p.get("summary") or "")
+    rec.question_patterns = patterns
+    rec.steps_json = steps
+    rec.involved_asset_ids = []
+    rec.protocol_kinds = sorted({s["kind"] for s in steps})
+    answer, checksum = await verify_plan(session, rec)
+    return rec.id, answer, checksum
+
+
+def canonical(text: str) -> str:
+    return re.sub(r"\s+", "", text.casefold()).rstrip("。?？")
+
+
+async def answer_plan(
+    session: AsyncSession,
+    namespace_id: uuid.UUID,
+    question: str,
+    grant: GrantProfile | None,
+    params: Row | None = None,
+) -> Row | None:
+    from ontopulse.retrieval.resolver import execute_recipe
+
+    t = time.monotonic()
+    recipes = await session.scalars(
+        select(ExecutionRecipe).where(
+            ExecutionRecipe.namespace_id == namespace_id,
+            ExecutionRecipe.trust_status.in_(["verified", "stale"]),
+        )
+    )
+    text = canonical(question)
+    matches = [r for r in recipes if text in {canonical(p) for p in [r.name, *r.question_patterns]}]
+    if not matches:
+        return None
+    rec = matches[0]
+    result: Row = {}
+    if len(matches) > 1:
+        result["error"] = "多个口径同时匹配，请指定方案名"
+    elif rec.trust_status == "stale":
+        result["error"] = "数据源结构已变化，请重新验证"
+    else:
+        result = await execute_recipe(session, namespace_id, rec, params, grant)
+    ok = bool(result.get("ok"))
+    if ok:
+        rec.success_count += 1
+        rec.last_used_at = datetime.now(UTC)
+    else:
+        rec.failure_count += 1
+    await session.flush()
+    rows = result.get("data", [])
+    summary = json.dumps(rows[:5], default=str, ensure_ascii=False)
+    if rows and isinstance(rows[0], dict) and set(rows[0]) == {"ids", "count", "amount"}:
+        row = rows[0]
+        final = rec.steps_json[-1]
+        label = final.get("label", "")
+        unit = final.get("unit", "")
+        summary = f"{label}共 {row['count']} 项，合计 {row['amount']}{unit}。" + (
+            "编号 " + "、".join(map(str, row["ids"][:30])) if row["ids"] else ""
+        )
+        if len(row["ids"]) > 30:
+            summary += " 等，完整清单见结果"
+    steps = result.get("steps_executed", [])
+    return {
+        "ok": ok,
+        "incomplete": not ok,
+        "tier": "tier2_recipe",
+        "resolution": "recipe_hit",
+        "ontology_version": await session.scalar(
+            select(Ontology.version).where(Ontology.id == rec.ontology_id)
+        )
+        if rec.ontology_id
+        else None,
+        "fast_path": True,
+        "execution_mode": "recipe",
+        "recipe": {
+            "id": str(rec.id),
+            "name": rec.name,
+            "summary": rec.summary,
+            "success_count": rec.success_count,
+        },
+        "answer": summary if ok else "暂不能给出完整结论。" + result.get("error", "依赖不可用"),
+        "data": rows,
+        "steps_executed": steps,
+        "trace": steps,
+        "latency_ms": int((time.monotonic() - t) * 1000),
+        "llm_calls": 0,
+        "citations": [
+            {
+                "type": "ontology_class",
+                "kind": "class",
+                "name": x,
+                "ref": "class:" + x,
+                "summary": x,
+            }
+            for x in rec.involved_class_names
+        ],
+    }

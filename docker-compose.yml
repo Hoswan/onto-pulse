@@ -7,7 +7,7 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-ontopulse}
       POSTGRES_DB: ${POSTGRES_DB:-ontopulse}
     ports:
-      - "${POSTGRES_PORT:-5432}:5432"
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
     volumes:
       - ontopulse_pgdata:/var/lib/postgresql/data
       - ./docker/init-postgres.sql:/docker-entrypoint-initdb.d/init-postgres.sql:ro
@@ -29,7 +29,10 @@ services:
     environment:
       ONTOPULSE_DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-ontopulse}:${POSTGRES_PASSWORD:-ontopulse}@postgres:5432/${POSTGRES_DB:-ontopulse}
       ONTOPULSE_DATABASE_SYNC_URL: postgresql+psycopg://${POSTGRES_USER:-ontopulse}:${POSTGRES_PASSWORD:-ontopulse}@postgres:5432/${POSTGRES_DB:-ontopulse}
+      ONTOPULSE_ENV: ${ONTOPULSE_ENV:-development}
+      ONTOPULSE_ENCRYPTION_KEY: ${ONTOPULSE_ENCRYPTION_KEY:-}
       ONTOPULSE_SECRET_KEY: ${ONTOPULSE_SECRET_KEY:-dev-secret-key-change-in-production-32chars}
+      ONTOPULSE_REQUIRE_BUSINESS_CHECKS: ${ONTOPULSE_REQUIRE_BUSINESS_CHECKS:-false}
       ONTOPULSE_ADMIN_TOKEN: ${ONTOPULSE_ADMIN_TOKEN:-}
       ONTOPULSE_DATA_DIR: /var/lib/ontopulse
       ONTOPULSE_LLM_BASE_URL: ${ONTOPULSE_LLM_BASE_URL:-https://api.openai.com/v1}
@@ -37,7 +40,7 @@ services:
       ONTOPULSE_LLM_MODEL: ${ONTOPULSE_LLM_MODEL:-gpt-4o}
       ONTOPULSE_EMBEDDING_MODEL: ${ONTOPULSE_EMBEDDING_MODEL:-text-embedding-3-small}
     ports:
-      - "${API_PORT:-8000}:8000"
+      - "127.0.0.1:${API_PORT:-8000}:8000"
     volumes:
       - ./examples:/workspace/examples:ro
       - ontopulse_data:/var/lib/ontopulse
@@ -61,6 +64,8 @@ services:
       ONTOPULSE_AUTO_MIGRATE: "false"
       ONTOPULSE_DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-ontopulse}:${POSTGRES_PASSWORD:-ontopulse}@postgres:5432/${POSTGRES_DB:-ontopulse}
       ONTOPULSE_DATABASE_SYNC_URL: postgresql+psycopg://${POSTGRES_USER:-ontopulse}:${POSTGRES_PASSWORD:-ontopulse}@postgres:5432/${POSTGRES_DB:-ontopulse}
+      ONTOPULSE_ENV: ${ONTOPULSE_ENV:-development}
+      ONTOPULSE_ENCRYPTION_KEY: ${ONTOPULSE_ENCRYPTION_KEY:-}
       ONTOPULSE_SECRET_KEY: ${ONTOPULSE_SECRET_KEY:-dev-secret-key-change-in-production-32chars}
       ONTOPULSE_DATA_DIR: /var/lib/ontopulse
       ONTOPULSE_LLM_BASE_URL: ${ONTOPULSE_LLM_BASE_URL:-https://api.openai.com/v1}
@@ -81,7 +86,7 @@ services:
       api:
         condition: service_healthy
     ports:
-      - "${WEB_PORT:-5173}:80"
+      - "127.0.0.1:${WEB_PORT:-5173}:80"
     restart: unless-stopped
 
 volumes:

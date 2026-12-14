@@ -15,6 +15,7 @@ from ontopulse.connectors.base import (
     infer_implicit_fks,
 )
 from ontopulse.core.config import get_settings
+from ontopulse.core.privacy import profile_values
 from ontopulse.models.enums import AssetKind, DataSourceKind
 
 SUPPORTED_LAKE_EXTS = {".parquet", ".csv", ".tsv", ".jsonl", ".json"}
@@ -60,6 +61,9 @@ class DuckDbConnector(BaseConnector):
         tables = []
         for fpath in files:
             view_name = fpath.stem.replace("-", "_").replace(" ", "_")
+            if any(view_name.casefold() == n.casefold() for n, _ in tables):
+                conn.close()
+                raise ValueError(f"同名湖仓文件无法确定来源：{view_name}")
             safe_path = str(fpath).replace("'", "''")
             ext = fpath.suffix.lower()
             if ext == ".parquet":
@@ -138,10 +142,14 @@ class DuckDbConnector(BaseConnector):
                             if agg:
                                 n_tot, n_nn, n_dist = int(agg[0]), int(agg[1]), int(agg[2])
                                 col_stats["sample_size"] = n_tot
-                                col_stats["null_ratio"] = round(1.0 - n_nn / n_tot, 4) if n_tot else 0.0
+                                col_stats["null_ratio"] = (
+                                    round(1.0 - n_nn / n_tot, 4) if n_tot else 0.0
+                                )
                                 col_stats["distinct_count"] = n_dist
                                 col_stats["is_low_cardinality"] = 0 < n_dist <= top_k
-                                if 0 < n_dist <= top_k:
+                                if 0 < n_dist <= top_k and profile_values(
+                                    col_name, self.scope_filter
+                                ):
                                     dist_rows = conn.execute(
                                         f"SELECT CAST({q_col} AS VARCHAR), COUNT(*) AS cnt "
                                         f"FROM (SELECT {q_col} FROM {sql_ref} LIMIT {sample_limit}) "
@@ -161,7 +169,12 @@ class DuckDbConnector(BaseConnector):
 
                     is_pk = str(key_flag or "").upper() == "PRI"
                     col_records.append(
-                        {"name": col_name, "data_type": str(col_type), "is_pk": is_pk, "stats": col_stats}
+                        {
+                            "name": col_name,
+                            "data_type": str(col_type),
+                            "is_pk": is_pk,
+                            "stats": col_stats,
+                        }
                     )
                     result.assets.append(
                         DiscoveredAsset(
@@ -194,11 +207,17 @@ class DuckDbConnector(BaseConnector):
         try:
             table_target = str(params["table"])
             sql_ref = next(
-                (ref for name, ref in tables if name == table_target or name.endswith(f".{table_target}")),
+                (
+                    ref
+                    for name, ref in tables
+                    if name == table_target or name.endswith(f".{table_target}")
+                ),
                 None,
             )
             if not sql_ref:
-                return ProbeResult(ok=False, summary=f"Table not found in DuckDB source: {table_target}")
+                return ProbeResult(
+                    ok=False, summary=f"Table not found in DuckDB source: {table_target}"
+                )
 
             if action == "sample_rows":
                 limit = min(int(params.get("limit", 10)), 50)

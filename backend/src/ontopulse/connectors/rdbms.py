@@ -16,6 +16,7 @@ from ontopulse.connectors.base import (
     infer_implicit_fks,
 )
 from ontopulse.core.config import get_settings
+from ontopulse.core.privacy import profile_values
 from ontopulse.models.enums import AssetKind, DataSourceKind
 
 
@@ -63,7 +64,9 @@ class RdbmsConnector(BaseConnector):
         settings = get_settings()
         connect_args: dict[str, Any] = {}
         if self.kind == DataSourceKind.POSTGRES:
-            connect_args["options"] = f"-c statement_timeout={settings.query_timeout_seconds * 1000}"
+            connect_args["options"] = (
+                f"-c statement_timeout={settings.query_timeout_seconds * 1000}"
+            )
         elif self.kind == DataSourceKind.SQLITE:
             connect_args["timeout"] = settings.query_timeout_seconds
         elif self.kind == DataSourceKind.MYSQL:
@@ -73,7 +76,14 @@ class RdbmsConnector(BaseConnector):
         return create_engine(self._build_url(), pool_pre_ping=True, connect_args=connect_args)
 
     def _is_schema_included(self, schema: str) -> bool:
-        ignored = {"information_schema", "pg_catalog", "pg_toast", "mysql", "performance_schema", "sys"}
+        ignored = {
+            "information_schema",
+            "pg_catalog",
+            "pg_toast",
+            "mysql",
+            "performance_schema",
+            "sys",
+        }
         if schema in ignored:
             return False
         include_schemas = self.scope_filter.get("schemas")
@@ -150,19 +160,25 @@ class RdbmsConnector(BaseConnector):
                     stats["is_low_cardinality"] = 0 < n_distinct <= top_k
 
                     # Capture Top-K value distribution for low-cardinality / potential enum columns
-                    if 0 < n_distinct <= top_k:
+                    if 0 < n_distinct <= top_k and profile_values(col_name, self.scope_filter):
                         top_sql = text(
                             f"SELECT {q_col} AS val, COUNT(*) AS cnt "
                             f"FROM (SELECT {q_col} FROM {q_tbl} LIMIT :lim) AS _s "
                             f"WHERE {q_col} IS NOT NULL "
                             f"GROUP BY {q_col} ORDER BY cnt DESC LIMIT :topk"
                         )
-                        dist_rows = conn.execute(top_sql, {"lim": sample_limit, "topk": top_k}).mappings().all()
+                        dist_rows = (
+                            conn.execute(top_sql, {"lim": sample_limit, "topk": top_k})
+                            .mappings()
+                            .all()
+                        )
                         stats["top_values"] = [
                             {
                                 "value": str(r["val"]),
                                 "count": int(r["cnt"]),
-                                "ratio": round(int(r["cnt"]) / n_non_null, 4) if n_non_null else 0.0,
+                                "ratio": round(int(r["cnt"]) / n_non_null, 4)
+                                if n_non_null
+                                else 0.0,
                             }
                             for r in dist_rows
                         ]
@@ -232,7 +248,9 @@ class RdbmsConnector(BaseConnector):
                         indexes = insp.get_indexes(tbl_name, schema=schema) or []
 
                         try:
-                            tbl_comment = (insp.get_table_comment(tbl_name, schema=schema) or {}).get("text") or ""
+                            tbl_comment = (
+                                insp.get_table_comment(tbl_name, schema=schema) or {}
+                            ).get("text") or ""
                         except NotImplementedError:
                             tbl_comment = ""
 
@@ -291,7 +309,12 @@ class RdbmsConnector(BaseConnector):
                             c_stats = col_stats_map.get(col_name, {})
 
                             col_records_for_fk.append(
-                                {"name": col_name, "data_type": col_type, "is_pk": is_pk, "stats": c_stats}
+                                {
+                                    "name": col_name,
+                                    "data_type": col_type,
+                                    "is_pk": is_pk,
+                                    "stats": c_stats,
+                                }
                             )
 
                             result.assets.append(
@@ -305,7 +328,9 @@ class RdbmsConnector(BaseConnector):
                                     metadata={
                                         "data_type": col_type,
                                         "nullable": bool(col.get("nullable", True)),
-                                        "default": str(col["default"]) if col.get("default") is not None else None,
+                                        "default": str(col["default"])
+                                        if col.get("default") is not None
+                                        else None,
                                         "is_primary_key": is_pk,
                                         "foreign_key": fk_by_col.get(col_name),
                                     },
@@ -337,7 +362,11 @@ class RdbmsConnector(BaseConnector):
             with engine.connect() as conn:
                 if action == "sample_rows":
                     limit = min(int(params.get("limit", 10)), 50)
-                    rows = conn.execute(text(f"SELECT * FROM {q_tbl} LIMIT :lim"), {"lim": limit}).mappings().all()
+                    rows = (
+                        conn.execute(text(f"SELECT * FROM {q_tbl} LIMIT :lim"), {"lim": limit})
+                        .mappings()
+                        .all()
+                    )
                     data = [dict(r) for r in rows]
                     return ProbeResult(
                         ok=True,
