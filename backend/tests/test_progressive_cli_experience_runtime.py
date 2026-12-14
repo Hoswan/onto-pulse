@@ -135,6 +135,11 @@ async def test_progressive_schema_object_query_experience_and_runtime_dispatch(
                 },
             )
             assert exp.status_code == 201
+            change=f"/api/v1/namespaces/{slug}/changesets/{exp.json()['changeset_id']}"
+            trial=await client.post(change+"/preview")
+            assert trial.status_code==200,trial.text
+            release=await client.post(change+"/publish",json={"approve_all_pending":True,"digest":trial.json()["digest"]})
+            assert release.status_code==200,release.text
             exp_id = exp.json()["id"]
 
             # Second /resolve hits verified experience in 1 step!
@@ -178,6 +183,11 @@ async def test_progressive_schema_object_query_experience_and_runtime_dispatch(
                 },
             )
             assert act.status_code == 201
+            change=f"/api/v1/namespaces/{slug}/changesets/{act.json()['changeset_id']}"
+            trial=await client.post(change+"/preview")
+            assert trial.status_code==200,trial.text
+            release=await client.post(change+"/publish",json={"approve_all_pending":True,"digest":trial.json()["digest"]})
+            assert release.status_code==200,release.text
 
             act_missing = await client.post(
                 f"/api/v1/namespaces/{slug}/exec/action",

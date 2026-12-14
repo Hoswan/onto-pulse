@@ -392,6 +392,8 @@ async def agentic_retrieve(
     namespace_id: uuid.UUID,
     question: str,
     grant: GrantProfile | None = None,
+    params: dict[str, Any] | None = None,
+    domain: str | None = None,
 ) -> dict[str, Any]:
     """Resolve a natural-language question through Governed Metrics -> Federated Query -> GraphRAG with execution trace."""
     import asyncio
@@ -401,14 +403,17 @@ async def agentic_retrieve(
     from ontopulse.models.orm import DataSource
 
     t0 = time.monotonic()
+    from ontopulse.retrieval.intent import clarify, domain_id, metric_match
     from ontopulse.retrieval.plans import answer_plan
 
-    plan = await answer_plan(session, namespace_id, question, grant)
+    oid = await domain_id(session, namespace_id, domain)
+    if domain and not oid:
+        return clarify("该业务域尚未发布")
+    plan = await answer_plan(session, namespace_id, question, grant, params, oid)
     if plan is not None:
         return plan
     q_low = question.lower().strip()
     q_tokens = _tokenize(question)
-    q_specific = q_tokens - _GENERIC_QUERY_STOPWORDS
     llm = get_llm_client()
     llm_configured = llm.is_configured
     trace: list[dict[str, Any]] = []
@@ -427,31 +432,17 @@ async def agentic_retrieve(
             )
         ).all()
     )
-    matched_metric: GovernedMetric | None = None
-    matched_reason = ""
-    best_metric_score = 0.0
-    for m in metrics:
-        names = [m.name.lower(), *(s.lower() for s in (m.synonyms or []))]
-        direct_hit = next((n for n in names if n and n in q_low), None)
-        if direct_hit:
-            matched_metric = m
-            matched_reason = f"命中指标「{m.name}」（匹配词：{direct_hit}）"
-            best_metric_score = 10.0
-            break
-        # Match strictly against metric identity (name + synonyms), never prose description keywords
-        m_id_tokens = _tokenize(" ".join([m.name, *(m.synonyms or [])])) - _GENERIC_QUERY_STOPWORDS
-        if not m_id_tokens:
-            continue
-        overlap_tokens = q_specific & m_id_tokens
-        overlap = len(overlap_tokens)
-        coverage = overlap / max(len(m_id_tokens), 1)
-        if overlap >= 2 and coverage >= 0.4 and overlap > best_metric_score:
-            best_metric_score = float(overlap)
-            matched_metric = m
-            matched_reason = (
-                f"语义词重叠命中指标「{m.name}」（{', '.join(sorted(overlap_tokens))}）"
-            )
-
+    metrics = [m for m in metrics if not oid or m.ontology_id == oid]
+    hit = metric_match(metrics, question, params)
+    if isinstance(hit, dict):
+        return hit
+    if isinstance(hit, tuple):
+        matched_metric, scoped_sql, scope = hit
+    else:
+        matched_metric, scoped_sql, scope = None, "", {}
+    if not matched_metric and params:
+        return clarify("当前没有能处理这些条件的已发布口径")
+    matched_reason = "匹配已发布指标，已核对查询范围"
     if matched_metric is not None:
         trace.append(
             {
@@ -464,9 +455,11 @@ async def agentic_retrieve(
         )
         t_exec = time.monotonic()
         exec_res = await execute_federated_sql(
-            session, namespace_id, matched_metric.sql_expression, grant=grant
+            session, namespace_id, scoped_sql, grant=grant, max_rows=201
         )
         exec_ms = int((time.monotonic() - t_exec) * 1000)
+        if exec_res.get("ok") and len(exec_res["rows"]) > 200:
+            return clarify("结果超过 200 行，请增加筛选条件或使用分组计算")
         if exec_res.get("ok"):
             src_label = str(exec_res.get("data_source_name") or "目标数据源")
             tables_str = ", ".join(exec_res.get("tables_referenced") or []) or "-"
@@ -512,6 +505,9 @@ async def agentic_retrieve(
                 "tables_referenced": exec_res.get("tables_referenced") or [],
                 "row_count": exec_res["row_count"],
                 "metric_name": matched_metric.name,
+                "source_ids": exec_res.get("source_ids", []),
+                "scope": scope,
+                "unit": matched_metric.unit,
                 "answer": f"指标 **{matched_metric.name}**{unit_suffix} 实时计算结果：{summary_val}",
                 "sql": exec_res["sanitized_sql"],
                 "data": exec_res["rows"],
@@ -575,6 +571,8 @@ async def agentic_retrieve(
     # =========================================================================
     # TIER 2: Keep-Data-In-Place Ontology Federation (SQL / REST API / External MCP)
     # =========================================================================
+    if grant and grant.row_filters:
+        return clarify("请使用已授权的指标、对象或计算方案")
     q_ascii_words = {w.lower() for w in _ASCII_TOKEN_RE.findall(question)}
     wants_structured_agg = any(
         k in q_low

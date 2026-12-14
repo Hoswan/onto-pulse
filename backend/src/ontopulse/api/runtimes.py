@@ -7,7 +7,7 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, Field
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -436,3 +436,44 @@ async def cancel_task(
     task.completed_at = datetime.now(UTC)
     await session.flush()
     return _serialize_task(task, {})
+
+
+@router.get("/tasks/events")
+async def watch_tasks(slug: str, request: Request) -> Any:
+    import asyncio
+    import json
+    from collections.abc import AsyncIterator
+
+    from fastapi.encoders import jsonable_encoder
+    from fastapi.responses import StreamingResponse
+
+    from ontopulse.core.database import get_session_factory
+
+    async def events() -> AsyncIterator[str]:
+        last = ""
+        # Reconnect periodically so a revoked session cannot stream indefinitely.
+        for i in range(30):
+            if await request.is_disconnected():
+                break
+            async with get_session_factory()() as db:
+                payload = json.dumps(
+                    jsonable_encoder(
+                        {
+                            "tasks": await list_agent_tasks(slug, 10, db),
+                            "runtimes": await list_runtimes(slug, db),
+                        }
+                    ),
+                    ensure_ascii=False,
+                )
+            if payload != last:
+                yield "data: " + payload + "\n\n"
+                last = payload
+            elif i % 10 == 0:
+                yield ": heartbeat\n\n"
+            await asyncio.sleep(1)
+
+    return StreamingResponse(
+        events(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
+    )

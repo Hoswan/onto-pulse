@@ -1,8 +1,11 @@
 import { useEffect, useState } from "react";
 import { ArrowRight, Check, History, Search, ShieldCheck } from "lucide-react";
-import { api, type Trial } from "../api";
+import { ResultTable } from "./ResultTable";
+import { askText, approve } from "./dialog";
+import { workspace, api, type Trial } from "../api";
 import type {
   AgentTaskInfo,
+  AgentRuntimeInfo,
   ChangesetDetail,
   ChangesetSummary,
   DataSource,
@@ -12,6 +15,7 @@ import type {
 import "./desk.css";
 
 interface Props {
+  role: string;
   ns: string;
   sources: DataSource[];
   changes: ChangesetSummary[];
@@ -25,6 +29,13 @@ interface Props {
   settings: () => void;
 }
 type Answer = {
+  has_more?: boolean;
+  unit?: string;
+  scope?: Record<string, unknown>;
+  choices?: string[];
+  details?: Record<string, unknown>[];
+  citations?: { ref?: string; summary?: string }[];
+  watermarks?: { source: string; as_of?: string; read_at: string }[];
   answer: string;
   tier: string;
   incomplete?: boolean;
@@ -34,6 +45,10 @@ type Answer = {
   recipe?: { summary?: string };
   steps_executed?: {
     step: string;
+    key?: string;
+    right?: string;
+    right_key?: string;
+    input?: string;
     kind?: string;
     class_name?: string;
     row_count: number;
@@ -41,6 +56,10 @@ type Answer = {
   }[];
 };
 const stepTitles: Record<string, string> = {
+  left_join: "拼接关联字段",
+  group_by: "多维分组",
+  period_change: "计算期间变化",
+  ratio: "计算比率",
   group_sum: "分组累计并核对门槛",
   semi_join: "保留匹配记录",
   anti_join: "排除匹配记录",
@@ -50,7 +69,68 @@ const plain = (value: unknown) => String(value ?? "").replace(/[*`]/g, "");
 const value = (number: number | null | undefined) =>
   number == null ? "—" : Number(number).toLocaleString("zh-CN", { maximumFractionDigits: 20 });
 
+function evidenceFor(answer: Answer, row: Record<string, unknown>) {
+  const steps = answer.steps_executed || [];
+  const stepMap = new Map(steps.map((step) => [step.step, step]));
+  const source = (id: string): string => {
+    const entry = stepMap.get(id);
+    return entry?.class_name || (entry?.input ? source(entry.input) : id);
+  };
+  const refs: string[] = [];
+  let node = steps.at(-1);
+  while (node) {
+    if (
+      ["semi_join", "anti_join", "left_join"].includes(node.kind || "") &&
+      node.right &&
+      node.key &&
+      row[node.key] != null
+    ) {
+      const via = stepMap.get(node.right);
+      const action =
+        node.kind === "anti_join" ? "未命中排除项" : node.kind === "left_join" ? "左连接" : "匹配";
+      refs.push(
+        `${action} · ${source(node.right)}.${node.right_key} = ${row[node.key]}${via?.kind === "group_sum" ? "（汇总后）" : ""}`,
+      );
+    }
+    if (node.class_name) refs.push("来源对象 · " + node.class_name);
+    node = !node.class_name && node.input ? stepMap.get(node.input) : undefined;
+  }
+  return refs.reverse();
+}
+function alternatives(i: ChangesetDetail["items"][number], detail?: ChangesetDetail) {
+  const refs = (i.payload_json.involved_refs || []) as {
+    ref?: string;
+    kind?: string;
+    value?: string;
+    code?: string;
+  }[];
+  const code = refs.find((ref) => ref.kind === "code_enum" && ref.code);
+  const doc = refs.find((ref) => ref.kind === "doc_table");
+  if (code && doc)
+    return [
+      ["policy", "按文档 · " + doc.value],
+      ["model", "按代码 · " + code.value],
+    ];
+  if (
+    detail?.items.some(
+      (m) =>
+        m.payload_json.alternatives &&
+        m.payload_json.policy_ref &&
+        refs.some((r) => r.ref === m.payload_json.policy_ref),
+    )
+  )
+    return [
+      ["policy", "按文档口径试算"],
+      ["model", "按原始报表试算"],
+    ];
+  return [["", "认可建议口径"]];
+}
+const amount = (v: unknown) => {
+  const [integer, ...fraction] = String(v ?? "—").split(".");
+  return [integer.replace(/\B(?=(\d{3})+(?!\d))/g, ","), ...fraction].join(".");
+};
 export function DecisionDesk({
+  role,
   ns,
   sources,
   changes,
@@ -63,6 +143,11 @@ export function DecisionDesk({
   review,
   settings,
 }: Props) {
+  const reader = role === "consumer";
+  const canApprove = role === "admin" || role === "steward";
+  const builder = role === "admin" || role === "data_engineer";
+  const [agents, setAgents] = useState<AgentRuntimeInfo[]>([]);
+  const online = agents.find((a) => a.status === "online");
   const [question, setQuestion] = useState("");
   const [answered, setAnswered] = useState("");
   const [answer, setAnswer] = useState<Answer>();
@@ -77,7 +162,7 @@ export function DecisionDesk({
   const [selected, setSelected] = useState("");
   const [history, setHistory] = useState<{ version: number; title: string }[]>([]);
   const [selectedDomain, setSelectedDomain] = useState("");
-  const domains = ontologies.filter((o) => o.kind === "induced" && o.status === "published");
+  const domains = ontologies.filter((o) => o.kind !== "builtin" && o.status === "published");
   const live = domains.find((o) => o.slug === selectedDomain) || domains[0];
   const domain = live?.slug || "enterprise-domain";
   const pending = changes.filter(
@@ -97,10 +182,14 @@ export function DecisionDesk({
   const label = answer?.metric_name ? labels[answer.metric_name] : undefined;
   const scalar =
     answer?.metric_name && answer.data?.length === 1 && Object.keys(answer.data[0]).length === 1
-      ? answer.data[0][answer.metric_name]
+      ? Object.values(answer.data[0])[0]
       : undefined;
   const numbers =
-    answer?.data?.length === 1 ? Object.entries(answer.data[0]).filter(([, v]) => typeof v === "number") : [];
+    answer?.data?.length === 1
+      ? Object.entries(answer.data[0]).filter(
+          ([, v]) => typeof v === "number" || (typeof v === "string" && /^-?\d+\.\d+$/.test(v)),
+        )
+      : [];
 
   async function act(fn: () => Promise<void>) {
     setWorking(true);
@@ -116,7 +205,14 @@ export function DecisionDesk({
   }
   useEffect(() => {
     let alive = true;
-    if (ns)
+    if (ns && reader) {
+      workspace<{ metrics: { name: string }[] }>(ns, "schema/discover")
+        .then((data) => {
+          if (alive) setChoices(data.metrics.slice(0, 4).map((m) => "查询指标 " + m.name));
+        })
+        .catch(() => {});
+    }
+    if (ns && !reader)
       Promise.all([
         api.listExperiences(ns),
         api.listMetrics(ns),
@@ -142,8 +238,11 @@ export function DecisionDesk({
           setLabels(names);
           setChoices(
             [
-              ...plans.filter((p) => p.trust_status === "verified").flatMap((p) => p.question_patterns),
-              ...metrics.map((m) => "查询指标 " + m.name),
+              ...plans
+                .filter((p) => p.trust_status === "verified" && (!live || p.ontology_id === live.id))
+                .map((p) => [...p.question_patterns].sort((a, b) => a.length - b.length)[0])
+                .filter(Boolean),
+              ...metrics.filter((m) => !live || m.ontology_id === live.id).map((m) => "查询指标 " + m.name),
             ].slice(0, 4),
           );
           setHistory(versions);
@@ -152,7 +251,7 @@ export function DecisionDesk({
     return () => {
       alive = false;
     };
-  }, [ns, live, domain]);
+  }, [ns, live, domain, reader]);
   useEffect(() => {
     let alive = true;
     setTrial(undefined);
@@ -167,34 +266,61 @@ export function DecisionDesk({
     };
   }, [id, ns]);
   useEffect(() => {
-    if (!task || !["queued", "running", "claimed"].includes(task.status)) return;
-    const poll = window.setInterval(async () => {
-      try {
-        const next = (await api.listAgentTasks(ns)).find((t) => t.id === task.id);
-        if (!next) return;
+    if (reader || !ns || !builder) return;
+    let alive = true;
+    let fallback: number | undefined;
+    const update = (runtimes: AgentRuntimeInfo[], tasks: AgentTaskInfo[]) => {
+      if (!alive) return;
+      setAgents(runtimes);
+      const next = tasks.find((t) => t.id === task?.id);
+      if (next && task) {
         setTask(next);
-        if (next.status === "completed") {
+        if (next.status === "completed" && task.status !== "completed") {
           setSelected(next.result_changeset_id || "");
-          await refresh();
+          void refresh();
         }
-      } catch (e) {
-        setError(String(e));
       }
-    }, 4500);
-    return () => window.clearInterval(poll);
-  }, [task, ns, refresh]);
+    };
+    const events = new EventSource(`/api/v1/namespaces/${ns}/tasks/events`);
+    events.onmessage = (e) => {
+      const data = JSON.parse(e.data);
+      update(data.runtimes, data.tasks);
+    };
+    events.onopen = () => {
+      window.clearInterval(fallback);
+      fallback = undefined;
+    };
+    events.onerror = () => {
+      if (!alive || fallback !== undefined) return;
+      const poll = () =>
+        Promise.all([api.listRuntimes(ns), api.listAgentTasks(ns)])
+          .then(([r, t]) => update(r, t))
+          .catch(() => setAgents([]));
+      void poll();
+      fallback = window.setInterval(poll, 5000);
+    };
+    return () => {
+      alive = false;
+      events.close();
+      window.clearInterval(fallback);
+    };
+  }, [reader, builder, ns, task?.id, task?.status]);
   const ask = (q: string) =>
     act(async () => {
       setQuestion(q);
       setAnswer(undefined);
       setAnswered(q);
-      setAnswer((await api.askRetrieve(ns, q)) as unknown as Answer);
+      setAnswer((await api.askRetrieve(ns, q, live?.slug)) as unknown as Answer);
     });
   async function delegate(diagnose: boolean) {
     const agents = (await api.listRuntimes(ns)).filter((r) => r.status === "online");
     const agent = agents.find((r) => r.provider === "codex") || agents[0];
     if (!agent) {
-      setError("当前没有可用的本地助手。请在接入设置中启动已授权的运行端。");
+      setError(
+        role === "admin"
+          ? "当前没有可用的本地助手。请在平台设置中查看启动步骤。"
+          : "当前没有可用的本地助手。请联系管理员启动已授权的运行端。",
+      );
       return;
     }
     const prompt = diagnose
@@ -212,23 +338,43 @@ export function DecisionDesk({
   const decisions =
     detail?.items.filter(
       (i) =>
-        i.decision_status === "pending" && (i.entity_kind === "conflict" || i.triage_bucket === "p0_conflict"),
+        i.decision_status === "pending" &&
+        (i.entity_kind === "conflict" || i.triage_bucket === "p0_conflict"),
     ) || [];
   const trusted =
-    answer && !answer.incomplete && ["tier1_governed_metric", "tier2_recipe"].includes(answer.tier);
+    answer &&
+    !answer.incomplete &&
+    !answer.has_more &&
+    ["tier1_governed_metric", "tier2_recipe"].includes(answer.tier);
   return (
     <main className="desk">
       <div className="desk-inner">
         <div className="desk-line">
-          <span className="desk-kicker">
-            <span className={ready === sources.length && ready ? "dot-on" : "dot-off"} />
-            {sources.length ? `${ready} / ${sources.length} 个来源已就绪` : "尚未接入数据"}
-          </span>
+          {reader ? (
+            <span className="desk-kicker">按当前账号的授权范围查询</span>
+          ) : (
+            <span className="desk-kicker">
+              <span className={ready === sources.length && ready ? "dot-on" : "dot-off"} />
+              {sources.length ? `${ready} / ${sources.length} 个来源已就绪` : "尚未接入数据"}
+            </span>
+          )}
+          {builder && (
+            <span className="runtime-state" title={online?.display_name}>
+              {online
+                ? `${online.display_name || online.provider} 在线`
+                : agents.some((a) => a.status === "busy")
+                  ? "助手正在处理任务"
+                  : "本地助手离线"}
+            </span>
+          )}
           {domains.length > 1 && (
             <select
+              disabled={blocked}
               aria-label="业务域"
               value={domain}
               onChange={(e) => {
+                setAnswer(undefined);
+                setQuestion("");
                 setSelectedDomain(e.target.value);
                 setTrial(undefined);
               }}
@@ -240,17 +386,33 @@ export function DecisionDesk({
               ))}
             </select>
           )}
-          <button className="btn btn-ghost" onClick={add} disabled={blocked}>
-            {ns ? "接入数据" : "创建工作空间"}
-          </button>
+          {builder && (
+            <button className="btn btn-ghost" onClick={add} disabled={blocked}>
+              {ns ? "接入数据" : "创建工作空间"}
+            </button>
+          )}
         </div>
-        <h1>{sources.length ? "你想确认什么？" : "从一个业务问题开始"}</h1>
-        {!sources.length ? (
+        {!reader && !live && (
+          <ol className="desk-flow" aria-label="首次接入进度">
+            {["接入数据", "扫描结构", "整理规则", "核对分歧", "试算发布"].map((name, i) => {
+              const current = !sources.length ? 0 : !ready ? 1 : !change ? 2 : decisions.length ? 3 : 4;
+              return (
+                <li key={name} aria-current={i === current ? "step" : undefined}>
+                  {i < current ? <Check size={14} /> : i + 1} {name}
+                </li>
+              );
+            })}
+          </ol>
+        )}
+        <h1>{sources.length || reader ? "业务查询" : "接入第一个数据源"}</h1>
+        {!sources.length && !reader ? (
           <section className="desk-start">
             <p>接入业务数据和规则，系统会整理证据，把有分歧的地方交给你确认。</p>
-            <button disabled={blocked} className="btn btn-primary" onClick={() => void demo()}>
-              用订单示例体验 <ArrowRight size={15} />
-            </button>
+            {role === "admin" && (
+              <button disabled={blocked} className="btn btn-primary" onClick={() => void demo()}>
+                用订单示例体验 <ArrowRight size={15} />
+              </button>
+            )}
           </section>
         ) : (
           <>
@@ -264,43 +426,122 @@ export function DecisionDesk({
               <Search size={19} />
               <input
                 aria-label="业务问题"
+                disabled={blocked}
                 maxLength={1200}
                 value={question}
-                onChange={(e) => setQuestion(e.target.value)}
+                onChange={(e) => {
+                  setAnswer(undefined);
+                  setQuestion(e.target.value);
+                }}
                 placeholder="输入业务问题，例如哪些订单需要跟进？"
               />
               <button className="btn btn-primary" disabled={blocked || !question.trim()}>
                 查看结果
               </button>
             </form>
-            <div className="desk-choices">
-              {choices.map((q) => (
-                <button key={q} title={q} disabled={blocked} onClick={() => void ask(q)}>
-                  {q.startsWith("查询指标 ") && labels[q.slice(5)] ? labels[q.slice(5)].title + "是多少？" : q}
-                </button>
-              ))}
-            </div>
+            {!answer && (
+              <div className="desk-choices">
+                {choices.map((q) => (
+                  <button key={q} title={q} disabled={blocked} onClick={() => void ask(q)}>
+                    {q.startsWith("查询指标 ") && labels[q.slice(5)]
+                      ? labels[q.slice(5)].title + "是多少？"
+                      : q}
+                  </button>
+                ))}
+              </div>
+            )}
             {answer && (
               <section className="desk-answer" aria-live="polite">
                 <div className="desk-kicker">
-                  {answer.incomplete
-                    ? "数据不完整 · 暂停决策"
-                    : trusted
-                      ? "按已发布口径计算"
-                      : "仅供探索 · 还没有匹配的确定性口径"}
+                  {answer.tier === "clarification"
+                    ? "需要确认范围"
+                    : answer.incomplete || answer.has_more
+                      ? "数据不完整 · 暂停决策"
+                      : trusted
+                        ? "按已发布口径计算"
+                        : "仅供探索 · 还没有匹配的确定性口径"}
                 </div>
-                <h2>
-                  {trusted && label && typeof scalar === "number"
-                    ? `${label.title}为 ${value(scalar)} ${label.unit}`
-                    : plain(answer.answer)}
-                </h2>
+                {trusted ? (
+                  <h2 className="answer-amount">
+                    {Array.isArray(ids) ? (
+                      <>
+                        {amount(answer.data?.[0].amount)} {answer.unit === "CNY" ? "元" : answer.unit}
+                        <small>共 {ids.length} 项</small>
+                      </>
+                    ) : scalar != null ? (
+                      <>
+                        {amount(scalar)} {label?.unit || answer.unit}
+                        <small>{label?.title || answer.metric_name}</small>
+                      </>
+                    ) : (
+                      `共 ${answer.data?.length ?? 0} 条记录`
+                    )}
+                  </h2>
+                ) : (
+                  <p>{plain(answer.answer)}</p>
+                )}
+                {answer.choices?.map((c) => (
+                  <button className="btn" key={c} onClick={() => setQuestion(c)}>
+                    {c}
+                  </button>
+                ))}
+                {answer.scope && (
+                  <p>
+                    {Object.entries(answer.scope)
+                      .map(([k, v]) => (k === "lot" ? "批次" : k) + " " + v)
+                      .join(" · ")}
+                  </p>
+                )}
                 {trusted && answer.recipe?.summary && <p>{plain(answer.recipe.summary)}</p>}
-                {trusted && Array.isArray(ids) && ids.length > 30 && (
+                {trusted && scalar == null && !!answer.data?.length && (
+                  <ResultTable
+                    lineage={(row) => evidenceFor(answer, row)}
+                    rows={
+                      answer.details?.length
+                        ? answer.details
+                        : Array.isArray(ids)
+                          ? ids.map((id) => ({ id }))
+                          : answer.data
+                    }
+                    evidence={answer.citations?.map((c) => [c.ref, c.summary].filter(Boolean).join(" · "))}
+                  />
+                )}
+                {trusted && !!answer.citations?.length && (
                   <details>
-                    <summary>查看全部 {ids.length} 个编号</summary>
-                    <p>{ids.map(String).join("、")}</p>
+                    <summary>查看依据与数据时间</summary>
+                    {answer.citations.map((c, i) => (
+                      <p key={i}>
+                        {c.ref}　{plain(c.summary)}
+                      </p>
+                    ))}
+                    {answer.watermarks?.map((m, i) => (
+                      <p key={i}>
+                        {m.source} ·{" "}
+                        {m.as_of ? "业务时间 " + new Date(m.as_of).toLocaleString() : "未提供业务时间"} ·
+                        读取于 {new Date(m.read_at).toLocaleString()}
+                      </p>
+                    ))}
                   </details>
                 )}
+                <button
+                  className="btn btn-ghost"
+                  onClick={() =>
+                    void act(async () => {
+                      const note = await askText("哪一项结果需要复核？");
+                      if (note) {
+                        await workspace(ns, "traces", {
+                          question: answered,
+                          tier_used: answer.tier,
+                          feedback_signal: "correction",
+                          correction_note: note,
+                        });
+                        setNotice("反馈已提交。");
+                      }
+                    })
+                  }
+                >
+                  反馈问题
+                </button>
                 {!!answer.steps_executed?.length && (
                   <details>
                     <summary>
@@ -321,16 +562,16 @@ export function DecisionDesk({
                     ))}
                   </details>
                 )}
-                {trusted && numbers.length > 0 && (
+                {trusted && canApprove && numbers.length > 0 && (
                   <button
                     className="btn btn-ghost"
                     disabled={blocked}
                     onClick={() =>
                       void act(async () => {
                         if (
-                          !confirm(
+                          !(await approve(
                             "只适用于结果固定的测试数据。确认将本次数值和编号作为以后每次发布的验收标准？源数据变化也会触发拦截。",
-                          )
+                          ))
                         )
                           return;
                         const assertions = [
@@ -340,6 +581,7 @@ export function DecisionDesk({
                         await api.createEvalScenario(ns, {
                           name: "验收 · " + answered.slice(0, 60),
                           question: answered,
+                          scope: { domain: live?.slug },
                           assertions,
                         });
                         setTrial(undefined);
@@ -352,32 +594,35 @@ export function DecisionDesk({
                 )}
               </section>
             )}
-            <div className="desk-line desk-tools">
-              <button
-                disabled={blocked || !question.trim()}
-                className="btn btn-ghost"
-                onClick={() => void act(() => delegate(false))}
-              >
-                请本地助手建立计算方案
-              </button>
-              <button
-                disabled={blocked}
-                className="btn btn-ghost"
-                onClick={() =>
-                  void act(async () => {
-                    const cs = await api.runMining(ns, domain, live?.name);
-                    setSelected(cs.id);
-                    await refresh();
-                  })
-                }
-              >
-                从已有资料整理规则
-              </button>
-            </div>
+            {builder && (
+              <div className="desk-line desk-tools">
+                <button
+                  disabled={blocked || !online || !question.trim()}
+                  className="btn btn-ghost"
+                  onClick={() => void act(() => delegate(false))}
+                >
+                  请本地助手建立计算方案
+                </button>
+                <button
+                  disabled={blocked}
+                  className="btn btn-ghost"
+                  onClick={() =>
+                    void act(async () => {
+                      const cs = await api.runMining(ns, domain, live?.name);
+                      setSelected(cs.id);
+                      await refresh();
+                    })
+                  }
+                >
+                  从已有资料整理规则
+                </button>
+              </div>
+            )}
           </>
         )}
         {task && (
           <p role="status">
+            {task.log_tail && <code className="logs">{task.log_tail}</code>}
             {task.runtime_name} ·{" "}
             {task.error_message ||
               task.result_summary ||
@@ -396,20 +641,20 @@ export function DecisionDesk({
         {error && (
           <div className="desk-warning" role="alert">
             {error}{" "}
-            {error.includes("接入设置") && (
+            {error.includes("平台设置") && (
               <button className="btn" onClick={settings}>
-                接入设置
+                平台设置
               </button>
             )}
           </div>
         )}
         {notice && <p role="status">{notice}</p>}
-        {!!sources.length && (
+        {!reader && (!!sources.length || !!id) && (
           <div className="desk-columns">
             <section>
               <div className="desk-line">
                 <h2>
-                  待你确认 <small>{pending.length}</small>
+                  待确认变更 <small>{pending.length}</small>
                 </h2>
                 {id && (
                   <button
@@ -451,29 +696,35 @@ export function DecisionDesk({
                     <div className="desk-decision" key={i.id}>
                       <strong>{plain(i.payload_json.title || i.payload_json.name)}</strong>
                       <p>{plain(i.payload_json.description || i.decision_dossier.rationale)}</p>
-                      {i.decision_dossier.evidences.slice(0, 2).map((e, k) => (
+                      {i.decision_dossier.evidences?.slice(0, 2).map((e, k) => (
                         <p key={k}>{plain(e.summary)}</p>
                       ))}
-                      <button
-                        className="btn btn-secondary"
-                        disabled={blocked}
-                        onClick={() =>
-                          void act(async () => {
-                            setTrial(undefined);
-                            await api.updateItemDecision(
-                              ns,
-                              id,
-                              i.id,
-                              "approved",
-                              "已核对证据，认可本次试算采用的规则",
-                            );
-                            setDetail(await api.getChangesetDetail(ns, id));
-                            setTrial(await api.preview(ns, id));
-                          })
-                        }
-                      >
-                        <Check size={14} /> 认可建议口径
-                      </button>
+                      {canApprove &&
+                        alternatives(i, detail).map(([choice, title]) => (
+                          <button
+                            className="btn"
+                            key={title}
+                            disabled={blocked}
+                            onClick={() =>
+                              void act(async () => {
+                                setTrial(undefined);
+                                await api.updateItemDecision(
+                                  ns,
+                                  id,
+                                  i.id,
+                                  "approved",
+                                  title,
+                                  choice || undefined,
+                                );
+                                setDetail(await api.getChangesetDetail(ns, id));
+                                setTrial(await api.preview(ns, id));
+                              })
+                            }
+                          >
+                            <Check size={14} />
+                            {title}
+                          </button>
+                        ))}
                       <button
                         className="btn btn-ghost"
                         disabled={blocked}
@@ -485,6 +736,7 @@ export function DecisionDesk({
                   ))}
                   {trial && (
                     <div className="desk-trial">
+                      <strong>线上值与试算值</strong>
                       {Object.entries(trial.after).map(([key, metric]) => (
                         <div key={key} className="desk-line">
                           <span>{metric.label || labels[key]?.title || key}</span>
@@ -501,7 +753,7 @@ export function DecisionDesk({
                                 onClick={() =>
                                   void act(async () => {
                                     const label = metric.label || key;
-                                    const input = prompt(
+                                    const input = await askText(
                                       `请从独立对账单中输入「${label}」的预期值（${metric.unit || "数值"}）。仅适用于固定样本，后续结果变化会阻止发布。`,
                                     );
                                     if (input === null) return;
@@ -525,7 +777,7 @@ export function DecisionDesk({
                                     setTrial(undefined);
                                     setTrial(await api.preview(ns, id));
                                     setNotice(
-                                      "已加入对账检查并重新试算。可在专业工具的质量评测中管理固定样本。",
+                                      "已加入对账检查并重新试算。可在“本体工作台”的“质量评测”中管理固定样本。",
                                     );
                                   })
                                 }
@@ -555,7 +807,11 @@ export function DecisionDesk({
                       {!!trial.failures.length && (
                         <div className="desk-warning">
                           保留线上版本。未通过的检查有 {trial.failures.join("、")}{" "}
-                          <button className="btn" onClick={() => void act(() => delegate(true))}>
+                          <button
+                            className="btn"
+                            disabled={!builder || !online}
+                            onClick={() => void act(() => delegate(true))}
+                          >
                             请助手诊断
                           </button>
                         </div>
@@ -577,13 +833,13 @@ export function DecisionDesk({
                     </button>
                     <button
                       className="btn btn-primary"
-                      disabled={blocked || !trial?.ready}
+                      disabled={!canApprove || blocked || !trial?.ready}
                       onClick={() =>
                         void act(async () => {
                           if (
-                            !confirm(
+                            !(await approve(
                               `确认发布此方案中所有未拒绝的变更？${trial?.business?.length ? "" : "本次缺少业务样本检查。"}`,
-                            )
+                            ))
                           )
                             return;
                           const published = await api.publishChangeset(ns, id, true, trial?.digest);
@@ -641,7 +897,9 @@ export function DecisionDesk({
                             void act(async () => {
                               if (
                                 !live ||
-                                !confirm(`使用当前检查重新验证 v${h.version} 并恢复？将保留发布记录。`)
+                                !(await approve(
+                                  `使用当前检查重新验证 v${h.version} 并恢复？将保留发布记录。`,
+                                ))
                               )
                                 return;
                               const out = await api.restore(ns, domain, h.version, live.version);

@@ -44,6 +44,12 @@ async def list_namespaces(
     session: AsyncSession = Depends(get_db_session),
 ) -> list[Namespace]:
     rows = (await session.scalars(select(Namespace).order_by(Namespace.created_at.asc()))).all()
+    from ontopulse.core.auth import profile_id
+    from ontopulse.models.orm import GrantProfile
+
+    if gid := profile_id.get():
+        profile = await session.get(GrantProfile, gid)
+        return [n for n in rows if profile and n.id == profile.namespace_id]
     return list(rows)
 
 

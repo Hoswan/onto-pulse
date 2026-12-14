@@ -142,6 +142,10 @@ def build_parser() -> argparse.ArgumentParser:
         "arg", nargs="?", default=None, help="Metric name or natural-language question"
     )
     p_query.add_argument("--offset", type=int, default=0)
+    p_query.add_argument("--cursor", help="Resume after next_cursor")
+    p_query.add_argument(
+        "--rollup", type=json.loads, help="JSON keys and sums for database aggregation"
+    )
     p_query.add_argument("--limit", type=int, default=20, help="Maximum rows to return")
     p_query.add_argument(
         "--trace", action="store_true", help="Include step-by-step execution trace for `ask`"
@@ -151,6 +155,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_exec = sub.add_parser(
         "exec", help="Execute a governed business action or submit experience feedback"
     )
+    p_exec.add_argument("--request-id", help="Approved dry-run request ID")
     p_exec.add_argument("action", help="Published action name, or `feedback`")
     p_exec.add_argument(
         "--dry-run", action="store_true", help="Preview action validation without executing"
@@ -389,16 +394,26 @@ def main(argv: list[str] | None = None) -> int:
                 prof,
                 "POST",
                 f"/namespaces/{ws}/retrieve/ask",
-                json_body={"question": f"查询指标 {args.arg}"},
+                json_body={"question": f"查询指标 {args.arg}", "params": extra_kv},
             )
             if not args.trace:
                 res = {
                     k: v
                     for k, v in res.items()
-                    if k in ("metric_name", "answer", "data", "latency_ms")
+                    if k
+                    in (
+                        "metric_name",
+                        "answer",
+                        "data",
+                        "latency_ms",
+                        "scope",
+                        "ok",
+                        "incomplete",
+                        "has_more",
+                    )
                 }
             _emit(res, as_json=args.as_json, compact=args.compact, fields=args.fields)
-            return 0
+            return 1 if res.get("incomplete") or res.get("ok") is False else 0
         if args.target == "ask":
             if not args.arg:
                 raise SystemExit('Usage: ontopulse query ask "<question>"')
@@ -406,7 +421,7 @@ def main(argv: list[str] | None = None) -> int:
                 prof,
                 "POST",
                 f"/namespaces/{ws}/retrieve/ask",
-                json_body={"question": args.arg},
+                json_body={"question": args.arg, "params": extra_kv},
             )
             if not args.trace:
                 res = {
@@ -427,6 +442,8 @@ def main(argv: list[str] | None = None) -> int:
                 "filters": extra_kv,
                 "fields": f_list,
                 "offset": args.offset,
+                "cursor": args.cursor,
+                "rollup": args.rollup,
                 "limit": args.limit,
             },
         )
@@ -460,6 +477,7 @@ def main(argv: list[str] | None = None) -> int:
                 "action_name": args.action,
                 "params": extra_kv,
                 "dry_run": args.dry_run,
+                "request_id": args.request_id,
             },
         )
         _emit(res, as_json=args.as_json, compact=args.compact)

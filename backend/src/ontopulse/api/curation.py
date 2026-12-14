@@ -165,6 +165,7 @@ async def chat_with_copilot(
 
 
 class ItemDecisionUpdate(BaseModel):
+    choice: str | None = None
     decision_status: DecisionStatus
     human_rationale: str = ""
     payload_patch: dict[str, Any] = Field(default_factory=dict)
@@ -192,6 +193,81 @@ async def update_changeset_item(
     if item is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="ChangesetItem not found")
 
+    if body.choice:
+        if body.choice not in ("policy", "model") or item.entity_kind != "conflict":
+            raise HTTPException(422, "不支持该裁决")
+        refs = {
+            x.get("ref")
+            for x in item.payload_json.get("involved_refs", [])
+            if x.get("source") == "docs"
+        }
+        metrics = await session.scalars(
+            select(ChangesetItem).where(
+                ChangesetItem.changeset_id == cs.id, ChangesetItem.entity_kind == "metric"
+            )
+        )
+        matched = False
+        for metric in metrics:
+            p = metric.payload_json
+            if (
+                p.get("policy_ref")
+                and p["policy_ref"] in refs
+                and (sql := (p.get("alternatives") or {}).get(body.choice))
+            ):
+                metric.payload_json = {**p, "sql_expression": sql, "selected": body.choice}
+                metric.decision_status = DecisionStatus.AMENDED
+                metric.decision_dossier = {
+                    **metric.decision_dossier,
+                    "human_pinned": True,
+                    "human_rationale": body.human_rationale,
+                }
+                matched = True
+        evidence = item.payload_json.get("involved_refs", [])
+        code = next(
+            (
+                ref
+                for ref in evidence
+                if ref.get("kind") == "code_enum" and ref.get("code") is not None
+            ),
+            None,
+        )
+        source = next(
+            (
+                ref
+                for ref in evidence
+                if ref.get("kind") == ("doc_table" if body.choice == "policy" else "code_enum")
+            ),
+            None,
+        )
+        if code and source and source.get("value"):
+            from copy import deepcopy
+
+            candidates = await session.scalars(
+                select(ChangesetItem).where(
+                    ChangesetItem.changeset_id == cs.id, ChangesetItem.entity_kind == "class"
+                )
+            )
+            for candidate in candidates:
+                data = deepcopy(candidate.payload_json)
+                if data.get("name") != code["class_name"]:
+                    continue
+                for prop in data["properties"]:
+                    if prop["name"] == code["field"]:
+                        prop.setdefault("enum_values", {})[str(code["code"])] = {
+                            "label": source["value"],
+                            "meaning": source["value"],
+                            "source": source["anchor"],
+                        }
+                        candidate.payload_json = data
+                        candidate.decision_dossier = {
+                            **candidate.decision_dossier,
+                            "human_pinned": True,
+                            "human_rationale": body.human_rationale,
+                        }
+                        matched = True
+        if not matched:
+            raise HTTPException(409, "没有可执行的备选口径，请展开专业评审")
+        item.payload_json = {**item.payload_json, "selected": body.choice}
     item.decision_status = body.decision_status
     if body.payload_patch:
         merged = dict(item.payload_json)

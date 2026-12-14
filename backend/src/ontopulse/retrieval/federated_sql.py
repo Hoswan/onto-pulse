@@ -32,6 +32,15 @@ from ontopulse.models.enums import AssetKind, DataSourceKind
 from ontopulse.models.orm import DataSource, GrantProfile, PhysicalAsset
 from ontopulse.retrieval.sql_firewall import validate_sql_firewall
 
+PUSHDOWN = {
+    "postgres": "postgres",
+    "mysql": "mysql",
+    "starrocks": "mysql",
+    "clickhouse": "clickhouse",
+    "snowflake": "snowflake",
+    "hive": "hive",
+}
+
 
 def _run_direct_rdbms_readonly_sync(
     kind: DataSourceKind,
@@ -237,8 +246,7 @@ async def execute_federated_sql(
                         [
                             DataSourceKind.DUCKDB,
                             DataSourceKind.SQLITE,
-                            DataSourceKind.POSTGRES,
-                            DataSourceKind.MYSQL,
+                            *PUSHDOWN,
                         ]
                     ),
                 )
@@ -299,10 +307,12 @@ async def execute_federated_sql(
             owner_sources.add(source_id)
             permitted.setdefault(source_id, {})[t_ref] = schema
         sources = [s for s in sources if s.id in owner_sources]
-        for node in tree.find_all(exp.Table):
+        from ontopulse.core.auth import record_object
+
+        for node in list(tree.find_all(exp.Table)):
             if node.name.lower() not in verdict.tables_referenced:
                 continue
-            if len(sources) == 1 and sources[0].kind in ("postgres", "mysql"):
+            if len(sources) == 1 and sources[0].kind in PUSHDOWN:
                 node.set(
                     "db",
                     exp.to_identifier(permitted[sources[0].id][node.name.lower()], quoted=True),
@@ -310,15 +320,29 @@ async def execute_federated_sql(
             else:
                 node.set("db", None)
 
+            record_object(node.name)
+            if grant and grant.row_filters:
+                predicates = grant.row_filters.get(node.name.lower())
+                if not predicates:
+                    return {"ok": False, "blocked_by_firewall": True, "error": "该表未授权行范围"}
+                alias = node.args.get("alias") or exp.TableAlias(this=node.this.copy())
+                physical = node.copy()
+                physical.set("alias", None)
+                filtered = exp.select("*").from_(physical)
+                for column, values in predicates.items():
+                    filtered = filtered.where(
+                        exp.column(column, quoted=True).isin(*[exp.convert(x) for x in values])
+                    )
+                node.replace(filtered.subquery(alias=alias))
         if len(owner_sources) == 1:
             sole_src = source_by_id[next(iter(owner_sources))]
-            if sole_src.kind in (DataSourceKind.POSTGRES, DataSourceKind.MYSQL):
+            if sole_src.kind in PUSHDOWN:
                 # Re-validate dialect-accurate SQL for target RDBMS
-                dialect = "postgres" if sole_src.kind == DataSourceKind.POSTGRES else "mysql"
+                dialect = PUSHDOWN[sole_src.kind]
                 rdbms_verdict = validate_sql_firewall(
                     tree.sql(dialect=dialect),
                     table_allowlist=grant.table_allowlist if grant else None,
-                    column_denylist=grant.column_denylist if grant else None,
+                    column_denylist=None,  # user-specified expressions already checked before injecting policy subqueries
                     max_rows=max_rows,
                     dialect=dialect,
                 )
@@ -336,6 +360,7 @@ async def execute_federated_sql(
                             "execution_mode": f"direct_readonly_{dialect}",
                             "data_source_name": sole_src.name,
                             "data_sources": [sole_src.name],
+                            "source_ids": [str(sole_src.id)],
                             "sanitized_sql": rdbms_verdict.sanitized_sql,
                             "tables_referenced": rdbms_verdict.tables_referenced,
                             "columns": cols,
@@ -350,12 +375,15 @@ async def execute_federated_sql(
                             "execution_mode": f"direct_readonly_{dialect}",
                             "data_source_name": sole_src.name,
                             "data_sources": [sole_src.name],
+                            "source_ids": [str(sole_src.id)],
                             "sanitized_sql": rdbms_verdict.sanitized_sql,
                             "tables_referenced": rdbms_verdict.tables_referenced,
                             "incomplete": True,
                             "error": "查询未完成，请核对来源可用性、字段和本机数据库扩展",
                         }
 
+        if any(s.kind in {"starrocks", "clickhouse", "hive", "snowflake"} for s in sources):
+            return {"ok": False, "incomplete": True, "error": "请使用分步对象方案关联该来源"}
     # Cross-source or DuckDB/SQLite federated query
     sources_spec = [
         (s.name, s.kind, decrypt_config(s.encrypted_config), permitted[s.id]) for s in sources
@@ -371,6 +399,7 @@ async def execute_federated_sql(
             "execution_mode": "duckdb_federated",
             "data_source_name": ", ".join(source_names) if source_names else "DuckDB 联邦引擎",
             "data_sources": source_names,
+            "source_ids": [str(s.id) for s in sources],
             "sanitized_sql": verdict.sanitized_sql,
             "tables_referenced": verdict.tables_referenced,
             "columns": cols,
@@ -385,6 +414,7 @@ async def execute_federated_sql(
             "execution_mode": "duckdb_federated",
             "data_source_name": ", ".join(source_names) if source_names else "DuckDB 联邦引擎",
             "data_sources": source_names,
+            "source_ids": [str(s.id) for s in sources],
             "sanitized_sql": verdict.sanitized_sql,
             "tables_referenced": verdict.tables_referenced,
             "incomplete": True,

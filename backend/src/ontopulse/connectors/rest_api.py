@@ -18,6 +18,8 @@ from ontopulse.connectors.base import (
 )
 from ontopulse.models.enums import AssetKind, DataSourceKind
 
+from . import transport
+
 
 class RestApiConnector(BaseConnector):
     """Introspects OpenAPI/Swagger specs (or endpoint descriptors) and executes live read-only GET probes."""
@@ -34,7 +36,7 @@ class RestApiConnector(BaseConnector):
         extra = self.config.get("headers")
         if isinstance(extra, dict):
             headers.update({str(k): str(v) for k, v in extra.items()})
-        return headers
+        return transport.headers(self.config, headers)
 
     def _load_openapi_spec(self) -> dict[str, Any]:
         # 1. Inline OpenAPI JSON/YAML spec (handy for air-gapped systems or tests)
@@ -56,7 +58,7 @@ class RestApiConnector(BaseConnector):
                 )
             spec_url = f"{base}/openapi.json"
 
-        with httpx.Client(timeout=15.0, follow_redirects=True) as client:
+        with httpx.Client(timeout=15.0, verify=transport.tls(self.config)) as client:
             resp = client.get(spec_url, headers=self._headers())
             resp.raise_for_status()
             text = resp.text
@@ -236,7 +238,17 @@ class RestApiConnector(BaseConnector):
         json_body = params.get("json_body") if action == "call_request" else None
 
         try:
-            with httpx.Client(timeout=15.0, follow_redirects=False) as client:
+            with httpx.Client(timeout=15.0, verify=transport.tls(self.config)) as client:
+                if action == "call_get":
+                    data = transport.rest_get(
+                        client, target_url, dict(query_params), self.config, self._headers()
+                    )
+                    return ProbeResult(
+                        ok=True,
+                        data=data,
+                        summary="GET 请求已完成",
+                        source_anchor=f"api_get:{target_url}",
+                    )
                 resp = client.request(
                     method,
                     target_url,
@@ -249,18 +261,6 @@ class RestApiConnector(BaseConnector):
                     body = resp.json()
                 except Exception:
                     body = resp.text[:2000]
-                if action == "call_get" and (
-                    "next" in resp.links
-                    or resp.status_code == 206
-                    or (
-                        isinstance(body, dict)
-                        and any(
-                            body.get(k)
-                            for k in ("next", "next_cursor", "nextCursor", "has_more", "hasMore")
-                        )
-                    )
-                ):
-                    return ProbeResult(ok=False, summary="接口还有未获取的分页，请配置完整只读结果")
                 return ProbeResult(
                     ok=True,
                     summary=f"{method} {target_url} returned HTTP {resp.status_code}",

@@ -6,11 +6,16 @@ import type { DataSource } from "../types";
 interface Props {
   namespaceSlug: string;
   onClose: () => void;
-  onCreated: () => Promise<void>;
+  onCreated: (mine: boolean) => Promise<void>;
 }
 
 const SOURCE_KINDS: Array<{ kind: DataSource["kind"]; label: string; hint: string }> = [
   { kind: "postgres", label: "PostgreSQL", hint: "只读 Schema 采集与联邦直连查询" },
+  { kind: "hive", label: "Hive", hint: "PyHive 只读连接" },
+  { kind: "starrocks", label: "StarRocks", hint: "MySQL 兼容协议" },
+  { kind: "snowflake", label: "Snowflake", hint: "SQLAlchemy 只读连接" },
+  { kind: "clickhouse", label: "ClickHouse", hint: "SQLAlchemy 只读连接" },
+  { kind: "sap_odata", label: "SAP OData", hint: "通过 OpenAPI 描述读取 OData v4 集合" },
   { kind: "mysql", label: "MySQL / MariaDB", hint: "只读 Schema 采集与联邦直连查询" },
   { kind: "duckdb", label: "DuckDB / Parquet / CSV", hint: "直接读取湖仓文件或本地库" },
   { kind: "sqlite", label: "SQLite", hint: "本地 SQLite 文件" },
@@ -21,7 +26,7 @@ const SOURCE_KINDS: Array<{ kind: DataSource["kind"]; label: string; hint: strin
 ];
 
 export function AddSourceModal({ namespaceSlug, onClose, onCreated }: Props) {
-  const [minimal,setMinimal]=useState(false);
+  const [minimal, setMinimal] = useState(false);
   const [kind, setKind] = useState<DataSource["kind"]>("postgres");
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
@@ -49,7 +54,11 @@ export function AddSourceModal({ namespaceSlug, onClose, onCreated }: Props) {
   const [testResult, setTestResult] = useState<{ ok: boolean; message: string } | null>(null);
   const [busy, setBusy] = useState(false);
 
+  const [url, setUrl] = useState("");
+  const [advanced, setAdvanced] = useState("");
+  const warehouse = ["snowflake", "starrocks", "hive", "clickhouse"].includes(kind);
   const buildConfig = (): Record<string, unknown> => {
+    if (warehouse) return { url };
     if (kind === "postgres" || kind === "mysql") {
       return {
         host,
@@ -75,8 +84,9 @@ export function AddSourceModal({ namespaceSlug, onClose, onCreated }: Props) {
     if (kind === "documents") {
       return { path: pathVal };
     }
-    if (kind === "rest_api") {
+    if (kind === "rest_api" || kind === "sap_odata") {
       return {
+        ...(advanced.trim() ? JSON.parse(advanced) : {}),
         base_url: baseUrl,
         openapi_url: openapiUrl || undefined,
         bearer_token: bearerToken || undefined,
@@ -84,6 +94,7 @@ export function AddSourceModal({ namespaceSlug, onClose, onCreated }: Props) {
       };
     }
     return {
+      ...(advanced.trim() ? JSON.parse(advanced) : {}),
       endpoint_url: mcpEndpoint,
       bearer_token: bearerToken || undefined,
       name: name || undefined,
@@ -103,9 +114,12 @@ export function AddSourceModal({ namespaceSlug, onClose, onCreated }: Props) {
     }
   };
 
+  const [mine, setMine] = useState(true);
+  const [stage, setStage] = useState("");
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim()) return;
+    setStage("正在接入数据");
     setBusy(true);
     try {
       if (kind === "documents" && docMode === "upload") {
@@ -121,11 +135,13 @@ export function AddSourceModal({ namespaceSlug, onClose, onCreated }: Props) {
           kind,
           description,
           config: buildConfig(),
-          scope_filter: minimal?{profile_values:"none",index_content:false}:{},
+          scope_filter: minimal ? { profile_values: "none", index_content: false } : {},
         });
+        setStage("正在扫描结构");
         await api.scanSource(namespaceSlug, created.id);
       }
-      await onCreated();
+      setStage(mine ? "正在整理规则" : "正在更新");
+      await onCreated(mine);
       onClose();
     } catch (err) {
       setTestResult({ ok: false, message: String(err) });
@@ -136,11 +152,7 @@ export function AddSourceModal({ namespaceSlug, onClose, onCreated }: Props) {
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
-      <form
-        className="modal-panel"
-        onSubmit={handleSave}
-        onClick={(e) => e.stopPropagation()}
-      >
+      <form className="modal-panel" onSubmit={handleSave} onClick={(e) => e.stopPropagation()}>
         <div className="modal-header">
           <div>
             <h2 style={{ fontSize: 16 }}>添加数据源</h2>
@@ -159,6 +171,8 @@ export function AddSourceModal({ namespaceSlug, onClose, onCreated }: Props) {
                 type="button"
                 className={`kind-option ${kind === sk.kind ? "active" : ""}`}
                 onClick={() => {
+                  setAdvanced("");
+                  setUrl("");
                   setKind(sk.kind);
                   setPort(sk.kind === "mysql" ? "3306" : "5432");
                   setTestResult(null);
@@ -192,6 +206,38 @@ export function AddSourceModal({ namespaceSlug, onClose, onCreated }: Props) {
             </div>
           </div>
 
+          {warehouse && (
+            <label className="field">
+              只读 SQLAlchemy 连接地址
+              <input
+                required
+                type="password"
+                value={url}
+                onChange={(e) => setUrl(e.target.value)}
+                placeholder={
+                  kind === "starrocks"
+                    ? "mysql+pymysql://…"
+                    : kind === "clickhouse"
+                      ? "clickhousedb://…"
+                      : kind + "://…"
+                }
+              />
+              <small>请先在服务端安装相应方言驱动。</small>
+            </label>
+          )}
+          {["rest_api", "sap_odata", "mcp_server"].includes(kind) && (
+            <details>
+              <summary>授权、证书与分页</summary>
+              <p>可在下方指定 OAuth 2.0 客户端、证书路径和游标字段。</p>
+              <textarea
+                className="input mono"
+                aria-label="连接选项"
+                value={advanced}
+                onChange={(e) => setAdvanced(e.target.value)}
+                placeholder={'{"pagination":{"items":"items","next":"next_token","param":"cursor"}}'}
+              />
+            </details>
+          )}
           {(kind === "postgres" || kind === "mysql") && (
             <div style={{ display: "grid", gridTemplateColumns: "2fr 1fr", gap: 12 }}>
               <div className="field">
@@ -341,7 +387,7 @@ export function AddSourceModal({ namespaceSlug, onClose, onCreated }: Props) {
             </div>
           )}
 
-          {kind === "rest_api" && (
+          {(kind === "rest_api" || kind === "sap_odata") && (
             <div style={{ display: "grid", gap: 12 }}>
               <div className="field">
                 <label className="field-label">服务基础地址 (Base URL)</label>
@@ -396,7 +442,14 @@ export function AddSourceModal({ namespaceSlug, onClose, onCreated }: Props) {
             </div>
           )}
 
-          {kind==="documents"&&docMode==="upload"?<p>上传的文件及正文索引会保存在服务端。</p>:<label className="field-label"><input type="checkbox" checked={minimal} onChange={e=>setMinimal(e.target.checked)} /> 仅保留结构和统计数量，关闭枚举值及正文索引。部分规则将无法自动发现。</label>}
+          {kind === "documents" && docMode === "upload" ? (
+            <p>上传的文件及正文索引会保存在服务端。</p>
+          ) : (
+            <label className="field-label">
+              <input type="checkbox" checked={minimal} onChange={(e) => setMinimal(e.target.checked)} />{" "}
+              仅保留结构和统计数量，关闭枚举值及正文索引。部分规则将无法自动发现。
+            </label>
+          )}
           {testResult && (
             <div
               style={{
@@ -420,11 +473,11 @@ export function AddSourceModal({ namespaceSlug, onClose, onCreated }: Props) {
           )}
         </div>
 
-        <div
-          className="modal-footer"
-          style={{ justifyContent: "space-between", alignItems: "center" }}
-        >
-          <span className="field-hint">已默认开启自动增量巡检，可在数据源列表一键调整周期</span>
+        <div className="modal-footer" style={{ justifyContent: "space-between", alignItems: "center" }}>
+          <label>
+            <input type="checkbox" checked={mine} onChange={(e) => setMine(e.target.checked)} />{" "}
+            扫描后自动整理规则，交由我审阅
+          </label>
           <div style={{ display: "flex", gap: 8 }}>
             {!(kind === "documents" && docMode === "upload") && (
               <button type="button" className="btn" disabled={busy} onClick={handleTest}>
@@ -432,7 +485,7 @@ export function AddSourceModal({ namespaceSlug, onClose, onCreated }: Props) {
               </button>
             )}
             <button type="submit" className="btn btn-primary" disabled={busy}>
-              保存并扫描
+              {busy && stage ? stage : "保存并扫描"}
             </button>
           </div>
         </div>

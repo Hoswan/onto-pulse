@@ -14,12 +14,15 @@ import type {
 } from "./types";
 
 const BASE = "/api/v1";
-let adminKey = "";
-export function setAdminKey(value: string) {
-  adminKey = value;
+export type Identity = { role: string; actor: string; workspace: string | null };
+function authHeaders() {
+  return { "X-Onto-Client": "studio" };
 }
-function authHeaders(): Record<string, string> {
-  return adminKey ? { "X-Admin-Token": adminKey } : {};
+export function workspace<T>(slug: string, path: string, body?: unknown) {
+  return req<T>(
+    `/namespaces/${slug}/${path}`,
+    body === undefined ? {} : { method: "POST", body: JSON.stringify(body) },
+  );
 }
 export interface Trial {
   digest: string;
@@ -56,6 +59,11 @@ async function req<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export const api = {
+  options: () => req<{ oidc: boolean }>("/session/options"),
+  identity: () => req<Identity>("/session"),
+  login: (key: string) =>
+    req<Identity>("/session", { method: "POST", headers: { Authorization: "Bearer " + key } }),
+  logout: () => req("/session", { method: "DELETE" }),
   preview: (ns: string, id: string) =>
     req<Trial>(`/namespaces/${ns}/changesets/${id}/preview`, { method: "POST" }),
   versions: (ns: string, slug: string) =>
@@ -153,10 +161,11 @@ export const api = {
     itemId: string,
     decision_status: string,
     human_rationale = "",
+    choice?: string,
   ) =>
     req<Record<string, unknown>>(`/namespaces/${slug}/changesets/${csId}/items/${itemId}`, {
       method: "PATCH",
-      body: JSON.stringify({ decision_status, human_rationale }),
+      body: JSON.stringify({ decision_status, human_rationale, choice }),
     }),
   batchApproveP2: (slug: string, csId: string) =>
     req<{ approved_count: number }>(`/namespaces/${slug}/changesets/${csId}/batch-approve-p2`, {
@@ -183,10 +192,10 @@ export const api = {
       body: JSON.stringify(body),
     }),
 
-  askRetrieve: (slug: string, question: string) =>
+  askRetrieve: (slug: string, question: string, domain?: string) =>
     req<Record<string, unknown>>(`/namespaces/${slug}/retrieve/ask`, {
       method: "POST",
-      body: JSON.stringify({ question }),
+      body: JSON.stringify({ question, domain }),
     }),
   executeSql: (slug: string, sql: string) =>
     req<Record<string, unknown>>(`/namespaces/${slug}/retrieve/sql`, {
@@ -219,6 +228,7 @@ export const api = {
       table_allowlist: string[];
       column_denylist: string[];
       doc_acl_tags: string[];
+      row_filters?: Record<string, Record<string, string[]>>;
       auto_deny_pii?: boolean;
     },
   ) =>
@@ -248,7 +258,16 @@ export const api = {
       name: string;
       question: string;
       expected_tier?: string | null;
-      assertions: Array<{ type: string; value: unknown; field?: string }>;
+      scope?: Record<string, unknown>;
+      assertions: Array<{
+        type: string;
+        value?: unknown;
+        field?: string;
+        other?: string;
+        question?: string;
+        reference_field?: string;
+        tolerance?: number;
+      }>;
     },
   ) =>
     req<{ id: string; name: string; question: string }>(`/namespaces/${slug}/evaluations/scenarios`, {
@@ -288,7 +307,7 @@ export const api = {
 
   listExperiences: (slug: string) => req<ExecutionRecipe[]>(`/namespaces/${slug}/experiences`),
   verifyExperience: (slug: string, recipeId: string) =>
-    req<ExecutionRecipe>(`/namespaces/${slug}/experiences/${recipeId}/verify`, { method: "POST" }),
+    req<{changeset_id:string}>(`/namespaces/${slug}/experiences/${recipeId}/verify`, { method: "POST" }),
   deleteExperience: (slug: string, recipeId: string) =>
     req<{ deleted: boolean; id: string }>(`/namespaces/${slug}/experiences/${recipeId}`, {
       method: "DELETE",

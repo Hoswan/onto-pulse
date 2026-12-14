@@ -96,6 +96,11 @@ async def test_retrieval_trace_routing_and_eval_auto_generation(tmp_path: Path) 
                 },
             )
             assert metric.status_code == 201
+            change=f"/api/v1/namespaces/{slug}/changesets/{metric.json()['changeset_id']}"
+            trial=await client.post(change+"/preview")
+            assert trial.status_code==200,trial.text
+            release=await client.post(change+"/publish",json={"approve_all_pending":True,"digest":trial.json()["digest"]})
+            assert release.status_code==200,release.text
 
             # 3. Tier-1 metric query returns verifiable trace + data_source_name
             ask_t1 = await client.post(

@@ -22,14 +22,13 @@ from ontopulse.api import (
     system,
 )
 from ontopulse.core.auth import OptionalAdminTokenMiddleware
+from ontopulse.core.config import get_settings
 from ontopulse.core.database import dispose_engine, get_engine
 from ontopulse.core.logging import configure_logging
 
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
-    from ontopulse.core.config import get_settings
-
     s = get_settings()
     if s.env == "production" and (
         not s.admin_token.strip()
@@ -56,7 +55,9 @@ def create_app() -> FastAPI:
     app.add_middleware(OptionalAdminTokenMiddleware)
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
+        allow_origins=[]
+        if get_settings().env == "production"
+        else ["http://localhost:5173", "http://127.0.0.1:5173"],
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],
@@ -69,6 +70,9 @@ def create_app() -> FastAPI:
             await conn.execute(text("SELECT 1"))
         return {"status": "ok", "version": __version__}
 
+    from ontopulse.api.identity import router as identity
+
+    app.include_router(identity)
     app.include_router(system.router)
     app.include_router(namespaces.router)
     app.include_router(sources.router)

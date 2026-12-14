@@ -32,6 +32,9 @@ dependencies = [
     "pyshacl>=0.29.0",
     "pyoxigraph>=0.4.5",
     "mcp>=2.3.0,<3",
+    "pyjwt[crypto]>=2.10",
+    "jsonschema>=4.23",
+    "httpx2>=2.18.1",
 ]
 
 [project.optional-dependencies]
@@ -40,6 +43,11 @@ dev = [
     "pytest-asyncio>=0.25.0",
     "ruff>=0.8.4",
     "pyright>=1.1.391",
+]
+warehouses = [
+    "clickhouse-connect>=0.8",
+    "pyhive[hive-pure-sasl]>=0.7",
+    "snowflake-sqlalchemy>=1.7",
 ]
 
 [project.scripts]

@@ -32,6 +32,12 @@ class Settings(BaseSettings):
     encryption_key: str = ""
     # Optional control-plane auth token (when non-empty, requires X-Admin-Token or Bearer token)
     admin_token: str = ""
+    oidc_issuer: str = ""
+    oidc_redirect_uri: str = ""
+    oidc_client_id: str = ""
+    oidc_client_secret: str = ""
+    oidc_grants: dict[str, str] = Field(default_factory=dict)
+    alert_channels: list[dict[str, str]] = Field(default_factory=list)
     require_business_checks: bool = False
     redact_pii_for_llm: bool = True
 

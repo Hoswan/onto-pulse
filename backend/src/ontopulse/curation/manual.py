@@ -1,0 +1,165 @@
+"""Manual changes share the same evaluation and version boundary as mined ones."""
+
+from typing import Any
+
+from fastapi import HTTPException
+from sqlalchemy import select, update
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from ontopulse.curation.revisions import basis
+from ontopulse.models.orm import (
+    Changeset,
+    ChangesetItem,
+    DataSource,
+    Namespace,
+    Ontology,
+    OntologyAction,
+    OntologyClass,
+    OntologyRelation,
+)
+
+
+async def propose(
+    db: AsyncSession, ns: Namespace, kind: str, payload: dict[str, Any], domain: str = "manual"
+) -> dict[str, Any]:
+    onto = await db.scalar(
+        select(Ontology).where(Ontology.namespace_id == ns.id, Ontology.slug == domain)
+    )
+    if not onto:
+        onto = Ontology(
+            namespace_id=ns.id,
+            slug=domain,
+            name="业务定义" if domain == "manual" else domain,
+            base_iri=f"https://ontopulse.dev/{ns.slug}/{domain}#",
+            kind="induced",
+            version=1,
+            status="draft",
+        )
+        db.add(onto)
+        await db.flush()
+    name = payload["name"]
+    title = {
+        "action": "业务动作",
+        "metric": "业务指标",
+        "recipe": "计算方案",
+        "import": "导入本体",
+        "retire_action": "停用动作",
+    }[kind]
+    cs = Changeset(
+        namespace_id=ns.id,
+        ontology_id=onto.id,
+        title=f"{title} · {name}",
+        origin="byoo_import" if kind == "import" else "manual",
+        status="in_review",
+        summary_json={**await basis(db, onto), "total_items": 1},
+    )
+    db.add(cs)
+    await db.flush()
+    item = ChangesetItem(
+        changeset_id=cs.id,
+        entity_kind=kind,
+        payload_json=payload,
+        decision_dossier={"rationale": f"{title}需经试算和评审后生效"},
+    )
+    db.add(item)
+    await db.flush()
+    return {
+        "id": str(item.id),
+        "changeset_id": str(cs.id),
+        "name": name,
+        "status": "in_review",
+        "ontology_slug": domain,
+    }
+
+
+async def apply_manual(
+    db: AsyncSession, onto: Ontology, cs: Changeset, item: ChangesetItem
+) -> None:
+    p = item.payload_json
+    if item.entity_kind == "import":
+        if cs.origin != "byoo_import" or onto.kind != "byoo" or onto.status != "draft":
+            raise HTTPException(409, "导入范围不匹配")
+        for model in (OntologyClass, OntologyRelation):
+            await db.execute(
+                update(model)
+                .where(model.ontology_id == onto.id, model.status == "draft")
+                .values(status="published")
+            )
+        return
+    if cs.origin != "manual":
+        raise HTTPException(422, "业务动作须由工作空间提交")
+    if item.entity_kind == "retire_action":
+        act = await db.scalar(
+            select(OntologyAction).where(
+                OntologyAction.ontology_id == onto.id, OntologyAction.name == p["name"]
+            )
+        )
+        if not act:
+            raise HTTPException(409, "动作不存在")
+        act.status = "archived"
+        return
+    import jsonschema
+
+    from ontopulse.api.governance import ActionCreate
+
+    body = ActionCreate.model_validate(p)
+    try:
+        jsonschema.Draft202012Validator.check_schema(body.input_schema)
+    except jsonschema.SchemaError as exc:
+        raise HTTPException(422, "请检查参数结构") from exc
+    if body.binding_kind not in ("api_endpoint", "mcp_tool"):
+        raise HTTPException(422, "未知的动作绑定")
+    binding = body.binding_spec
+    if body.binding_kind == "mcp_tool" and not binding.get("tool_name"):
+        raise HTTPException(422, "请指定 MCP 工具名")
+    if body.binding_kind == "api_endpoint" and (
+        not str(binding.get("path", "")).startswith("/")
+        or str(binding.get("method", "POST")).upper()
+        not in ("POST", "PUT", "DELETE", "PATCH", "GET")
+    ):
+        raise HTTPException(422, "请输入有效的接口路径与方法")
+    if body.data_source_id:
+        source = await db.get(DataSource, body.data_source_id)
+        if (
+            not source
+            or source.namespace_id != onto.namespace_id
+            or source.kind
+            not in (
+                {"mcp_server"} if body.binding_kind == "mcp_tool" else {"rest_api", "sap_odata"}
+            )
+        ):
+            raise HTTPException(422, "动作来源不存在")
+    target = None
+    if body.target_class_name:
+        target = await db.scalar(
+            select(OntologyClass.id).where(
+                OntologyClass.namespace_id == onto.namespace_id,
+                OntologyClass.name == body.target_class_name,
+                OntologyClass.status == "published",
+            )
+        )
+        if not target:
+            raise HTTPException(422, "业务对象不存在")
+    if await db.scalar(
+        select(OntologyAction.id).where(
+            OntologyAction.namespace_id == onto.namespace_id, OntologyAction.name == body.name
+        )
+    ):
+        raise HTTPException(409, "已存在同名动作")
+    action = OntologyAction(
+        namespace_id=onto.namespace_id,
+        ontology_id=onto.id,
+        name=body.name,
+        display_name=body.display_name or body.name,
+        description=body.description,
+        target_class_id=target,
+        data_source_id=body.data_source_id,
+        input_schema_json=body.input_schema,
+        binding_kind=body.binding_kind,
+        binding_spec_json=body.binding_spec,
+        requires_confirmation=True,
+        status="published",
+    )
+    db.add(action)
+    await db.flush()
+    item.entity_id = action.id

@@ -34,6 +34,7 @@ _SCOPES = {
     "ontology_relations": "ontology_id=:oid",
     "business_rules": "ontology_id=:oid",
     "governed_metrics": "ontology_id=:oid",
+    "ontology_actions": "ontology_id=:oid",
     "execution_recipes": "ontology_id=:oid",
 }
 _SCOPES["grounding_links"] = (
@@ -75,7 +76,10 @@ async def restore(session: AsyncSession, onto: Ontology, version: int) -> None:
     )
     if not rev or version >= onto.version:
         raise HTTPException(409, "目标版本不可用")
-    payload = rev.payload
+    payload = dict(rev.payload)
+    payload.setdefault("ontology_actions", [])
+    for row in payload["execution_recipes"] + payload["governed_metrics"]:
+        row.setdefault("parameters", {})
     for row in payload["grounding_links"]:
         available = await session.scalar(
             text("SELECT is_active FROM physical_assets WHERE id=:aid AND namespace_id=:ns"),

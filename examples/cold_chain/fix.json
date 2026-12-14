@@ -9,6 +9,7 @@
       "name": "delivered_loss",
       "payload": {
         "name": "delivered_loss",
+        "parameters": {"lot": {"field": "lot"}},
         "sql_expression": "SELECT SUM(s.loss_cny) AS delivered_loss FROM shipments AS s WHERE s.status = 'DELIVERED' AND s.is_deleted = 0",
         "synonyms": [
           "delivered_loss",

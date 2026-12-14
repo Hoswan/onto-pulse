@@ -3,10 +3,12 @@ import {
   Activity,
   BarChart3,
   Boxes,
-  Cpu,
+  ChevronDown,
+  ChevronRight,
   Database,
   GitPullRequest,
   KeyRound,
+  Layers,
   Network,
   PanelLeftClose,
   PanelLeftOpen,
@@ -14,10 +16,13 @@ import {
   Plus,
   RefreshCw,
   Search,
+  Settings,
   X,
 } from "lucide-react";
 import { DecisionDesk } from "./components/DecisionDesk";
-import { api, setAdminKey } from "./api";
+import { api, type Identity } from "./api";
+import { approve, askText } from "./components/dialog";
+import { Operations } from "./components/Operations";
 import { AddSourceModal } from "./components/AddSourceModal";
 import type { GovernanceSection } from "./components/GovernanceCenter";
 
@@ -32,11 +37,18 @@ import type {
   OntologyInfo,
 } from "./types";
 
-const ReviewWorkbench=lazy(()=>import("./components/ReviewWorkbench").then(m=>({default:m.ReviewWorkbench})));
-const LivingGraphView=lazy(()=>import("./components/LivingGraphView").then(m=>({default:m.LivingGraphView})));
-const GovernanceCenter=lazy(()=>import("./components/GovernanceCenter").then(m=>({default:m.GovernanceCenter})));
+const ReviewWorkbench = lazy(() =>
+  import("./components/ReviewWorkbench").then((m) => ({ default: m.ReviewWorkbench })),
+);
+const LivingGraphView = lazy(() =>
+  import("./components/LivingGraphView").then((m) => ({ default: m.LivingGraphView })),
+);
+const GovernanceCenter = lazy(() =>
+  import("./components/GovernanceCenter").then((m) => ({ default: m.GovernanceCenter })),
+);
 
 type ActiveView =
+  | "operations"
   | "desk"
   | "live"
   | "review"
@@ -49,6 +61,7 @@ type ActiveView =
   | "settings";
 
 const VIEW_META: Record<ActiveView, { group: string; label: string }> = {
+  operations: { group: "业务", label: "动作与审计" },
   desk: { group: "业务", label: "决策台" },
   live: { group: "本体建模", label: "本体图谱" },
   review: { group: "本体建模", label: "变更评审" },
@@ -58,25 +71,45 @@ const VIEW_META: Record<ActiveView, { group: string; label: string }> = {
   playground: { group: "服务与消费", label: "检索验证" },
   serving: { group: "服务与消费", label: "Agent 接入" },
   eval: { group: "服务与消费", label: "质量评测" },
-  settings: { group: "平台", label: "助手与接入设置" },
+  settings: { group: "平台", label: "平台设置" },
 };
 
 export function App() {
   const [namespaces, setNamespaces] = useState<Namespace[]>([]);
   const [activeNs, setActiveNs] = useState<string>("");
-  const currentSpace=useRef(activeNs);
-  currentSpace.current=activeNs;
-  const [loadedSpace,setLoadedSpace]=useState("");
+  const currentSpace = useRef(activeNs);
+  currentSpace.current = activeNs;
+  const [loadedSpace, setLoadedSpace] = useState("");
   const [view, setView] = useState<ActiveView>("desk");
-  const [locked,setLocked] = useState(false);
-  const [attempt,setAttempt] = useState("");
-  const [advanced,setAdvanced] = useState(false);
-  useEffect(()=>{
-    const lock=()=>setLocked(true);
-    window.addEventListener("need-admin",lock);
-    return ()=>window.removeEventListener("need-admin",lock);
+  const [oidc, setOidc] = useState(false);
+  useEffect(() => {
+    void api
+      .options()
+      .then((options) => setOidc(options.oidc))
+      .catch(() => setOidc(false));
   }, []);
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(()=>window.innerWidth<760);
+  const [identity, setIdentity] = useState<Identity>();
+  const role = identity?.role;
+  const admin = role === "admin";
+  const showWorkbench = !!role && role !== "consumer";
+  useEffect(() => {
+    api
+      .identity()
+      .then(setIdentity)
+      .catch(() => setLocked(true));
+  }, []);
+  const [locked, setLocked] = useState(false);
+  const [attempt, setAttempt] = useState("");
+  const [workbenchOpen, setWorkbenchOpen] = useState(false);
+  useEffect(() => {
+    const lock = () => {
+      setIdentity(undefined);
+      setLocked(true);
+    };
+    window.addEventListener("need-admin", lock);
+    return () => window.removeEventListener("need-admin", lock);
+  }, []);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => window.innerWidth < 760);
 
   const [sources, setSources] = useState<DataSource[]>([]);
   const [changesets, setChangesets] = useState<ChangesetSummary[]>([]);
@@ -93,61 +126,69 @@ export function App() {
   const [statusBanner, setStatusBanner] = useState<string>("");
 
   const loadNamespaces = useCallback(async () => {
+    if (!identity) return;
     const list = await api.listNamespaces();
     setNamespaces(list);
     if (list.length > 0 && !activeNs) {
       setActiveNs(list[0].slug);
     }
-  }, [activeNs]);
+  }, [activeNs, identity]);
 
-  const loadWorkspace = useCallback(async (slug: string) => {
-    if (!slug) return;
-    const [srcList, csList, ontoList, runList, driftRes] = await Promise.all([
-      api.listSources(slug),
-      api.listChangesets(slug),
-      api.listOntologies(slug),
-      api.listEvalRuns(slug),
-      api.getDrift(slug),
-    ]);
-    if(currentSpace.current!==slug)return;
-    setLoadedSpace(slug);
-    setSources(srcList);
-    setChangesets(csList);
-    setOntologies(ontoList);
-    setEvalRuns(runList);
-    setDrift(driftRes);
-
-    if (csList.length > 0) {
-      const targetId = csList[0].id;
-      setActiveCsId(targetId);
-      const detail = await api.getChangesetDetail(slug, targetId);
-      if(currentSpace.current!==slug)return;
-      setCsDetail(detail);
-      if (detail.agenda.next_recommended_item) {
-        setSelectedItemId(detail.agenda.next_recommended_item.id);
-      } else if (detail.items.length > 0) {
-        setSelectedItemId(detail.items[0].id);
+  const loadWorkspace = useCallback(
+    async (slug: string) => {
+      if (!slug || !role) return;
+      if (role === "consumer") {
+        setLoadedSpace(slug);
+        return;
       }
-    } else {
-      setActiveCsId("");
-      setCsDetail(null);
-      setSelectedItemId(null);
-    }
-  }, []);
+      const [srcList, csList, ontoList, runList, driftRes] = await Promise.all([
+        api.listSources(slug),
+        api.listChangesets(slug),
+        api.listOntologies(slug),
+        api.listEvalRuns(slug),
+        api.getDrift(slug),
+      ]);
+      if (currentSpace.current !== slug) return;
+      setLoadedSpace(slug);
+      setSources(srcList);
+      setChangesets(csList);
+      setOntologies(ontoList);
+      setEvalRuns(runList);
+      setDrift(driftRes);
+
+      if (csList.length > 0) {
+        const targetId = csList[0].id;
+        setActiveCsId(targetId);
+        const detail = await api.getChangesetDetail(slug, targetId);
+        if (currentSpace.current !== slug) return;
+        setCsDetail(detail);
+        if (detail.agenda.next_recommended_item) {
+          setSelectedItemId(detail.agenda.next_recommended_item.id);
+        } else if (detail.items.length > 0) {
+          setSelectedItemId(detail.items[0].id);
+        }
+      } else {
+        setActiveCsId("");
+        setCsDetail(null);
+        setSelectedItemId(null);
+      }
+    },
+    [role],
+  );
 
   useEffect(() => {
-    void loadNamespaces().catch(e=>setStatusBanner(e.message));
+    void loadNamespaces().catch((e) => setStatusBanner(e.message));
   }, [loadNamespaces]);
 
   useEffect(() => {
     if (activeNs) {
-      void loadWorkspace(activeNs).catch(e=>setStatusBanner(e.message));
+      void loadWorkspace(activeNs).catch((e) => setStatusBanner(e.message));
     }
   }, [activeNs, loadWorkspace]);
 
   // Gently poll sources & changesets every 30s so background worker auto-drift drafts appear live
   useEffect(() => {
-    if (!activeNs) return;
+    if (!activeNs || !role || role === "consumer") return;
     const timer = window.setInterval(async () => {
       if (document.visibilityState !== "visible" || busy) return;
       try {
@@ -156,7 +197,7 @@ export function App() {
           api.listChangesets(activeNs),
           api.getDrift(activeNs),
         ]);
-        if(currentSpace.current!==activeNs)return;
+        if (currentSpace.current !== activeNs) return;
         setSources(srcList);
         setChangesets(csList);
         setDrift(driftRes);
@@ -165,22 +206,26 @@ export function App() {
       }
     }, 30_000);
     return () => window.clearInterval(timer);
-  }, [activeNs, busy]);
+  }, [activeNs, busy, role]);
 
   const refreshChangeset = async (csId = activeCsId) => {
     if (!activeNs || !csId) return;
     const detail = await api.getChangesetDetail(activeNs, csId);
-    const catalog=await api.listOntologies(activeNs);
-    if(currentSpace.current!==activeNs)return;
+    const catalog = await api.listOntologies(activeNs);
+    if (currentSpace.current !== activeNs) return;
     setCsDetail(detail);
     setOntologies(catalog);
   };
 
   const handleCreateNamespace = async () => {
-    const rawSlug = window.prompt("输入新工作空间 Slug（小写字母、数字或短横线，如 erp-prod）：");
+    const rawSlug = await askText("工作空间标识（小写字母、数字或短横线，如 erp-prod）");
     if (!rawSlug || !rawSlug.trim()) return;
-    const slug = rawSlug.trim().toLowerCase().replace(/[^a-z0-9_-]/g, "-");
-    const name = window.prompt("输入工作空间显示名称：", slug) || slug;
+    const slug = rawSlug
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9_-]/g, "-");
+    const name = await askText("工作空间显示名称", slug);
+    if (!name) return;
     setBusy(true);
     try {
       await api.createNamespace(slug, name);
@@ -248,20 +293,30 @@ export function App() {
     if (!activeNs || !activeCsId) return;
     setBusy(true);
     try {
-      const trial=await api.preview(activeNs,activeCsId);
-      if(!trial.ready)throw new Error(trial.unresolved?"还有待裁决的口径分歧":"有检查未通过，"+trial.failures.join("、"));
-      if(!confirm(`试算通过 ${trial.passed}/${trial.checks} 项检查，含 ${trial.business.length} 项业务样本。确认发布全部未拒绝的变更？`))return;
-      const res = await api.publishChangeset(activeNs, activeCsId, true,trial.digest);
+      const trial = await api.preview(activeNs, activeCsId);
+      if (!trial.ready)
+        throw new Error(
+          trial.unresolved ? "还有待裁决的口径分歧" : "有检查未通过，" + trial.failures.join("、"),
+        );
+      if (
+        !(await approve(
+          `试算通过 ${trial.passed}/${trial.checks} 项检查，含 ${trial.business.length} 项业务样本。确认发布全部未拒绝的变更？`,
+        ))
+      )
+        return;
+      const res = await api.publishChangeset(activeNs, activeCsId, true, trial.digest);
       const metricsPub = Number(res.metrics_published || 0);
       setStatusBanner(
         `本体 v${String(res.published_version)} 已发布：${String(res.classes_published)} 个类、${String(
-          res.relations_published
+          res.relations_published,
         )} 条关系` +
           (metricsPub > 0 ? `、${metricsPub} 项治理指标` : "") +
-          `，W3C 校验${res.w3c_valid ? "通过" : "发现问题"}。`
+          `，W3C 校验${res.w3c_valid ? "通过" : "发现问题"}。`,
       );
       await loadWorkspace(activeNs);
-    } catch(e) { setStatusBanner(String(e)); } finally {
+    } catch (e) {
+      setStatusBanner(String(e));
+    } finally {
       setBusy(false);
     }
   };
@@ -283,13 +338,12 @@ export function App() {
 
   const activeNsObj = useMemo(
     () => namespaces.find((n) => n.slug === activeNs) || null,
-    [namespaces, activeNs]
+    [namespaces, activeNs],
   );
 
   const openAutoDrafts = useMemo(
-    () =>
-      changesets.filter((c) => c.origin === "drift_reinduce" && c.status !== "published").length,
-    [changesets]
+    () => changesets.filter((c) => c.origin === "drift_reinduce" && c.status !== "published").length,
+    [changesets],
   );
 
   const driftEvents = (drift?.drifts as Array<Record<string, unknown>> | undefined) || [];
@@ -317,19 +371,19 @@ export function App() {
           badgeAccent: driftHasChanges,
         },
         {
-          key: "review",
-          label: "变更评审",
-          icon: GitPullRequest,
-          badge: openAutoDrafts > 0 ? `+${openAutoDrafts}` : undefined,
-          badgeAccent: openAutoDrafts > 0,
-        },
-        {
           key: "ontologies",
           label: "本体目录",
           icon: Boxes,
           badge: ontologies.length > 0 ? String(ontologies.length) : undefined,
         },
         { key: "metrics", label: "指标口径", icon: BarChart3 },
+        {
+          key: "review",
+          label: "变更评审",
+          icon: GitPullRequest,
+          badge: openAutoDrafts > 0 ? `+${openAutoDrafts}` : undefined,
+          badgeAccent: openAutoDrafts > 0,
+        },
       ],
     },
     {
@@ -353,6 +407,19 @@ export function App() {
     },
   ];
 
+  const visibleGroups = navGroups
+    .map((group) => ({
+      ...group,
+      items: group.items.filter(
+        (item) =>
+          admin ||
+          item.key === "playground" ||
+          (role === "data_engineer" && item.key === "sources") ||
+          (role === "steward" && item.key === "review"),
+      ),
+    }))
+    .filter((group) => group.items.length > 0);
+
   const isGovernanceView =
     view === "ontologies" ||
     view === "metrics" ||
@@ -362,18 +429,35 @@ export function App() {
 
   return (
     <div className="app-shell">
-      {locked && <div className="desk-lock"><form onSubmit={async e=>{
-        e.preventDefault();
-        setAdminKey(attempt.trim());
-        try {await loadNamespaces();setAttempt("");setLocked(false);setStatusBanner(""); if(activeNs) await loadWorkspace(activeNs);}
-        catch { setStatusBanner("凭据无效或服务不可达，请重试"); }
-      }}>
-        <h2>登录管理工作台</h2>
-        <p>管理员密钥只在当前页面内存中使用，刷新即清除。</p>
-        <input required type="password" aria-label="管理员密钥" value={attempt} onChange={e=>setAttempt(e.target.value)}/>
-        <p role="alert">{statusBanner}</p>
-        <button className="btn btn-primary">进入工作台</button>
-      </form></div>}
+      {locked && (
+        <div className="desk-lock">
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+
+              try {
+                await api.login(attempt.trim());
+                location.reload();
+              } catch {
+                setStatusBanner("凭据无效或服务不可达，请重试");
+              }
+            }}
+          >
+            <h2>登录工作台</h2>
+            <p>用工作空间密钥或管理员密钥登录，会话有效期为 8 小时。</p>
+            <input
+              required
+              type="password"
+              aria-label="登录密钥"
+              value={attempt}
+              onChange={(e) => setAttempt(e.target.value)}
+            />
+            <p role="alert">{statusBanner}</p>
+            <button className="btn btn-primary">进入工作台</button>
+            {oidc && <a href="/api/v1/session/oidc">企业登录</a>}
+          </form>
+        </div>
+      )}
       {/* ================================================================
           Enterprise Collapsible Left Navigation Sidebar
           ================================================================ */}
@@ -407,7 +491,14 @@ export function App() {
               onClick={() => setSidebarCollapsed(false)}
               title={activeNsObj ? `当前空间：${activeNsObj.name}` : "选择工作空间"}
             >
-              <span className="brand-mark" style={{ background: "var(--bg-surface)", color: "var(--ink-primary)", border: "1px solid var(--border-strong)" }}>
+              <span
+                className="brand-mark"
+                style={{
+                  background: "var(--bg-surface)",
+                  color: "var(--ink-primary)",
+                  border: "1px solid var(--border-strong)",
+                }}
+              >
                 {(activeNsObj?.name || "O").slice(0, 1).toUpperCase()}
               </span>
             </button>
@@ -418,7 +509,18 @@ export function App() {
                   className="ns-select"
                   aria-label="切换工作空间"
                   value={activeNs}
-                  onChange={e=>{setStatusBanner("");setSources([]);setChangesets([]);setCsDetail(null);setActiveCsId("");setOntologies([]);setEvalRuns([]);setLoadedSpace("");setActiveNs(e.target.value);setView("desk")}}
+                  onChange={(e) => {
+                    setStatusBanner("");
+                    setSources([]);
+                    setChangesets([]);
+                    setCsDetail(null);
+                    setActiveCsId("");
+                    setOntologies([]);
+                    setEvalRuns([]);
+                    setLoadedSpace("");
+                    setActiveNs(e.target.value);
+                    setView("desk");
+                  }}
                 >
                   {namespaces.map((ns) => (
                     <option key={ns.id} value={ns.slug}>
@@ -431,6 +533,7 @@ export function App() {
                 className="btn btn-ghost btn-icon"
                 style={{ flexShrink: 0 }}
                 disabled={busy}
+                hidden={!admin}
                 onClick={handleCreateNamespace}
                 title="新建工作空间"
                 aria-label="新建工作空间"
@@ -443,61 +546,114 @@ export function App() {
 
         {/* Grouped Lifecycle Navigation */}
         <nav className="sidebar-nav" aria-label="主导航">
-          <button className={`sidebar-item ${view==="desk"?"active":""}`} title="决策台" onClick={()=>{setView("desk");setAdvanced(false)}}><Activity size={17}/>{!sidebarCollapsed && "决策台"}</button>
-          <button className="sidebar-item" title="专业工具" aria-expanded={advanced} onClick={()=>setAdvanced(!advanced)}><Boxes size={17}/>{!sidebarCollapsed && (advanced?"收起专业工具":"展开专业工具")}</button>
-          {(advanced || view!=="desk") && navGroups.map((group, gi) => (
-            <div key={group.label} className="sidebar-group">
-              {sidebarCollapsed ? (
-                gi > 0 && <div className="sidebar-divider" />
-              ) : (
-                <div className="sidebar-group-label">{group.label}</div>
+          <button
+            className={`sidebar-item ${view === "desk" ? "active" : ""}`}
+            title="决策台"
+            onClick={() => {
+              setView("desk");
+              setWorkbenchOpen(false);
+            }}
+          >
+            <Activity size={17} />
+            {!sidebarCollapsed && "决策台"}
+          </button>
+          {showWorkbench && (
+            <button
+              className={`sidebar-item ${view === "operations" ? "active" : ""}`}
+              title="动作与审计"
+              onClick={() => setView("operations")}
+            >
+              <GitPullRequest size={16} />
+              {!sidebarCollapsed && "动作与审计"}
+            </button>
+          )}
+          {showWorkbench && (
+            <button
+              type="button"
+              className="sidebar-item"
+              aria-label="本体工作台"
+              title={sidebarCollapsed ? "本体工作台" : "接入数据源、构建本体、验证查询结果"}
+              aria-expanded={workbenchOpen}
+              onClick={() => setWorkbenchOpen((open) => !open)}
+            >
+              <Layers size={17} />
+              {!sidebarCollapsed && (
+                <>
+                  <span className="sidebar-item-label">本体工作台</span>
+                  {workbenchOpen ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
+                </>
               )}
-              {group.items.map((item) => {
-                const Icon = item.icon;
-                return (
-                  <button
-                    key={item.key}
-                    type="button"
-                    className={`sidebar-item ${view === item.key ? "active" : ""}`}
-                    onClick={() => setView(item.key)}
-                    title={sidebarCollapsed ? `${group.label} · ${item.label}` : undefined}
-                  >
-                    <Icon size={16} strokeWidth={1.5} style={{ flexShrink: 0 }} />
-                    {!sidebarCollapsed && (
-                      <>
-                        <span className="sidebar-item-label">{item.label}</span>
-                        {item.badge &&
-                          (item.badgeAccent ? (
-                            <span
-                              className="tag tag-accent mono tabular"
-                              style={{ padding: "0 5px", fontSize: 11 }}
-                              title="检测到上游漂移，已自动生成待审增量提案"
-                            >
-                              {item.badge}
-                            </span>
-                          ) : (
-                            <span className="sidebar-item-count">{item.badge}</span>
-                          ))}
-                      </>
-                    )}
-                  </button>
-                );
-              })}
-            </div>
-          ))}
+            </button>
+          )}
+          {showWorkbench &&
+            workbenchOpen &&
+            visibleGroups.map((group, gi) => (
+              <div key={group.label} className="sidebar-group">
+                {sidebarCollapsed ? (
+                  gi > 0 && <div className="sidebar-divider" />
+                ) : (
+                  <div className="sidebar-group-label">{group.label}</div>
+                )}
+                {group.items.map((item) => {
+                  const Icon = item.icon;
+                  return (
+                    <button
+                      key={item.key}
+                      type="button"
+                      className={`sidebar-item ${view === item.key ? "active" : ""}`}
+                      onClick={() => setView(item.key)}
+                      title={sidebarCollapsed ? `${group.label} · ${item.label}` : undefined}
+                    >
+                      <Icon size={16} strokeWidth={1.5} style={{ flexShrink: 0 }} />
+                      {!sidebarCollapsed && (
+                        <>
+                          <span className="sidebar-item-label">{item.label}</span>
+                          {item.badge &&
+                            (item.badgeAccent ? (
+                              <span
+                                className="tag tag-accent mono tabular"
+                                style={{ padding: "0 5px", fontSize: 11 }}
+                                title="检测到上游漂移，已自动生成待审增量提案"
+                              >
+                                {item.badge}
+                              </span>
+                            ) : (
+                              <span className="sidebar-item-count">{item.badge}</span>
+                            ))}
+                        </>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            ))}
         </nav>
 
-        {/* Pinned Bottom Agent Runtime */}
+        {/* Account and platform settings */}
         <div className="sidebar-footer">
-          <button
-            type="button"
-            className={`sidebar-item ${view === "settings" ? "active" : ""}`}
-            onClick={() => setView("settings")}
-            title={sidebarCollapsed ? "助手与接入设置" : undefined}
-          >
-            <Cpu size={16} strokeWidth={1.5} style={{ flexShrink: 0 }} />
-            {!sidebarCollapsed && <span className="sidebar-item-label">助手与接入设置</span>}
-          </button>
+          {identity?.actor !== "local" && (
+            <button
+              title="退出登录"
+              className="sidebar-item"
+              onClick={() => api.logout().then(() => location.reload())}
+            >
+              <KeyRound size={16} />
+              {!sidebarCollapsed && "退出登录"}
+            </button>
+          )}
+          {admin && (
+            <button
+              type="button"
+              className={`sidebar-item ${view === "settings" ? "active" : ""}`}
+              onClick={() => setView("settings")}
+              title={sidebarCollapsed ? VIEW_META.settings.label : undefined}
+            >
+              <Settings size={16} />
+              {!sidebarCollapsed && (
+                <span className="sidebar-item-label">{VIEW_META.settings.label}</span>
+              )}
+            </button>
+          )}
         </div>
       </aside>
 
@@ -556,278 +712,307 @@ export function App() {
           </div>
         )}
 
-        {view==="desk" && loadedSpace===activeNs && <DecisionDesk key={activeNs} ns={activeNs} sources={sources} changes={changesets}
-          ontologies={ontologies} runs={evalRuns} busy={busy}
-          refresh={()=>{setStatusBanner("");return loadWorkspace(activeNs)}} demo={handleBootstrapDemo}
-          add={()=>activeNs?setShowAddSource(true):void handleCreateNamespace()}
-          settings={()=>setView("settings")} review={async id=>{setActiveCsId(id); await refreshChangeset(id);setView("review");}}/>}
-        <Suspense fallback={<p role="status">正在打开工作区…</p>}>
-        {/* View 0: 本体图谱 */}
-        {view === "live" && activeNs && (
-          <LivingGraphView
-            namespaceSlug={activeNs}
-            onJumpToReview={async (csId) => {
-              if (csId) {
-                setActiveCsId(csId);
-                await refreshChangeset(csId);
-              }
+        {identity && activeNs && view === "operations" && (
+          <Operations
+            ns={activeNs}
+            key={activeNs}
+            identity={identity}
+            refresh={() => loadWorkspace(activeNs)}
+          />
+        )}
+        {identity && view === "desk" && loadedSpace === activeNs && (
+          <DecisionDesk
+            role={identity.role}
+            key={activeNs}
+            ns={activeNs}
+            sources={sources}
+            changes={changesets}
+            ontologies={ontologies}
+            runs={evalRuns}
+            busy={busy}
+            refresh={() => {
+              setStatusBanner("");
+              return loadWorkspace(activeNs);
+            }}
+            demo={handleBootstrapDemo}
+            add={() => (activeNs ? setShowAddSource(true) : void handleCreateNamespace())}
+            settings={() => setView("settings")}
+            review={async (id) => {
+              setActiveCsId(id);
+              await refreshChangeset(id);
+              setWorkbenchOpen(true);
               setView("review");
             }}
-            onJumpToSources={() => setView("sources")}
-            onJumpToPlayground={() => setView("playground")}
-            onBanner={setStatusBanner}
           />
         )}
+        <Suspense fallback={<p role="status">正在打开工作区…</p>}>
+          {/* View 0: 本体图谱 */}
+          {view === "live" && activeNs && (
+            <LivingGraphView
+              namespaceSlug={activeNs}
+              onJumpToReview={async (csId) => {
+                if (csId) {
+                  setActiveCsId(csId);
+                  await refreshChangeset(csId);
+                }
+                setView("review");
+              }}
+              onJumpToSources={() => setView("sources")}
+              onJumpToPlayground={() => setView("playground")}
+              onBanner={setStatusBanner}
+            />
+          )}
 
-        {/* View 1: 变更评审 (Guided Decision-First Review Workbench) */}
-        {view === "review" && (
-          <ReviewWorkbench
-            activeNs={activeNs}
-            changesets={changesets}
-            activeCsId={activeCsId}
-            csDetail={csDetail}
-            selectedItemId={selectedItemId}
-            busy={busy}
-            onSelectChangeset={async (csId) => {
-              setActiveCsId(csId);
-              const detail = await api.getChangesetDetail(activeNs, csId);
-              if(currentSpace.current!==activeNs)return;
-              setCsDetail(detail);
-              if (detail.agenda.next_recommended_item) {
-                setSelectedItemId(detail.agenda.next_recommended_item.id);
-              } else if (detail.items.length > 0) {
-                setSelectedItemId(detail.items[0].id);
-              }
-            }}
-            onSelectItem={setSelectedItemId}
-            onItemDecision={handleItemDecision}
-            onBatchApproveP2={handleBatchApproveP2}
-            onPublish={handlePublish}
-            onSendChat={handleSendChat}
-            onBootstrapDemo={handleBootstrapDemo}
-            onOpenAddSource={() => setShowAddSource(true)}
-          />
-        )}
+          {/* View 1: 变更评审 (Guided Decision-First Review Workbench) */}
+          {view === "review" && (
+            <ReviewWorkbench
+              activeNs={activeNs}
+              changesets={changesets}
+              activeCsId={activeCsId}
+              csDetail={csDetail}
+              selectedItemId={selectedItemId}
+              busy={busy}
+              onSelectChangeset={async (csId) => {
+                setActiveCsId(csId);
+                const detail = await api.getChangesetDetail(activeNs, csId);
+                if (currentSpace.current !== activeNs) return;
+                setCsDetail(detail);
+                if (detail.agenda.next_recommended_item) {
+                  setSelectedItemId(detail.agenda.next_recommended_item.id);
+                } else if (detail.items.length > 0) {
+                  setSelectedItemId(detail.items[0].id);
+                }
+              }}
+              onSelectItem={setSelectedItemId}
+              onItemDecision={handleItemDecision}
+              onBatchApproveP2={handleBatchApproveP2}
+              onPublish={handlePublish}
+              onSendChat={handleSendChat}
+              onBootstrapDemo={handleBootstrapDemo}
+              onOpenAddSource={() => setShowAddSource(true)}
+            />
+          )}
 
-        {/* View 2: 数据源 (Keep Data In Place + Zero-Config Auto Sync) */}
-        {view === "sources" && (
-          <div className="page-scroll">
-            <div className="page-container">
-              <div className="page-header">
-                <div>
-                  <h1 className="page-title">数据源连接</h1>
-                  <p className="page-subtitle">
-                    按需读取业务数据，定期巡检来源变化。支持关系型数据库、湖仓、代码库、文档、REST API 与外部 MCP
-                  </p>
-                </div>
-                <div style={{ display: "flex", gap: 8 }}>
-                  <button className="btn" disabled={busy} onClick={handleBootstrapDemo}>
-                    加载 OMS 示例
-                  </button>
-                  <button
-                    className="btn btn-primary"
-                    disabled={busy || !activeNs || sources.length === 0}
-                    onClick={async () => {
-                      setBusy(true);
-                      try {
-                        await api.runMining(activeNs);
-                        await loadWorkspace(activeNs);
-                        setView("review");
-                      } finally {
-                        setBusy(false);
-                      }
-                    }}
-                  >
-                    <Play size={14} strokeWidth={1.5} /> 运行本体挖掘
-                  </button>
-                </div>
-              </div>
-
-              <div className="card" style={{ padding: 0, overflow: "hidden" }}>
-                {sources.length === 0 ? (
-                  <div style={{ padding: "36px 24px", textAlign: "center", color: "var(--ink-muted)" }}>
-                    尚未连接数据源，点击右上角「添加数据源」接入你的数据库、代码库、文档或 API。
+          {/* View 2: 数据源 (Keep Data In Place + Zero-Config Auto Sync) */}
+          {view === "sources" && (
+            <div className="page-scroll">
+              <div className="page-container">
+                <div className="page-header">
+                  <div>
+                    <h1 className="page-title">数据源连接</h1>
+                    <p className="page-subtitle">
+                      按需读取业务数据，定期巡检来源变化。支持关系型数据库、湖仓、代码库、文档、REST API
+                      与外部 MCP
+                    </p>
                   </div>
-                ) : (
-                  <table className="table-clean">
-                    <thead>
-                      <tr>
-                        <th>名称</th>
-                        <th>类型</th>
-                        <th>自动增量巡检</th>
-                        <th>上次变更</th>
-                        <th>状态</th>
-                        <th style={{ textAlign: "right" }}>操作</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {sources.map((s) => {
-                        const chg = s.last_change_summary || {};
-                        const added = Number(chg.assets_added || 0) + Number(chg.chunks_added || 0);
-                        const mod = Number(chg.assets_modified || 0) + Number(chg.chunks_modified || 0);
-                        const rem = Number(chg.assets_removed || 0);
-                        const hasChg = Boolean(chg.has_meaningful_changes);
-                        const currentInterval = s.auto_sync_enabled ? s.sync_interval_minutes : 0;
+                  <div style={{ display: "flex", gap: 8 }}>
+                    <button className="btn" disabled={busy} onClick={handleBootstrapDemo}>
+                      加载 OMS 示例
+                    </button>
+                    <button
+                      className="btn btn-primary"
+                      disabled={busy || !activeNs || sources.length === 0}
+                      onClick={async () => {
+                        setBusy(true);
+                        try {
+                          await api.runMining(activeNs);
+                          await loadWorkspace(activeNs);
+                          setView("review");
+                        } finally {
+                          setBusy(false);
+                        }
+                      }}
+                    >
+                      <Play size={14} strokeWidth={1.5} /> 运行本体挖掘
+                    </button>
+                  </div>
+                </div>
 
-                        return (
-                          <tr key={s.id}>
-                            <td>
-                              <div style={{ fontWeight: 500 }}>{s.name}</div>
-                              {s.description && (
-                                <div style={{ fontSize: 12, color: "var(--ink-muted)" }}>
-                                  {s.description}
-                                </div>
-                              )}
-                            </td>
-                            <td>
-                              <span className="tag mono">{s.kind}</span>
-                            </td>
-                            <td>
-                              <select
-                                className="ns-select"
-                                style={{ height: 28, fontSize: 12, maxWidth: 136 }}
-                                aria-label={`${s.name} 自动同步周期`}
-                                value={String(currentInterval)}
-                                disabled={busy}
-                                onChange={async (e) => {
-                                  const mins = Number(e.target.value);
-                                  setBusy(true);
-                                  try {
-                                    await api.updateSourceSchedule(activeNs, s.id, {
-                                      auto_sync_enabled: mins > 0,
-                                      sync_interval_minutes: mins,
-                                    });
-                                    await loadWorkspace(activeNs);
-                                    setStatusBanner(
-                                      mins > 0
-                                        ? `已将 ${s.name} 自动增量巡检调整为每 ${mins} 分钟。`
-                                        : `已将 ${s.name} 设为仅手动扫描。`
-                                    );
-                                  } finally {
-                                    setBusy(false);
-                                  }
-                                }}
-                              >
-                                <option value="5">每 5 分钟</option>
-                                <option value="15">每 15 分钟</option>
-                                <option value="30">每 30 分钟</option>
-                                <option value="60">每小时</option>
-                                <option value="360">每 6 小时</option>
-                                <option value="1440">每天</option>
-                                <option value="0">仅手动</option>
-                              </select>
-                            </td>
-                            <td className="tabular" style={{ fontSize: 12, color: "var(--ink-secondary)" }}>
-                              {!s.last_synced_at ? (
-                                <span style={{ color: "var(--ink-muted)" }}>未扫描</span>
-                              ) : hasChg ? (
-                                <span className="tag tag-accent mono tabular">
-                                  +{added} / ~{mod}
-                                  {rem > 0 ? ` / -${rem}` : ""}
-                                </span>
-                              ) : (
-                                <span style={{ color: "var(--ink-muted)" }}>结构无变化</span>
-                              )}
-                            </td>
-                            <td>
-                              <span
-                                className={`tag ${
-                                  s.sync_status === "ready"
-                                    ? "tag-positive"
-                                    : s.sync_status === "error" || s.sync_status === "failed"
-                                    ? "tag-negative"
-                                    : ""
-                                }`}
-                              >
+                <div className="card" style={{ padding: 0, overflow: "hidden" }}>
+                  {sources.length === 0 ? (
+                    <div style={{ padding: "36px 24px", textAlign: "center", color: "var(--ink-muted)" }}>
+                      尚未连接数据源，点击右上角「添加数据源」接入你的数据库、代码库、文档或 API。
+                    </div>
+                  ) : (
+                    <table className="table-clean">
+                      <thead>
+                        <tr>
+                          <th>名称</th>
+                          <th>类型</th>
+                          <th>自动增量巡检</th>
+                          <th>上次变更</th>
+                          <th>状态</th>
+                          <th style={{ textAlign: "right" }}>操作</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {sources.map((s) => {
+                          const chg = s.last_change_summary || {};
+                          const added = Number(chg.assets_added || 0) + Number(chg.chunks_added || 0);
+                          const mod = Number(chg.assets_modified || 0) + Number(chg.chunks_modified || 0);
+                          const rem = Number(chg.assets_removed || 0);
+                          const hasChg = Boolean(chg.has_meaningful_changes);
+                          const currentInterval = s.auto_sync_enabled ? s.sync_interval_minutes : 0;
+
+                          return (
+                            <tr key={s.id}>
+                              <td>
+                                <div style={{ fontWeight: 500 }}>{s.name}</div>
+                                {s.description && (
+                                  <div style={{ fontSize: 12, color: "var(--ink-muted)" }}>
+                                    {s.description}
+                                  </div>
+                                )}
+                              </td>
+                              <td>
+                                <span className="tag mono">{s.kind}</span>
+                              </td>
+                              <td>
+                                <select
+                                  className="ns-select"
+                                  style={{ height: 28, fontSize: 12, maxWidth: 136 }}
+                                  aria-label={`${s.name} 自动同步周期`}
+                                  value={String(currentInterval)}
+                                  disabled={busy}
+                                  onChange={async (e) => {
+                                    const mins = Number(e.target.value);
+                                    setBusy(true);
+                                    try {
+                                      await api.updateSourceSchedule(activeNs, s.id, {
+                                        auto_sync_enabled: mins > 0,
+                                        sync_interval_minutes: mins,
+                                      });
+                                      await loadWorkspace(activeNs);
+                                      setStatusBanner(
+                                        mins > 0
+                                          ? `已将 ${s.name} 自动增量巡检调整为每 ${mins} 分钟。`
+                                          : `已将 ${s.name} 设为仅手动扫描。`,
+                                      );
+                                    } finally {
+                                      setBusy(false);
+                                    }
+                                  }}
+                                >
+                                  <option value="5">每 5 分钟</option>
+                                  <option value="15">每 15 分钟</option>
+                                  <option value="30">每 30 分钟</option>
+                                  <option value="60">每小时</option>
+                                  <option value="360">每 6 小时</option>
+                                  <option value="1440">每天</option>
+                                  <option value="0">仅手动</option>
+                                </select>
+                              </td>
+                              <td className="tabular" style={{ fontSize: 12, color: "var(--ink-secondary)" }}>
+                                {!s.last_synced_at ? (
+                                  <span style={{ color: "var(--ink-muted)" }}>未扫描</span>
+                                ) : hasChg ? (
+                                  <span className="tag tag-accent mono tabular">
+                                    +{added} / ~{mod}
+                                    {rem > 0 ? ` / -${rem}` : ""}
+                                  </span>
+                                ) : (
+                                  <span style={{ color: "var(--ink-muted)" }}>结构无变化</span>
+                                )}
+                              </td>
+                              <td>
                                 <span
-                                  className={`status-dot ${
+                                  className={`tag ${
                                     s.sync_status === "ready"
-                                      ? "positive"
+                                      ? "tag-positive"
                                       : s.sync_status === "error" || s.sync_status === "failed"
-                                      ? "negative"
-                                      : "neutral"
+                                        ? "tag-negative"
+                                        : ""
                                   }`}
-                                />
-                                {s.sync_status}
-                              </span>
-                            </td>
-                            <td style={{ textAlign: "right" }}>
-                              <button
-                                className="btn btn-sm"
-                                disabled={busy}
-                                onClick={async () => {
-                                  setBusy(true);
-                                  try {
-                                    const res = await api.scanSource(activeNs, s.id);
-                                    await loadWorkspace(activeNs);
-                                    setStatusBanner(
-                                      res.has_meaningful_changes
-                                        ? `数据源 ${s.name} 检测到上游变化，已自动生成增量提案。`
-                                        : `数据源 ${s.name} 扫描完成，结构无变化。`
-                                    );
-                                  } finally {
-                                    setBusy(false);
-                                  }
-                                }}
-                              >
-                                <RefreshCw size={13} strokeWidth={1.5} /> 立即扫描
-                              </button>
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
+                                >
+                                  <span
+                                    className={`status-dot ${
+                                      s.sync_status === "ready"
+                                        ? "positive"
+                                        : s.sync_status === "error" || s.sync_status === "failed"
+                                          ? "negative"
+                                          : "neutral"
+                                    }`}
+                                  />
+                                  {s.sync_status}
+                                </span>
+                              </td>
+                              <td style={{ textAlign: "right" }}>
+                                <button
+                                  className="btn btn-sm"
+                                  disabled={busy}
+                                  onClick={async () => {
+                                    setBusy(true);
+                                    try {
+                                      const res = await api.scanSource(activeNs, s.id);
+                                      await loadWorkspace(activeNs);
+                                      setStatusBanner(
+                                        res.has_meaningful_changes
+                                          ? `数据源 ${s.name} 检测到上游变化，已自动生成增量提案。`
+                                          : `数据源 ${s.name} 扫描完成，结构无变化。`,
+                                      );
+                                    } finally {
+                                      setBusy(false);
+                                    }
+                                  }}
+                                >
+                                  <RefreshCw size={13} strokeWidth={1.5} /> 立即扫描
+                                </button>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  )}
+                </div>
+
+                {drift && (
+                  <>
+                    <div className="stat-row">
+                      <div className="stat-card">
+                        <div className="stat-label">上游漂移状态</div>
+                        <div className="stat-value" style={{ fontSize: 18 }}>
+                          {driftHasChanges ? "检测到变更" : "结构一致"}
+                        </div>
+                      </div>
+                      <div className="stat-card">
+                        <div className="stat-label">已接入数据源</div>
+                        <div className="stat-value">{sources.length}</div>
+                      </div>
+                      <div className="stat-card">
+                        <div className="stat-label">漂移条目</div>
+                        <div className="stat-value">{driftEvents.length}</div>
+                      </div>
+                    </div>
+
+                    {driftEvents.length > 0 && (
+                      <div className="card">
+                        <div className="card-header">
+                          <h2 className="card-title">漂移详情</h2>
+                        </div>
+                        <pre className="code-block">{JSON.stringify(drift, null, 2)}</pre>
+                      </div>
+                    )}
+                  </>
                 )}
               </div>
-
-              {drift && (
-                <>
-                  <div className="stat-row">
-                    <div className="stat-card">
-                      <div className="stat-label">上游漂移状态</div>
-                      <div className="stat-value" style={{ fontSize: 18 }}>
-                        {driftHasChanges ? "检测到变更" : "结构一致"}
-                      </div>
-                    </div>
-                    <div className="stat-card">
-                      <div className="stat-label">已接入数据源</div>
-                      <div className="stat-value">{sources.length}</div>
-                    </div>
-                    <div className="stat-card">
-                      <div className="stat-label">漂移条目</div>
-                      <div className="stat-value">{driftEvents.length}</div>
-                    </div>
-                  </div>
-
-                  {driftEvents.length > 0 && (
-                    <div className="card">
-                      <div className="card-header">
-                        <h2 className="card-title">漂移详情</h2>
-                      </div>
-                      <pre className="code-block">{JSON.stringify(drift, null, 2)}</pre>
-                    </div>
-                  )}
-                </>
-              )}
             </div>
-          </div>
-        )}
+          )}
 
-        {/* View 3: 检索验证 */}
-        {view === "playground" && activeNs && <PlaygroundPanel namespaceSlug={activeNs} />}
+          {/* View 3: 检索验证 */}
+          {view === "playground" && activeNs && <PlaygroundPanel namespaceSlug={activeNs} />}
 
-        {/* Views 4-8: 本体目录 / 指标口径 / MCP 与授权 / 质量评测 / 系统设置 */}
-        {isGovernanceView && activeNs && (
-          <GovernanceCenter
-            section={view as GovernanceSection}
-            namespaceSlug={activeNs}
-            ontologies={ontologies}
-            evalRuns={evalRuns}
-            onRefresh={() => loadWorkspace(activeNs)}
-            onBanner={setStatusBanner}
-          />
-        )}
+          {/* Views 4-8: 本体目录 / 指标口径 / MCP 与授权 / 质量评测 / 平台设置 */}
+          {isGovernanceView && activeNs && (
+            <GovernanceCenter
+              section={view as GovernanceSection}
+              namespaceSlug={activeNs}
+              ontologies={ontologies}
+              evalRuns={evalRuns}
+              onRefresh={() => loadWorkspace(activeNs)}
+              onBanner={setStatusBanner}
+            />
+          )}
         </Suspense>
       </div>
 
@@ -835,8 +1020,18 @@ export function App() {
         <AddSourceModal
           namespaceSlug={activeNs}
           onClose={() => setShowAddSource(false)}
-          onCreated={async () => {
-            setStatusBanner("已完成扫描，可以整理业务规则。");
+          onCreated={async (mine) => {
+            setView("desk");
+            setStatusBanner("扫描完成。");
+            if (mine) {
+              const domain = ontologies.find((o) => o.kind === "induced" && o.slug !== "manual");
+              try {
+                await api.runMining(activeNs, domain?.slug || "enterprise-domain", domain?.name);
+                setStatusBanner("已整理规则。请核对分歧，再试算发布。");
+              } catch (e) {
+                setStatusBanner("扫描已完成，规则整理失败。" + String(e));
+              }
+            }
             await loadWorkspace(activeNs);
           }}
         />

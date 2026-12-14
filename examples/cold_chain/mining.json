@@ -74,7 +74,9 @@
       "payload": {
         "name": "cold_recall_payout",
         "summary": "按运单累计超温，匹配有效召回批次，排除豁免，输出运单 ID、票数和应赔总额（元）。",
+        "parameters": {"lot": {"step": "signed", "field": "lot"}},
         "question_patterns": [
+          "召回赔多少？",
           "冷链召回应赔哪些运单？计算应赔总额，按有效签收、累计超温至少30分钟、有效召回批次并排除豁免运单。",
           "冷链召回应赔哪些运单？"
         ],

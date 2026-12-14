@@ -488,13 +488,13 @@ export function GovernanceCenter({
                           slug: byooSlug.trim(),
                           name: byooName.trim() || byooSlug.trim(),
                           turtle_content: byooTurtle,
-                          publish_immediately: true,
+                          publish_immediately: false,
                         });
                         setByooSlug("");
                         setByooName("");
                         setByooTurtle("");
                         await onRefresh();
-                        onBanner(`BYOO 导入成功：共导入 ${String(res.classes_imported)} 个类。`);
+                        onBanner(`已提交导入评审，共 ${String(res.classes_imported)} 个类。`);
                       } catch (e) {
                         onBanner(`BYOO 导入失败：${String(e)}`);
                       } finally {
@@ -502,7 +502,7 @@ export function GovernanceCenter({
                       }
                     }}
                   >
-                    <Upload size={15} strokeWidth={1.5} /> 导入并发布
+                    <Upload size={15} strokeWidth={1.5} /> 导入并提交评审
                   </button>
                 </div>
               </div>
@@ -614,7 +614,7 @@ export function GovernanceCenter({
                           setMSql("");
                           setShowManualMetricForm(false);
                           await loadGovernance();
-                          onBanner("指标已通过校验并发布。");
+                          onBanner("已提交指标定义，请在决策台试算和发布。");
                         } catch (e) {
                           onBanner(`指标创建失败：${String(e)}`);
                         } finally {
@@ -622,7 +622,7 @@ export function GovernanceCenter({
                         }
                       }}
                     >
-                      <Plus size={15} strokeWidth={1.5} /> 发布指标
+                      <Plus size={15} strokeWidth={1.5} /> 提交评审
                     </button>
                     <button className="btn" onClick={() => setShowManualMetricForm(false)}>
                       取消
@@ -751,7 +751,7 @@ export function GovernanceCenter({
                           </td>
                           <td style={{ textAlign: "right" }}>
                             <div style={{ display: "inline-flex", gap: 6 }}>
-                              {exp.trust_status !== "verified" && (
+                              {exp.trust_status !== "verified" && !exp.ontology_id && (
                                 <button
                                   type="button"
                                   className="btn btn-sm"
@@ -761,19 +761,19 @@ export function GovernanceCenter({
                                     try {
                                       await api.verifyExperience(namespaceSlug, exp.id);
                                       await loadGovernance();
-                                      onBanner(`经验「${exp.name}」已认证，后续同类问题将命中 1 步快路径。`);
+                                      onBanner(`经验「${exp.name}」已提交评审，试算并发布后即可复用。`);
                                     } finally {
                                       setBusy(false);
                                     }
                                   }}
                                 >
-                                  认证
+                                  提交评审
                                 </button>
                               )}
                               <button
                                 type="button"
                                 className="btn btn-sm"
-                                title="删除经验"
+                                hidden={Boolean(exp.ontology_id)} title="删除经验"
                                 disabled={busy}
                                 onClick={async () => {
                                   setBusy(true);

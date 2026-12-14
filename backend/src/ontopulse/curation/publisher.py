@@ -377,6 +377,10 @@ async def _apply_changeset(
             it.entity_id = rule.id
             rules_published += 1
 
+        elif it.entity_kind in {"action", "retire_action", "import"}:
+            from .manual import apply_manual
+
+            await apply_manual(session, onto, cs, it)
         elif it.entity_kind == "metric":
             sql_expr = str(p.get("sql_expression") or "").strip()
             if not sql_expr:
@@ -431,6 +435,12 @@ async def _apply_changeset(
                 metric.time_grain = str(p.get("time_grain") or metric.time_grain)
                 metric.status = LifecycleStatus.PUBLISHED
 
+            if "parameters" in p:
+                if not isinstance(p["parameters"], dict) or any(
+                    not isinstance(v, dict) or not v.get("field") for v in p["parameters"].values()
+                ):
+                    raise HTTPException(422, "指标筛选字段不完整")
+                metric.parameters = p["parameters"]
             metric.human_pinned = pinned or bool(metric.human_pinned)
             await session.flush()
             for g_spec in p.get("groundings") or []:
@@ -575,12 +585,20 @@ async def publish_changeset(
                 .order_by(ChangesetItem.id)
             )
         ).all()
+        from ontopulse.evaluation.evaluator import BUSINESS_CHECKS as checks
+
+        live = set()
+        fixed = set()
+        for r in run.results_json:
+            if r.get("target") and any(a["type"] in checks for a in r["assertions"]):
+                (live if r["mode"] in ("live", "historical") else fixed).add(r["target"])
+        dynamic = live - fixed
         data = [
             changeset_id,
             report["published_version"],
             run.suite_hash,
-            after,
-            report["samples"],
+            {k: v for k, v in after.items() if k not in dynamic},
+            [s for s in report["samples"] if s["name"] not in dynamic],
             [tuple(row) for row in reviewed],
         ]
         report["digest"] = hashlib.sha256(
@@ -593,10 +611,21 @@ async def publish_changeset(
         business = [
             {"question": r["question"], "answer": r["answer_preview"], "passed": r["passed"]}
             for r in run.results_json
-            if any(a["type"] in {"value_equals", "ids_equal", "row_count"} for a in r["assertions"])
+            if any(a["type"] in checks for a in r["assertions"])
         ]
         if get_settings().require_business_checks and not business:
             failures.append("请添加至少一个精确业务样本")
+        elif get_settings().require_business_checks:
+            for kind, payload in (
+                await session.execute(
+                    select(ChangesetItem.entity_kind, ChangesetItem.payload_json).where(
+                        ChangesetItem.changeset_id == changeset_id,
+                        ChangesetItem.decision_status.in_(["approved", "amended"]),
+                    )
+                )
+            ).all():
+                if kind in ("recipe", "metric") and payload.get("name") not in live | fixed:
+                    failures.append(f"{payload.get('name')} 尚无对应业务检查")
         report.update(
             business=business,
             before=before,

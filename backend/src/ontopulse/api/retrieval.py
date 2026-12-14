@@ -33,7 +33,14 @@ router = APIRouter(tags=["retrieval-and-mcp"])
 async def _resolve_optional_grant(
     session: AsyncSession, namespace_id: Any, grant_key: str | None
 ) -> GrantProfile | None:
+    from ontopulse.core.auth import profile_id
+
     if not grant_key:
+        if gid := profile_id.get():
+            profile = await session.get(GrantProfile, gid)
+            if not profile or profile.namespace_id != namespace_id or not profile.is_active:
+                raise HTTPException(403, "工作空间授权已失效")
+            return profile
         return None
     key_hash = sha256_text(grant_key)
     grant = await session.scalar(
@@ -94,6 +101,7 @@ async def api_schema_show(
 
 
 class ResolveRequest(BaseModel):
+    domain: str | None = None
     intent: str = Field(..., min_length=1)
     execute_if_fast: bool = True
     params: dict[str, Any] = Field(default_factory=dict)
@@ -118,11 +126,14 @@ async def api_resolve_intent(
         intent=body.intent,
         execute_if_fast=body.execute_if_fast,
         params=body.params,
+        domain=body.domain,
         grant=grant,
     )
 
 
 class ObjectQueryRequest(BaseModel):
+    cursor: str | int | None = None
+    rollup: dict[str, Any] | None = None
     class_name: str = Field(..., min_length=1)
     filters: dict[str, Any] = Field(default_factory=dict)
     fields: list[str] | None = None
@@ -150,12 +161,15 @@ async def api_query_object(
         filters=body.filters,
         fields=body.fields,
         offset=body.offset,
+        cursor=body.cursor,
+        rollup=body.rollup,
         limit=body.limit,
         grant=grant,
     )
 
 
 class ActionExecRequest(BaseModel):
+    request_id: str | None = None
     action_name: str = Field(..., min_length=1)
     params: dict[str, Any] = Field(default_factory=dict)
     dry_run: bool = False
@@ -178,6 +192,7 @@ async def api_exec_action(
         action_name=body.action_name,
         params=body.params,
         dry_run=body.dry_run,
+        request_id=body.request_id,
     )
 
 
@@ -207,6 +222,8 @@ async def api_traverse_ontology(
 
 
 class AskRequest(BaseModel):
+    domain: str | None = None
+    params: dict[str, Any] = Field(default_factory=dict)
     question: str = Field(..., min_length=1)
 
 
@@ -222,7 +239,9 @@ async def api_agentic_retrieve(
     grant = await _resolve_optional_grant(
         session, ns.id, _extract_grant_header(x_grant_key, authorization)
     )
-    return await agentic_retrieve(session, ns.id, body.question, grant=grant)
+    return await agentic_retrieve(
+        session, ns.id, body.question, grant=grant, params=body.params, domain=body.domain
+    )
 
 
 class SqlExecuteRequest(BaseModel):

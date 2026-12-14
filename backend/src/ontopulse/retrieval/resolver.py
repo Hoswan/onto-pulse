@@ -80,6 +80,8 @@ def _resolve_template_str(raw: str, step_outputs: dict[str, Any], params: dict[s
 
 def _resolve_template_obj(obj: Any, step_outputs: dict[str, Any], params: dict[str, Any]) -> Any:
     if isinstance(obj, str):
+        if (m := _TEMPLATE_VAR_RE.fullmatch(obj)) and m[1] == "params":
+            return params[m[2]]
         return _resolve_template_str(obj, step_outputs, params)
     if isinstance(obj, dict):
         return {k: _resolve_template_obj(v, step_outputs, params) for k, v in obj.items()}
@@ -421,6 +423,9 @@ async def query_ontology_object(
     fields: list[str] | None = None,
     offset: int = 0,
     limit: int = 20,
+    cursor: str | int | None = None,
+    rollup: dict[str, Any] | None = None,
+    read_remote_once: bool = False,
     grant: GrantProfile | None = None,
 ) -> dict[str, Any]:
     """Query a published OntologyClass transparently across DB, REST API, or External MCP."""
@@ -429,6 +434,9 @@ async def query_ontology_object(
     limit = max(1, min(int(limit), 200))
     if not 0 <= offset <= 10000000:
         return {"ok": False, "error": "分页偏移超出范围"}
+    from ontopulse.core.auth import record_object
+
+    record_object(class_name)
     target_low = class_name.strip().lower()
 
     classes = list(
@@ -531,7 +539,13 @@ async def query_ontology_object(
                     "blocked_by_firewall": True,
                     "error": f"禁止按敏感字段「{k}」过滤",
                 }
-            if isinstance(v, list):
+            if isinstance(v, dict):
+                if set(v) != {"gte", "lt"}:
+                    return {"ok": False, "error": "无效区间"}
+                where_clauses.extend(
+                    [f"{k} >= {_sql_literal(v['gte'])}", f"{k} < {_sql_literal(v['lt'])}"]
+                )
+            elif isinstance(v, list):
                 lits = ", ".join(_sql_literal(item) for item in v)
                 where_clauses.append(f"{k} IN ({lits})")
             else:
@@ -543,10 +557,40 @@ async def query_ontology_object(
         }:
             where_clauses.append("is_deleted = 0")
 
+        primary = assets_map[tbl_link.asset_id].metadata_json.get("primary_key") or []
+        key = primary[0] if len(primary) == 1 and primary[0] in safe_proj and not rollup else None
+        if cursor is not None:
+            if not key or offset:
+                return {"ok": False, "error": "游标需要单列主键且不能同时指定偏移量"}
+            where_clauses.append(f"{key} > {_sql_literal(cursor)}")
         where_sql = f" WHERE {' AND '.join(where_clauses)}" if where_clauses else ""
         order = [p for p in all_props if p.lower() not in denied_cols]
         order.sort(key=lambda p: (p.lower() != "id", p))
-        compiled_sql = f"SELECT {', '.join(safe_proj)} FROM {table_name}{where_sql} ORDER BY {', '.join(order)} LIMIT {limit + 1} OFFSET {offset}"
+        if key:
+            order = [key]
+        group = ""
+        if rollup is not None:
+            keys = rollup.get("keys", [])
+            sums = rollup.get("sums", [])
+            month = rollup.get("month")
+            if (
+                not isinstance(keys, list)
+                or not isinstance(sums, list)
+                or not all(isinstance(f, str) and f in safe_proj for f in [*keys, *sums])
+                or (month and month not in keys)
+                or len(set([*keys, *sums, "count"])) != len(keys) + len(sums) + 1
+            ):
+                return {"ok": False, "error": "分组或求和字段不可用"}
+            dims = [f"DATE_TRUNC('month',{k})" if k == month else k for k in keys]
+            safe_proj = (
+                [f"{expr} AS {k}" for k, expr in zip(keys, dims, strict=True)]
+                + [f"SUM({k}) AS {k}" for k in sums]
+                + ["COUNT(*) AS count"]
+            )
+            if keys:
+                group = " GROUP BY " + ", ".join(dims)
+            order = keys or ["count"]
+        compiled_sql = f"SELECT {', '.join(safe_proj)} FROM {table_name}{where_sql}{group} ORDER BY {', '.join(order)} LIMIT {limit + 1} OFFSET {offset}"
 
         exec_res = await execute_federated_sql(
             session, namespace_id, compiled_sql, grant=grant, max_rows=limit + 1
@@ -562,6 +606,10 @@ async def query_ontology_object(
             "ok": True,
             "class_name": cls.name,
             "rows": exec_res["rows"][:limit],
+            "source_ids": exec_res.get("source_ids", []),
+            "next_cursor": exec_res["rows"][limit - 1][key]
+            if key and exec_res["row_count"] > limit
+            else None,
             "row_count": min(limit, exec_res["row_count"]),
             "has_more": exec_res["row_count"] > limit,
             "next_offset": offset + limit if exec_res["row_count"] > limit else None,
@@ -569,6 +617,32 @@ async def query_ontology_object(
             "latency_ms": int((time.monotonic() - t0) * 1000),
         }
 
+    record_object(cls.name)
+    if (
+        grant
+        and grant.table_allowlist
+        and cls.name.lower() not in {k.lower() for k in grant.table_allowlist}
+    ):
+        return {"ok": False, "error": "未授权该对象"}
+    policy = (grant.row_filters or {}).get(cls.name.lower()) if grant else None
+    if grant and grant.row_filters and not policy:
+        return {"ok": False, "error": "未授权该对象的行范围"}
+    if any(isinstance(v, dict) for v in filters.values()):
+        return {"ok": False, "error": "远端对象需要明确的时间区间参数"}
+
+    def scoped(items: list[Any]) -> list[Any] | None:
+        if not policy:
+            return items
+        if any(not isinstance(row, dict) or not policy.keys() <= row.keys() for row in items):
+            return None
+        return [row for row in items if all(row[k] in values for k, values in policy.items())]
+
+    if rollup is not None or cursor is not None:
+        return {"ok": False, "error": "该对象不支持 SQL 聚合或主键游标"}
+    if read_remote_once:
+        from ontopulse.retrieval.plans import MAX_ROWS
+
+        limit = MAX_ROWS + 1
     # Path 2: Federated Read-Only REST API (GET)
     api_link = next((g for g in g_links if g.link_type == GroundingLinkType.API_ENDPOINT), None)
     if api_link:
@@ -606,6 +680,9 @@ async def query_ontology_object(
                     if isinstance(raw_data, list)
                     else ([raw_data] if isinstance(raw_data, dict) else [{"value": raw_data}])
                 )
+                rows = scoped(rows)
+                if rows is None:
+                    return {"ok": False, "incomplete": True, "error": "无法验证远端行权限"}
                 cleaned_rows = [
                     {
                         k: v
@@ -620,6 +697,7 @@ async def query_ontology_object(
                     "ok": True,
                     "class_name": cls.name,
                     "rows": cleaned_rows,
+                    "source_ids": [str(src.id)],
                     "row_count": len(cleaned_rows),
                     "has_more": len(rows) > offset + limit,
                     "next_offset": offset + limit if len(rows) > offset + limit else None,
@@ -652,6 +730,9 @@ async def query_ontology_object(
                         if isinstance(raw_data, list)
                         else ([raw_data] if isinstance(raw_data, dict) else [{"value": raw_data}])
                     )
+                    rows = scoped(rows)
+                    if rows is None:
+                        return {"ok": False, "incomplete": True, "error": "无法验证远端行权限"}
                     cleaned_rows = [
                         {
                             k: v
@@ -666,6 +747,7 @@ async def query_ontology_object(
                         "ok": True,
                         "class_name": cls.name,
                         "rows": cleaned_rows,
+                        "source_ids": [str(src.id)],
                         "row_count": len(cleaned_rows),
                         "has_more": len(rows) > offset + limit,
                         "next_offset": offset + limit if len(rows) > offset + limit else None,
@@ -691,6 +773,7 @@ async def execute_ontology_action(
     action_name: str,
     params: dict[str, Any] | None = None,
     dry_run: bool = False,
+    request_id: str | None = None,
 ) -> dict[str, Any]:
     """Validate and execute a governed OntologyAction transparently over REST API or External MCP."""
     t0 = time.monotonic()
@@ -717,8 +800,17 @@ async def execute_ontology_action(
             "input_schema": schema,
         }
 
+    from ontopulse.curation.approval import authorize_action
+
+    if not request_id and not dry_run:
+        return {"ok": False, "error": "需要已审批的预演编号"}
+    try:
+        uid = await authorize_action(session, action, params, request_id, dry_run)
+    except ValueError as exc:
+        return {"ok": False, "error": str(exc)}
     if dry_run:
         return {
+            "request_id": uid,
             "ok": True,
             "dry_run": True,
             "action_name": action.name,
@@ -743,9 +835,11 @@ async def execute_ontology_action(
         t_name = str(spec.get("tool_name") or "")
         if not t_name:
             return {"ok": False, "action_name": action.name, "error": "动作未配置外部 MCP 工具名"}
-        probe_res = await asyncio.to_thread(
-            connector.probe, "call_tool", {"tool_name": t_name, "arguments": params}
-        )
+        from ontopulse.connectors.mcp_source import McpSourceConnector
+
+        if not isinstance(connector, McpSourceConnector):
+            return {"ok": False, "error": "动作来源不匹配"}
+        probe_res = await asyncio.to_thread(connector.execute_approved, t_name, params)
         return {
             "ok": probe_res.ok,
             "action_name": action.name,
@@ -761,7 +855,9 @@ async def execute_ontology_action(
         resolved_path = path_template
         for p_name in _PATH_PARAM_RE.findall(path_template):
             if p_name in body_params:
-                resolved_path = resolved_path.replace(f"{{{p_name}}}", str(body_params.pop(p_name)))
+                resolved_path = resolved_path.replace(
+                    f"{{{p_name}}}", quote(str(body_params.pop(p_name)), safe="")
+                )
         if method == "GET":
             probe_res = await asyncio.to_thread(
                 connector.probe, "call_get", {"path": resolved_path, "params": body_params}
@@ -807,8 +903,37 @@ async def execute_recipe(
     summaries: list[dict[str, Any]] = []
     sid = ""
     try:
-        validate_graph(recipe.steps_json)
-        for i, raw in enumerate(recipe.steps_json):
+        import json
+        from copy import deepcopy
+
+        from ontopulse.retrieval.intent import dimensions
+        from ontopulse.retrieval.operators import watermark
+
+        steps = deepcopy(recipe.steps_json)
+        validate_graph(steps)
+        spec = dict(getattr(recipe, "parameters", {}) or {})
+        by_id = {s.get("id", f"s{i + 1}"): s for i, s in enumerate(steps)}
+        for s in steps:
+            for src, key in _TEMPLATE_VAR_RE.findall(json.dumps(s.get("filters", {}))):
+                if src == "params":
+                    spec.setdefault(key, {"required": True, "template": True})
+        params = dict(params or {})
+        for key, (rule, val) in dimensions(spec, params).items():
+            params[key] = val
+            if rule.get("template") and ("params", key) in _TEMPLATE_VAR_RE.findall(
+                json.dumps(steps)
+            ):
+                continue
+            target = by_id[rule["step"]]
+            field = rule["field"]
+            if target.get("kind", "object_query") != "object_query" or field in target.setdefault(
+                "filters", {}
+            ):
+                raise ValueError("参数目标无效或与固定条件冲突")
+            target["filters"][field] = val
+        times = []
+        sources: set[str] = set()
+        for i, raw in enumerate(steps):
             sid = str(raw.get("id") or f"s{i + 1}")
             kind = raw.get("kind", "object_query")
             step = _resolve_template_obj(raw, outputs, params or {})
@@ -818,6 +943,7 @@ async def execute_recipe(
                 rows = aggregate(step, outputs)
             elif kind == "object_query":
                 size = max(1, min(200, int(step.get("limit", 200))))
+                cursor = None
                 while True:
                     res = await query_ontology_object(
                         session,
@@ -825,12 +951,17 @@ async def execute_recipe(
                         step["class_name"],
                         filters=step.get("filters"),
                         fields=step.get("fields"),
-                        offset=len(rows),
+                        offset=len(rows) if cursor is None else 0,
+                        cursor=cursor,
+                        rollup=step.get("rollup"),
+                        read_remote_once=True,
                         limit=size,
                         grant=grant,
                     )
                     if not res.get("ok"):
                         raise ValueError(res.get("error", "对象读取失败"))
+                    cursor = res.get("next_cursor")
+                    sources.update(res.get("source_ids", []))
                     rows.extend(res["rows"])
                     if len(rows) > MAX_ROWS or len(rows) >= MAX_ROWS and res.get("has_more"):
                         raise ValueError("超出复算上限，请缩小范围")
@@ -858,19 +989,38 @@ async def execute_recipe(
                 if not res.get("ok") or res["row_count"] >= 201:
                     raise ValueError("查询失败或结果未取全，请使用对象分页")
                 rows = res["rows"]
+            if kind == "object_query":
+                times.append(watermark(step, rows, started))
             outputs[sid] = rows
             summaries.append(
                 {
                     "step": sid,
                     "kind": kind,
+                    "pushdown": step.get("rollup") is not None,
+                    **{
+                        k: step[k]
+                        for k in ("input", "right", "key", "right_key")
+                        if k in step and kind in OPERATORS
+                    },
                     "class_name": step.get("class_name"),
                     "row_count": len(rows),
                     "started_at": started.isoformat(),
                     "latency_ms": int((datetime.now(UTC) - started).total_seconds() * 1000),
                 }
             )
+        if "max_skew_seconds" in steps[-1]:
+            stamps = [datetime.fromisoformat(m["as_of"]) for m in times if m["as_of"]]
+            if (
+                not stamps
+                or len(stamps) != len(times)
+                or (max(stamps) - min(stamps)).total_seconds() > steps[-1]["max_skew_seconds"]
+            ):
+                raise ValueError("跨源时间偏差超出范围或缺少业务时间")
         return {
             "ok": True,
+            "watermarks": times,
+            "source_ids": sorted(sources),
+            "details": outputs[steps[-1]["input"]] if steps[-1].get("kind") == "summarize" else [],
             "recipe_name": recipe.name,
             "steps_executed": summaries,
             "data": outputs[sid],
@@ -947,6 +1097,7 @@ async def resolve_intent(
     intent: str,
     execute_if_fast: bool = True,
     params: dict[str, Any] | None = None,
+    domain: str | None = None,
     grant: GrantProfile | None = None,
 ) -> dict[str, Any]:
     """Fast-Path First resolver:
@@ -955,15 +1106,18 @@ async def resolve_intent(
     3) Novel question -> single-shot minimal closed Context Pack (classes + relations + rules + actions + candidate recipes).
     """
     t0 = time.monotonic()
-    q_low = intent.lower().strip()
-    q_specific = _tokenize(intent) - _GENERIC_QUERY_STOPWORDS
+    from ontopulse.retrieval.intent import clarify, domain_id, metric_match
+    from ontopulse.retrieval.plans import answer_plan
 
+    oid = await domain_id(session, namespace_id, domain)
+    if domain and not oid:
+        return clarify("该业务域尚未发布")
     if execute_if_fast:
-        from ontopulse.retrieval.plans import answer_plan
-
-        plan = await answer_plan(session, namespace_id, intent, grant, params)
+        plan = await answer_plan(session, namespace_id, intent, grant, params, oid)
         if plan is not None:
             return plan
+    q_tokens = _tokenize(intent)
+    q_specific = q_tokens - _GENERIC_QUERY_STOPWORDS
     # 1. Fast-Path 1: Governed Metric
     metrics = list(
         (
@@ -975,28 +1129,26 @@ async def resolve_intent(
             )
         ).all()
     )
-    matched_metric: GovernedMetric | None = None
-    for m in metrics:
-        names = [m.name.lower(), *(s.lower() for s in (m.synonyms or []))]
-        if any(n and n in q_low for n in names):
-            matched_metric = m
-            break
-        m_tokens = _tokenize(" ".join([m.name, *(m.synonyms or [])])) - _GENERIC_QUERY_STOPWORDS
-        if (
-            m_tokens
-            and len(q_specific & m_tokens) >= 2
-            and (len(q_specific & m_tokens) / len(m_tokens)) >= 0.4
-        ):
-            matched_metric = m
-            break
-
+    metrics = [m for m in metrics if not oid or m.ontology_id == oid]
+    hit = metric_match(metrics, intent, params)
+    if isinstance(hit, dict) and execute_if_fast:
+        return hit
+    if isinstance(hit, tuple):
+        matched_metric, scoped_sql, scope = hit
+    else:
+        matched_metric, scoped_sql, scope = None, "", {}
+    if not matched_metric and params:
+        return clarify("当前没有能处理这些条件的已发布口径")
     if matched_metric is not None and execute_if_fast:
         exec_res = await execute_federated_sql(
-            session, namespace_id, matched_metric.sql_expression, grant=grant
+            session, namespace_id, scoped_sql, grant=grant, max_rows=201
         )
+        if exec_res.get("ok") and len(exec_res["rows"]) > 200:
+            return clarify("结果超过 200 行，请增加筛选条件或使用分组计算")
         if exec_res.get("ok"):
             return {
                 "resolution": "metric_hit",
+                "scope": scope,
                 "fast_path": True,
                 "latency_ms": int((time.monotonic() - t0) * 1000),
                 "metric": {
@@ -1019,39 +1171,6 @@ async def resolve_intent(
 
     # 2. Fast-Path 2: Verified Multi-Protocol ExecutionRecipe
     matched_recipes = await _match_recipes(session, namespace_id, intent)
-    if matched_recipes:
-        top_score, top_recipe = matched_recipes[0]
-        if (
-            top_recipe.trust_status == RecipeTrustStatus.VERIFIED
-            and top_recipe.ontology_id is None
-            and top_score >= 4.5
-            and execute_if_fast
-            and top_recipe.steps_json
-        ):
-            rec_exec = await execute_recipe(
-                session, namespace_id, top_recipe, params=params, grant=grant
-            )
-            if rec_exec.get("ok"):
-                top_recipe.success_count += 1
-                top_recipe.last_used_at = datetime.now(UTC)
-                await session.flush()
-                return {
-                    "resolution": "recipe_hit",
-                    "fast_path": True,
-                    "latency_ms": int((time.monotonic() - t0) * 1000),
-                    "recipe": {
-                        "id": str(top_recipe.id),
-                        "name": top_recipe.name,
-                        "summary": top_recipe.summary,
-                        "trust_status": top_recipe.trust_status,
-                        "success_count": top_recipe.success_count,
-                    },
-                    "data": rec_exec["data"],
-                    "steps_executed": rec_exec["steps_executed"],
-                    "next_hint": "已命中历史认证经验直接执行完成，无需多轮探索。",
-                }
-
-    # 3. Novel Question: Single-shot Minimal Closed Context Pack (<50ms, avoids multi-turn crawling!)
     search_res = await search_ontology(session, namespace_id, intent, limit=4)
     entities = search_res["entities"]
     matched_names = {e["name"] for e in entities}
@@ -1212,6 +1331,9 @@ async def invalidate_drifted_recipes(
         if ref_ids & affected_asset_ids:
             rec.trust_status = RecipeTrustStatus.STALE
             rec.stale_reason = reason
+            from ontopulse.worker.alerts import enqueue
+
+            await enqueue(session, namespace_id, "方案已失效", rec.name)
             count += 1
     if count:
         await session.flush()

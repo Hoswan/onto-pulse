@@ -122,6 +122,7 @@ PROGRESSIVE_MCP_TOOL_SPECS: list[dict[str, Any]] = [
                     "type": "string",
                     "description": "Natural-language business question or task intent",
                 },
+                "domain": {"type": "string"},
                 "execute_if_fast": {"type": "boolean", "default": True},
                 "params": {"type": "object", "default": {}},
             },
@@ -159,6 +160,8 @@ PROGRESSIVE_MCP_TOOL_SPECS: list[dict[str, Any]] = [
             "properties": {
                 "class_name": {"type": "string"},
                 "filters": {"type": "object", "default": {}},
+                "cursor": {"type": ["string", "integer"]},
+                "rollup": {"type": "object"},
                 "fields": {"type": "array", "items": {"type": "string"}},
                 "limit": {"type": "integer", "default": 20, "maximum": 200},
                 "offset": {"type": "integer", "minimum": 0, "default": 0},
@@ -173,6 +176,8 @@ PROGRESSIVE_MCP_TOOL_SPECS: list[dict[str, Any]] = [
             "type": "object",
             "properties": {
                 "question": {"type": "string"},
+                "params": {"type": "object"},
+                "domain": {"type": "string"},
                 "detail": {"type": "string", "enum": ["summary", "full"], "default": "summary"},
             },
             "required": ["question"],
@@ -186,6 +191,7 @@ PROGRESSIVE_MCP_TOOL_SPECS: list[dict[str, Any]] = [
             "properties": {
                 "action_name": {"type": "string"},
                 "params": {"type": "object", "default": {}},
+                "request_id": {"type": "string"},
                 "dry_run": {"type": "boolean", "default": False},
             },
             "required": ["action_name"],
@@ -246,6 +252,7 @@ async def dispatch_mcp_tool(
         return await resolve_intent(
             session,
             ns.id,
+            domain=arguments.get("domain"),
             intent=str(arguments.get("intent") or arguments.get("question") or ""),
             execute_if_fast=bool(arguments.get("execute_if_fast", True)),
             params=arguments.get("params") or {},
@@ -273,6 +280,8 @@ async def dispatch_mcp_tool(
             filters=arguments.get("filters") or {},
             fields=arguments.get("fields"),
             offset=int(arguments.get("offset", 0)),
+            cursor=arguments.get("cursor"),
+            rollup=arguments.get("rollup"),
             limit=int(arguments.get("limit", 20)),
             grant=grant,
         )
@@ -284,6 +293,7 @@ async def dispatch_mcp_tool(
             ns.id,
             action_name=str(arguments["action_name"]),
             params=arguments.get("params") or {},
+            request_id=arguments.get("request_id"),
             dry_run=bool(arguments.get("dry_run", False)),
         )
     if tool_name == "onto_search":
@@ -323,11 +333,16 @@ async def dispatch_mcp_tool(
             session,
             ns.id,
             question=str(arguments["question"]),
+            params=arguments.get("params"),
+            domain=arguments.get("domain"),
             grant=grant,
         )
         if str(arguments.get("detail", "full")).lower() == "summary":
             compact: dict[str, Any] = {
                 "tier": res.get("tier"),
+                "scope": res.get("scope"),
+                "incomplete": bool(res.get("incomplete")),
+                "ok": res.get("ok", True),
                 "answer": res.get("answer"),
                 "latency_ms": res.get("latency_ms"),
                 "citations": res.get("citations") or [],
@@ -375,10 +390,30 @@ def create_mcp_server() -> MCPServer:
         if get_settings().admin_token and not key:
             raise PermissionError("请通过环境提供工作空间密钥")
         factory = get_session_factory()
+        from ontopulse.core.auth import objects
+        from ontopulse.models.orm import AuditEntry
+
         async with factory() as session:
-            result = await dispatch_mcp_tool(session, tool_name, args)
-            await session.commit()
-            return json.dumps(result, ensure_ascii=False, default=str)
+            names: list[str] = []
+            token = objects.set(names)
+            try:
+                ns, grant = await _resolve_ns_and_grant(
+                    session, args["namespace_slug"], args.get("grant_api_key")
+                )
+                result = await dispatch_mcp_tool(session, tool_name, args)
+                session.add(
+                    AuditEntry(
+                        workspace=ns.slug,
+                        actor="grant:" + str(grant.id) if grant else "local",
+                        operation="stdio " + tool_name,
+                        detail={"objects": names},
+                        status=200 if result.get("ok", True) else 422,
+                    )
+                )
+                await session.commit()
+                return json.dumps(result, ensure_ascii=False, default=str)
+            finally:
+                objects.reset(token)
 
     @mcp.tool()
     async def onto_catalog(namespace_slug: str, domain_tag: str | None = None) -> str:
@@ -420,6 +455,8 @@ def create_mcp_server() -> MCPServer:
         fields: list[str] | None = None,
         limit: int = 20,
         offset: int = 0,
+        cursor: str | int | None = None,
+        rollup: dict[str, Any] | None = None,
     ) -> str:
         """Read one page. Follow next_offset until has_more is false."""
         return await _run_with_session(
@@ -431,6 +468,8 @@ def create_mcp_server() -> MCPServer:
                 "fields": fields,
                 "limit": limit,
                 "offset": offset,
+                "cursor": cursor,
+                "rollup": rollup,
             },
         )
 
@@ -463,7 +502,11 @@ def create_mcp_server() -> MCPServer:
 
     @mcp.tool()
     async def onto_retrieve(
-        namespace_slug: str, question: str, grant_api_key: str | None = None
+        namespace_slug: str,
+        question: str,
+        grant_api_key: str | None = None,
+        params: dict[str, Any] | None = None,
+        domain: str | None = None,
     ) -> str:
         """3-Tier grounded context retrieval (Metrics -> Ontology SQL -> GraphRAG) with citations."""
         return await _run_with_session(
@@ -471,6 +514,8 @@ def create_mcp_server() -> MCPServer:
             {
                 "namespace_slug": namespace_slug,
                 "question": question,
+                "params": params,
+                "domain": domain,
                 "grant_api_key": grant_api_key,
             },
         )

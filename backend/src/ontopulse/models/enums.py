@@ -6,6 +6,11 @@ from enum import StrEnum
 class DataSourceKind(StrEnum):
     POSTGRES = "postgres"
     MYSQL = "mysql"
+    HIVE = "hive"
+    CLICKHOUSE = "clickhouse"
+    STARROCKS = "starrocks"
+    SNOWFLAKE = "snowflake"
+    SAP_ODATA = "sap_odata"
     SQLITE = "sqlite"
     DUCKDB = "duckdb"
     DOCUMENTS = "documents"

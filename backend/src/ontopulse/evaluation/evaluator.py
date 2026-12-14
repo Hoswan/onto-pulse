@@ -35,6 +35,18 @@ def _tier_label(tier: Any) -> str:
     return _TIER_LABELS.get(s, s or "未知")
 
 
+BUSINESS_CHECKS = {
+    "value_equals",
+    "ids_equal",
+    "row_count",
+    "item_count",
+    "unique",
+    "nonnegative",
+    "lte",
+    "reconcile",
+}
+
+
 def _evaluate_assertion(
     assertion: dict[str, Any], retrieval_res: dict[str, Any]
 ) -> tuple[bool, str]:
@@ -43,6 +55,30 @@ def _evaluate_assertion(
     answer = str(retrieval_res.get("answer", ""))
     citations = retrieval_res.get("citations") or []
 
+    if a_type in {"unique", "nonnegative", "lte", "item_count"}:
+        from decimal import Decimal, InvalidOperation
+
+        rows = retrieval_res.get("data") or []
+        if not rows or retrieval_res.get("incomplete") or retrieval_res.get("has_more"):
+            return False, "没有完整数据"
+        try:
+            values = [r[assertion["field"]] for r in rows]
+            if len(rows) == 1 and isinstance(values[0], list):
+                values = values[0]
+            if a_type == "unique":
+                ok = len(values) == len(set(values)) and all(v is not None for v in values)
+            elif a_type == "item_count":
+                ok = len(values) == assertion["value"]
+            elif a_type == "nonnegative":
+                ok = all(Decimal(str(v)).is_finite() and Decimal(str(v)) >= 0 for v in values)
+            else:
+                ok = all(
+                    Decimal(str(row[assertion["field"]])) <= Decimal(str(row[assertion["other"]]))
+                    for row in rows
+                )
+            return ok, "符合规则" if ok else "不满足业务规则"
+        except (KeyError, TypeError, InvalidOperation):
+            return False, "规则字段不可用"
     if a_type in {"value_equals", "ids_equal", "row_count"}:
         rows = retrieval_res.get("data") or []
         if (
@@ -75,7 +111,12 @@ def _evaluate_assertion(
             wanted = sorted(wanted, key=str)
         if (
             a_type == "value_equals"
-            and isinstance(wanted, (int, float))
+            and isinstance(wanted, (int, float, str))
+            and (
+                isinstance(actual, (int, float))
+                or "tolerance" in assertion
+                or isinstance(wanted, (int, float))
+            )
             and not isinstance(wanted, bool)
         ):
             from decimal import Decimal, InvalidOperation
@@ -325,7 +366,7 @@ async def run_evaluation_suite(
     from ontopulse.core.security import sha256_json
 
     suite_hash = sha256_json(
-        [(s.name, s.question, s.expected_tier, s.assertions_json) for s in scenarios]
+        [(s.name, s.question, s.expected_tier, s.assertions_json, s.scope_json) for s in scenarios]
     )
     prev_baseline = await session.scalar(
         select(EvalRun)
@@ -342,7 +383,14 @@ async def run_evaluation_suite(
     passed_count = 0
 
     for sc in scenarios:
-        ret = await agentic_retrieve(session, namespace_id, sc.question)
+        scope = sc.scope_json or {}
+        ret = await agentic_retrieve(
+            session,
+            namespace_id,
+            sc.question,
+            params=scope.get("params"),
+            domain=scope.get("domain"),
+        )
         assertion_checks: list[dict[str, Any]] = []
 
         all_ok = bool(sc.expected_tier or sc.assertions_json) and not (
@@ -368,7 +416,38 @@ async def run_evaluation_suite(
             )
 
         for assertion in sc.assertions_json or []:
-            ok, detail = _evaluate_assertion(assertion, ret)
+            if assertion.get("type") == "reconcile":
+                reference = await agentic_retrieve(
+                    session,
+                    namespace_id,
+                    str(assertion.get("question", "")),
+                    params=scope.get("params"),
+                    domain=assertion.get("domain"),
+                )
+                ok, detail = False, "对账需要来自不同来源的完整标量"
+                data = reference.get("data") or []
+                key = assertion.get("reference_field") or assertion.get("field")
+                if (
+                    reference.get("source_ids")
+                    and ret.get("source_ids")
+                    and set(reference["source_ids"]).isdisjoint(ret["source_ids"])
+                    and reference.get("tier") == "tier1_governed_metric"
+                    and not reference.get("incomplete")
+                    and not reference.get("has_more")
+                    and len(data) == 1
+                    and data[0].get(key) is not None
+                ):
+                    ok, detail = _evaluate_assertion(
+                        {
+                            **assertion,
+                            "type": "value_equals",
+                            "tolerance": assertion.get("tolerance", 0),
+                            "value": data[0][key],
+                        },
+                        ret,
+                    )
+            else:
+                ok, detail = _evaluate_assertion(assertion, ret)
             if not ok:
                 all_ok = False
             assertion_checks.append({"type": assertion.get("type"), "passed": ok, "detail": detail})
@@ -381,6 +460,9 @@ async def run_evaluation_suite(
         results.append(
             {
                 "scenario_id": str(sc.id),
+                "target": ret.get("metric_name") or (ret.get("recipe") or {}).get("name"),
+                "mode": scope.get("mode", "fixed"),
+                "params": scope.get("params", {}),
                 "name": sc.name,
                 "question": sc.question,
                 "expected_tier": sc.expected_tier,

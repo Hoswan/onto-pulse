@@ -120,6 +120,11 @@ async def process_one_job(worker_id: str, *, job_id_filter: uuid.UUID | None = N
                     else:
                         err_job.status = JobStatus.FAILED
                         err_job.progress_stage = "failed"
+                        from .alerts import enqueue
+
+                        await enqueue(
+                            err_session, err_job.namespace_id, "后台任务失败", str(job_id)
+                        )
                     await err_session.commit()
             logger.error("worker_job_failed", job_id=str(job_id), error=str(exc))
 
@@ -159,6 +164,9 @@ async def worker_loop() -> None:
             if now_mono - last_schedule_check >= SCHEDULER_TICK_SECONDS:
                 try:
                     await run_scheduler_tick()
+                    from .alerts import deliver
+
+                    await deliver()
                 except Exception as exc:
                     logger.error("auto_sync_scheduler_tick_failed", error=str(exc))
                 last_schedule_check = now_mono

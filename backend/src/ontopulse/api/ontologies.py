@@ -157,13 +157,12 @@ async def restore_revision(
     run = await run_evaluation_suite(session, onto.namespace_id, auto_generate_if_empty=False)
     from ontopulse.core.config import get_settings
     from ontopulse.curation.publisher import _metrics
+    from ontopulse.evaluation.evaluator import BUSINESS_CHECKS
     from ontopulse.models.orm import ExecutionRecipe
     from ontopulse.retrieval.plans import verify_plan
 
     if get_settings().require_business_checks and not any(
-        a["type"] in {"value_equals", "ids_equal", "row_count"}
-        for r in run.results_json
-        for a in r["assertions"]
+        a["type"] in BUSINESS_CHECKS for r in run.results_json for a in r["assertions"]
     ):
         raise HTTPException(409, "恢复需要精确业务样本")
     if any(not result["ok"] for result in (await _metrics(session, onto)).values()):

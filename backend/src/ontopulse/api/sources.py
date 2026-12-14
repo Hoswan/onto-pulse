@@ -63,7 +63,9 @@ async def _get_source_or_404(
     session: AsyncSession, namespace_id: uuid.UUID, source_id: uuid.UUID
 ) -> DataSource:
     src = await session.scalar(
-        select(DataSource).where(DataSource.id == source_id, DataSource.namespace_id == namespace_id)
+        select(DataSource).where(
+            DataSource.id == source_id, DataSource.namespace_id == namespace_id
+        )
     )
     if src is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Data source not found")
@@ -327,8 +329,12 @@ async def test_data_source_connection(
 async def scan_data_source(
     slug: str,
     source_id: uuid.UUID,
-    async_job: bool = Query(default=False, description="If true, enqueue on PostgreSQL background worker"),
-    auto_drift: bool = Query(default=True, description="Automatically generate incremental draft if drift detected"),
+    async_job: bool = Query(
+        default=False, description="If true, enqueue on PostgreSQL background worker"
+    ),
+    auto_drift: bool = Query(
+        default=True, description="Automatically generate incremental draft if drift detected"
+    ),
     session: AsyncSession = Depends(get_db_session),
 ) -> ScanSummaryResponse | BackgroundJobRead:
     ns = await get_namespace_or_404(session, slug)
@@ -339,16 +345,26 @@ async def scan_data_source(
             session,
             namespace_id=ns.id,
             job_type=JobType.SOURCE_SCAN,
-            payload={"data_source_id": str(src.id), "trigger": "manual_async", "auto_drift": auto_drift},
+            payload={
+                "data_source_id": str(src.id),
+                "trigger": "manual_async",
+                "auto_drift": auto_drift,
+            },
         )
         return BackgroundJobRead.model_validate(job)
 
+    nsid, source_name = ns.id, src.name
     try:
         summary = await sync_data_source(session, src.id)
         if auto_drift and summary.has_meaningful_changes:
             await maybe_trigger_auto_drift_mining(session, src, summary, trigger="manual_scan")
         return summary
     except Exception as exc:
+        from ontopulse.worker.alerts import enqueue
+
+        await session.rollback()
+        await enqueue(session, nsid, "来源扫描失败", source_name)
+        await session.commit()
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail=f"Source scan failed: {exc}",
@@ -399,6 +415,8 @@ async def probe_data_source(
     connector = build_connector(
         src.kind, config=decrypt_config(src.encrypted_config), scope_filter=src.scope_filter_json
     )
+    if body.action == "call_request":
+        raise HTTPException(403, "写入请求需要经过业务动作审批")
     res = await asyncio.to_thread(connector.probe, body.action, body.params)
     return ProbeResponse(
         ok=res.ok,

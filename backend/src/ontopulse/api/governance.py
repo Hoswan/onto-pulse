@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ontopulse.api.deps import get_namespace_or_404
 from ontopulse.core.database import get_db_session
 from ontopulse.core.security import sha256_text
+from ontopulse.curation.manual import propose
 from ontopulse.evaluation.evaluator import auto_generate_eval_scenarios, run_evaluation_suite
 from ontopulse.evaluation.trace_miner import mine_traces_to_changeset, record_agent_trace
 from ontopulse.models.enums import LifecycleStatus, PersonaRole, RecipeTrustStatus
@@ -22,6 +23,7 @@ from ontopulse.models.orm import (
     ExecutionRecipe,
     GovernedMetric,
     GrantProfile,
+    Ontology,
     OntologyAction,
     OntologyClass,
     OntologyProperty,
@@ -36,6 +38,8 @@ router = APIRouter(prefix="/api/v1/namespaces/{slug}", tags=["governance-and-eva
 
 
 class MetricCreate(BaseModel):
+    parameters: dict[str, dict[str, Any]] = Field(default_factory=dict)
+    ontology_slug: str = "manual"
     name: str = Field(..., min_length=1, max_length=128)
     synonyms: list[str] = Field(default_factory=list)
     description: str = ""
@@ -70,28 +74,7 @@ async def create_governed_metric(
             status_code=status.HTTP_409_CONFLICT, detail=f"Metric '{body.name}' already exists"
         )
 
-    m = GovernedMetric(
-        namespace_id=ns.id,
-        name=body.name,
-        synonyms=body.synonyms,
-        description=body.description,
-        sql_dialect=body.sql_dialect,
-        sql_expression=body.sql_expression,
-        unit=body.unit,
-        time_grain=body.time_grain,
-        status=LifecycleStatus.PUBLISHED if body.publish else LifecycleStatus.DRAFT,
-    )
-    session.add(m)
-    await session.flush()
-    return {
-        "id": str(m.id),
-        "name": m.name,
-        "synonyms": m.synonyms,
-        "description": m.description,
-        "sql_expression": m.sql_expression,
-        "unit": m.unit,
-        "status": m.status,
-    }
+    return await propose(session, ns, "metric", body.model_dump(), body.ontology_slug)
 
 
 @router.get("/metrics")
@@ -111,6 +94,8 @@ async def list_governed_metrics(
         {
             "id": str(m.id),
             "name": m.name,
+            "ontology_id": str(m.ontology_id),
+            "parameters": m.parameters,
             "synonyms": m.synonyms,
             "description": m.description,
             "sql_expression": m.sql_expression,
@@ -131,6 +116,7 @@ class GrantProfileCreate(BaseModel):
     column_denylist: list[str] = Field(default_factory=list)
     doc_acl_tags: list[str] = Field(default_factory=list)
     auto_deny_pii: bool = False
+    row_filters: dict[str, dict[str, list[str | int]]] = Field(default_factory=dict)
 
 
 @router.post("/grants", status_code=status.HTTP_201_CREATED)
@@ -140,6 +126,10 @@ async def create_grant_profile(
     session: AsyncSession = Depends(get_db_session),
 ) -> dict[str, Any]:
     ns = await get_namespace_or_404(session, slug)
+    if body.role == "admin" or (body.row_filters and body.role != "consumer"):
+        raise HTTPException(422, "管理员使用单独的管理凭据，行权限适用于查询用户")
+    if any(not cond or not all(cond.values()) for cond in body.row_filters.values()):
+        raise HTTPException(422, "行权限不能为空")
     merged_denylist = list(dict.fromkeys(c.strip() for c in body.column_denylist if c.strip()))
     if body.auto_deny_pii:
         pii_props = (
@@ -163,6 +153,7 @@ async def create_grant_profile(
         name=body.name,
         role=body.role,
         api_key_hash=sha256_text(plaintext_key),
+        row_filters=body.row_filters,
         table_allowlist=body.table_allowlist,
         column_denylist=merged_denylist,
         doc_acl_tags=body.doc_acl_tags,
@@ -199,6 +190,7 @@ async def list_grant_profiles(
             "column_denylist": g.column_denylist,
             "doc_acl_tags": g.doc_acl_tags,
             "is_active": g.is_active,
+            "row_filters": g.row_filters,
         }
         for g in rows
     ]
@@ -298,6 +290,7 @@ async def trigger_trace_mining(
 
 
 class EvalScenarioCreate(BaseModel):
+    scope: dict[str, Any] = Field(default_factory=dict)
     name: str
     question: str
     expected_tier: str | None = None
@@ -317,12 +310,22 @@ async def create_eval_scenario(
         )
     ):
         raise HTTPException(409, "已有同名检查，请先在质量评测中核对")
+    if (
+        body.scope.get("mode", "fixed") not in ("fixed", "historical", "live")
+        or not isinstance(body.scope.get("params", {}), dict)
+        or not isinstance(body.scope.get("domain", ""), str)
+        and body.scope.get("domain") is not None
+    ):
+        raise HTTPException(422, "请检查评测范围")
+    if body.scope.get("mode") == "historical" and not body.scope.get("params"):
+        raise HTTPException(422, "历史对账需要固定的时间条件")
     sc = EvalScenario(
         namespace_id=ns.id,
         name=body.name,
         question=body.question,
         expected_tier=body.expected_tier,
         assertions_json=body.assertions,
+        scope_json=body.scope,
     )
     session.add(sc)
     await session.flush()
@@ -349,6 +352,7 @@ async def list_eval_scenarios(
             "question": s.question,
             "expected_tier": s.expected_tier,
             "assertions": s.assertions_json,
+            "scope": s.scope_json,
         }
         for s in rows
     ]
@@ -370,6 +374,7 @@ async def api_auto_generate_eval_scenarios(
                 "question": s.question,
                 "expected_tier": s.expected_tier,
                 "assertions": s.assertions_json,
+                "scope": s.scope_json,
             }
             for s in created
         ],
@@ -466,14 +471,18 @@ async def import_byoo_w3c(
 ) -> dict[str, Any]:
     ns = await get_namespace_or_404(session, slug)
     try:
-        return await import_ontology_turtle(
+        draft = await import_ontology_turtle(
             session,
             ns.id,
             slug=body.slug,
             name=body.name,
             turtle_content=body.turtle_content,
-            publish_immediately=body.publish_immediately,
+            publish_immediately=False,
         )
+        return {
+            **draft,
+            **await propose(session, ns, "import", {"name": body.name, **draft}, body.slug),
+        }
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
     except Exception as exc:
@@ -487,6 +496,8 @@ async def import_byoo_w3c(
 
 
 class ExperienceCreate(BaseModel):
+    parameters: dict[str, dict[str, Any]] = Field(default_factory=dict)
+    ontology_slug: str = "manual"
     name: str = Field(..., min_length=1, max_length=128)
     summary: str = ""
     question_patterns: list[str] = Field(default_factory=list)
@@ -501,6 +512,8 @@ def _serialize_recipe(r: ExecutionRecipe) -> dict[str, Any]:
     return {
         "id": str(r.id),
         "name": r.name,
+        "ontology_id": str(r.ontology_id) if r.ontology_id else None,
+        "parameters": r.parameters,
         "summary": r.summary,
         "question_patterns": r.question_patterns,
         "protocol_kinds": r.protocol_kinds,
@@ -546,57 +559,25 @@ async def create_experience(
             ExecutionRecipe.namespace_id == ns.id, ExecutionRecipe.name == body.name
         )
     )
-    from ontopulse.retrieval.plans import verify_plan
-
     if existing and existing.ontology_id:
         raise HTTPException(409, "请通过版本评审修改该方案")
-    inferred_protocols = body.protocol_kinds or sorted(
-        {str(s.get("kind") or "object_query") for s in body.steps}
-    )
-    if existing is not None:
-        existing.summary = body.summary or existing.summary
-        existing.question_patterns = [
-            str(x)
-            for x in dict.fromkeys([*(existing.question_patterns or []), *body.question_patterns])
-        ]
-        existing.protocol_kinds = inferred_protocols or existing.protocol_kinds
-        if body.steps:
-            existing.steps_json = body.steps
-        existing.involved_class_names = [
-            str(x)
-            for x in dict.fromkeys(
-                [*(existing.involved_class_names or []), *body.involved_class_names]
-            )
-        ]
-        existing.involved_asset_ids = [
-            str(x)
-            for x in dict.fromkeys([*(existing.involved_asset_ids or []), *body.involved_asset_ids])
-        ]
-        if body.verified:
-            await verify_plan(session, existing)
-        else:
-            existing.trust_status = RecipeTrustStatus.CANDIDATE
-        existing.success_count += 1
-        await session.flush()
-        return _serialize_recipe(existing)
-
-    rec = ExecutionRecipe(
-        namespace_id=ns.id,
-        name=body.name,
-        summary=body.summary,
-        question_patterns=body.question_patterns,
-        protocol_kinds=inferred_protocols,
-        steps_json=body.steps,
-        involved_class_names=body.involved_class_names,
-        involved_asset_ids=body.involved_asset_ids,
-        trust_status=RecipeTrustStatus.VERIFIED if body.verified else RecipeTrustStatus.CANDIDATE,
-        success_count=1,
-    )
+    rec = existing or ExecutionRecipe(namespace_id=ns.id, name=body.name, success_count=1)
+    rec.summary = body.summary
+    rec.question_patterns = body.question_patterns
+    rec.steps_json = body.steps
+    rec.parameters = body.parameters
+    rec.protocol_kinds = body.protocol_kinds
+    rec.involved_asset_ids = body.involved_asset_ids
+    rec.involved_class_names = body.involved_class_names
+    rec.trust_status = RecipeTrustStatus.CANDIDATE
     session.add(rec)
-    if body.verified:
-        await verify_plan(session, rec)
     await session.flush()
-    return _serialize_recipe(rec)
+    result = _serialize_recipe(rec)
+    if body.verified:
+        result["changeset_id"] = (
+            await propose(session, ns, "recipe", body.model_dump(), body.ontology_slug)
+        )["changeset_id"]
+    return result
 
 
 @router.post("/experiences/{recipe_id}/verify")
@@ -609,13 +590,20 @@ async def verify_experience(
     rec = await session.get(ExecutionRecipe, recipe_id)
     if rec is None or rec.namespace_id != ns.id:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Experience not found")
-    from ontopulse.retrieval.plans import verify_plan
-
     if rec.ontology_id:
         raise HTTPException(409, "请通过版本评审修改该方案")
-    await verify_plan(session, rec)
-    await session.flush()
-    return _serialize_recipe(rec)
+    return await propose(
+        session,
+        ns,
+        "recipe",
+        {
+            "name": rec.name,
+            "steps": rec.steps_json,
+            "question_patterns": rec.question_patterns,
+            "summary": rec.summary,
+            "parameters": rec.parameters,
+        },
+    )
 
 
 @router.delete("/experiences/{recipe_id}")
@@ -639,6 +627,7 @@ async def delete_experience(
 
 
 class ActionCreate(BaseModel):
+    ontology_slug: str = "manual"
     name: str = Field(..., min_length=1, max_length=128)
     display_name: str = ""
     description: str = ""
@@ -686,38 +675,7 @@ async def create_action(
     session: AsyncSession = Depends(get_db_session),
 ) -> dict[str, Any]:
     ns = await get_namespace_or_404(session, slug)
-    target_cls_id: uuid.UUID | None = None
-    if body.target_class_name:
-        cls = await session.scalar(
-            select(OntologyClass).where(
-                OntologyClass.namespace_id == ns.id,
-                OntologyClass.name == body.target_class_name,
-                OntologyClass.status == LifecycleStatus.PUBLISHED,
-            )
-        )
-        if cls:
-            target_cls_id = cls.id
-    act = OntologyAction(
-        namespace_id=ns.id,
-        target_class_id=target_cls_id,
-        data_source_id=body.data_source_id,
-        name=body.name,
-        display_name=body.display_name or body.name,
-        description=body.description,
-        input_schema_json=body.input_schema,
-        binding_kind=body.binding_kind,
-        binding_spec_json=body.binding_spec,
-        requires_confirmation=body.requires_confirmation,
-        status=LifecycleStatus.PUBLISHED,
-    )
-    session.add(act)
-    await session.flush()
-    return {
-        "id": str(act.id),
-        "name": act.name,
-        "display_name": act.display_name,
-        "status": act.status,
-    }
+    return await propose(session, ns, "action", body.model_dump(mode="json"), body.ontology_slug)
 
 
 @router.delete("/actions/{action_id}")
@@ -730,6 +688,74 @@ async def delete_action(
     act = await session.get(OntologyAction, action_id)
     if act is None or act.namespace_id != ns.id:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Action not found")
-    await session.delete(act)
-    await session.flush()
-    return {"deleted": True, "id": str(action_id)}
+    onto = await session.get(Ontology, act.ontology_id) if act.ontology_id else None
+    if not onto:
+        raise HTTPException(409, "请先将旧动作纳入版本管理")
+    return await propose(session, ns, "retire_action", {"name": act.name}, onto.slug)
+
+
+@router.get("/action-requests")
+async def requests_for_review(
+    slug: str, session: AsyncSession = Depends(get_db_session)
+) -> list[dict[str, Any]]:
+    from datetime import UTC, datetime
+
+    from ontopulse.core.security import decrypt_config
+    from ontopulse.models.orm import ActionRequest
+
+    ns = await get_namespace_or_404(session, slug)
+    rows = await session.scalars(
+        select(ActionRequest)
+        .where(
+            ActionRequest.namespace_id == ns.id,
+            ActionRequest.expires_at > datetime.now(UTC),
+            ActionRequest.state.in_(["pending", "approved"]),
+        )
+        .order_by(ActionRequest.created_at.desc())
+    )
+    return [
+        dict(
+            id=str(r.id),
+            actor=r.actor,
+            action=r.action_name,
+            params=decrypt_config(r.payload),
+            state=r.state,
+            expires_at=r.expires_at,
+        )
+        for r in rows
+    ]
+
+
+@router.post("/action-requests/{uid}/approve")
+async def approve_request(
+    slug: str, uid: uuid.UUID, approve: bool = True, session: AsyncSession = Depends(get_db_session)
+) -> dict[str, str]:
+    from ontopulse.curation.approval import review
+
+    ns = await get_namespace_or_404(session, slug)
+    return await review(session, ns.id, uid, approve)
+
+
+@router.get("/alerts")
+async def alerts(
+    slug: str, session: AsyncSession = Depends(get_db_session)
+) -> list[dict[str, Any]]:
+    from ontopulse.models.orm import Alert
+
+    ns = await get_namespace_or_404(session, slug)
+    rows = await session.scalars(
+        select(Alert)
+        .where(Alert.namespace_id == ns.id)
+        .order_by(Alert.created_at.desc())
+        .limit(100)
+    )
+    return [
+        dict(
+            subject=r.subject,
+            topic=r.topic,
+            created_at=r.created_at,
+            attempts=r.attempts,
+            delivered=r.delivered,
+        )
+        for r in rows
+    ]

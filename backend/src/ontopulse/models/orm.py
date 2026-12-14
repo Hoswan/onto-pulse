@@ -428,6 +428,7 @@ class GovernedMetric(Base):
     """Pre-compiled deterministic KPI definition for Tier-1 zero-LLM query resolution."""
 
     __tablename__ = "governed_metrics"
+    parameters: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict, server_default="{}")
     human_pinned: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
     __table_args__ = (UniqueConstraint("namespace_id", "name", name="uq_metric_ns_name"),)
 
@@ -643,6 +644,7 @@ class GrantProfile(Base):
     """Namespace-scoped RBAC & SQL Firewall / Document ACL security grant profile."""
 
     __tablename__ = "grant_profiles"
+    row_filters: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict, server_default="{}")
     __table_args__ = (UniqueConstraint("namespace_id", "name", name="uq_grant_ns_name"),)
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
@@ -697,6 +699,7 @@ class EvalScenario(Base):
     """Assertion-based evaluation scenario for regression testing an ontology."""
 
     __tablename__ = "eval_scenarios"
+    scope_json: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict, server_default="{}")
     __table_args__ = (UniqueConstraint("namespace_id", "name", name="uq_eval_scenario_ns_name"),)
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
@@ -786,6 +789,7 @@ class ExecutionRecipe(Base):
     """Multi-protocol reusable execution experience (SQL / REST API / External MCP / Composite) with drift invalidation."""
 
     __tablename__ = "execution_recipes"
+    parameters: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict, server_default="{}")
     ontology_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("ontologies.id", ondelete="CASCADE")
     )
@@ -829,6 +833,9 @@ class OntologyAction(Base):
     """Governed operational action bound to a REST API mutation or External MCP tool (transparent to consumers)."""
 
     __tablename__ = "ontology_actions"
+    ontology_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("ontologies.id", ondelete="CASCADE")
+    )
     __table_args__ = (UniqueConstraint("namespace_id", "name", name="uq_action_ns_name"),)
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
@@ -947,4 +954,59 @@ class OntologyRevision(Base):
     version: Mapped[int] = mapped_column(Integer)
     title: Mapped[str] = mapped_column(Text)
     payload: Mapped[dict[str, Any]] = mapped_column(JSONB)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class SessionTicket(Base):
+    __tablename__ = "session_tickets"
+    digest: Mapped[str] = mapped_column(String(64), primary_key=True)
+    subject: Mapped[str] = mapped_column(Text)
+    grant_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("grant_profiles.id", ondelete="CASCADE")
+    )
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+
+
+class AuditEntry(Base):
+    __tablename__ = "audit_entries"
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    workspace: Mapped[str] = mapped_column(Text, index=True)
+    actor: Mapped[str] = mapped_column(Text)
+    operation: Mapped[str] = mapped_column(Text)
+    detail: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
+    status: Mapped[int] = mapped_column(Integer)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), index=True
+    )
+
+
+class ActionRequest(Base):
+    __tablename__ = "action_requests"
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    namespace_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("namespaces.id", ondelete="CASCADE"), index=True
+    )
+    action_name: Mapped[str] = mapped_column(Text)
+    digest: Mapped[str] = mapped_column(Text, unique=True)
+    payload: Mapped[str] = mapped_column(Text)
+    actor: Mapped[str] = mapped_column(Text)
+    reviewer: Mapped[str | None] = mapped_column(Text)
+    state: Mapped[str] = mapped_column(Text, default="pending")
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class Alert(Base):
+    __tablename__ = "alerts"
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    namespace_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("namespaces.id", ondelete="CASCADE"), index=True
+    )
+    topic: Mapped[str] = mapped_column(Text)
+    subject: Mapped[str] = mapped_column(Text)
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    delivered: Mapped[bool] = mapped_column(Boolean, default=False)
+    next_attempt: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

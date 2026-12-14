@@ -125,6 +125,9 @@ async def sync_data_source(session: AsyncSession, data_source_id: uuid.UUID) -> 
             source.auto_sync_enabled, source.sync_interval_minutes, now_err
         )
         await session.flush()
+        from ontopulse.worker.alerts import enqueue
+
+        await enqueue(session, source.namespace_id, "来源扫描失败", source.name)
         logger.error("source_scan_failed", source_id=str(source.id), error=str(exc))
         raise
 
@@ -295,6 +298,9 @@ async def sync_data_source(session: AsyncSession, data_source_id: uuid.UUID) -> 
         + sorted(sha256_text(c.content) for c, _ in valid_chunks)
     )
     if changed_ids:
+        from ontopulse.worker.alerts import enqueue
+
+        await enqueue(session, source.namespace_id, "来源结构变化", source.name)
         from ontopulse.retrieval.resolver import invalidate_drifted_recipes
 
         await invalidate_drifted_recipes(

@@ -606,6 +606,9 @@ async def run_multi_agent_synthesis(
                                             "kind": "code_enum",
                                             "anchor": matched_enum.source_anchor,
                                             "value": code_val_map[shared_val]["label"],
+                                            "class_name": cls_name,
+                                            "field": col.name,
+                                            "code": shared_val,
                                         },
                                         {
                                             "kind": "doc_table",
@@ -1401,6 +1404,14 @@ async def run_multi_agent_synthesis(
                         "description": desc,
                         "sql_dialect": "postgres",
                         "sql_expression": final_sql,
+                        **(
+                            {
+                                "alternatives": {"policy": final_sql, "model": raw_scalar_sql},
+                                "policy_ref": prd_sec["anchor"],
+                            }
+                            if applied_prd_filters and prd_sec and raw_scalar_sql != final_sql
+                            else {}
+                        ),
                         "unit": unit,
                         "time_grain": time_grain,
                         "bound_class_name": dependent_classes[0] if dependent_classes else None,

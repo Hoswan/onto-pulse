@@ -20,8 +20,18 @@ from ontopulse.models.orm import (
     Ontology,
     OntologyClass,
 )
+from ontopulse.retrieval.intent import clarify, plan_match
 
-OPERATORS = {"group_sum", "semi_join", "anti_join", "summarize"}
+OPERATORS = {
+    "group_sum",
+    "semi_join",
+    "anti_join",
+    "summarize",
+    "group_by",
+    "left_join",
+    "ratio",
+    "period_change",
+}
 MAX_ROWS = 10000
 Row = dict[str, Any]
 
@@ -42,6 +52,10 @@ def scalar(value: Any) -> str | int:
 def aggregate(step: Row, outputs: dict[str, Any]) -> list[Row]:
     kind = step["kind"]
     rows = outputs[step["input"]]
+    if kind in {"group_by", "ratio", "left_join", "period_change"}:
+        from ontopulse.retrieval.operators import transform
+
+        return transform(step, outputs)
     if kind in {"semi_join", "anti_join"}:
         members = set()
         for other in outputs[step["right"]]:
@@ -98,7 +112,7 @@ def validate_graph(steps: list[Row]) -> None:
         deps = set()
         if kind in OPERATORS:
             deps.add(step["input"])
-            if kind in {"semi_join", "anti_join"}:
+            if kind in {"semi_join", "anti_join", "left_join"}:
                 deps.add(step["right"])
         elif kind not in {"object_query", "metric", "sql"}:
             raise ValueError("请通过只读业务对象接入 API 或 MCP")
@@ -124,7 +138,13 @@ def validate_graph(steps: list[Row]) -> None:
 async def verify_plan(session: AsyncSession, r: ExecutionRecipe) -> tuple[str, str]:
     from ontopulse.retrieval.resolver import execute_recipe
 
-    result = await execute_recipe(session, r.namespace_id, r)
+    spec = getattr(r, "parameters", {}) or {}
+    if not isinstance(spec, dict) or any(not isinstance(info, dict) for info in spec.values()):
+        raise HTTPException(422, "参数定义无效")
+    samples = {
+        k: v["sample"] for k, v in (getattr(r, "parameters", {}) or {}).items() if "sample" in v
+    }
+    result = await execute_recipe(session, r.namespace_id, r, samples)
     if not result.get("ok"):
         raise HTTPException(422, result.get("error", "无法复算"))
     names = sorted(
@@ -184,19 +204,18 @@ async def publish_plan(session: AsyncSession, onto: Ontology, p: Row) -> tuple[u
             namespace_id=onto.namespace_id, ontology_id=onto.id, name=p["name"], success_count=0
         )
         session.add(rec)
+    elif rec.ontology_id is None and rec.trust_status == "candidate":
+        rec.ontology_id = onto.id
     elif rec.ontology_id != onto.id:
         raise HTTPException(409, "同名方案已被占用")
     rec.summary = str(p.get("summary") or "")
     rec.question_patterns = patterns
     rec.steps_json = steps
-    rec.involved_asset_ids = []
+    rec.parameters = p.get("parameters", {})
+    rec.involved_asset_ids = list(p.get("involved_asset_ids") or [])
     rec.protocol_kinds = sorted({s["kind"] for s in steps})
     answer, checksum = await verify_plan(session, rec)
     return rec.id, answer, checksum
-
-
-def canonical(text: str) -> str:
-    return re.sub(r"\s+", "", text.casefold()).rstrip("。?？")
 
 
 async def answer_plan(
@@ -205,6 +224,7 @@ async def answer_plan(
     question: str,
     grant: GrantProfile | None,
     params: Row | None = None,
+    domain: Any = None,
 ) -> Row | None:
     from ontopulse.retrieval.resolver import execute_recipe
 
@@ -215,15 +235,26 @@ async def answer_plan(
             ExecutionRecipe.trust_status.in_(["verified", "stale"]),
         )
     )
-    text = canonical(question)
-    matches = [r for r in recipes if text in {canonical(p) for p in [r.name, *r.question_patterns]}]
-    if not matches:
+    try:
+        options = [
+            (*plan_match(r, question, params), r)
+            for r in recipes
+            if not domain or r.ontology_id == domain
+        ]
+    except ValueError as exc:
+        return clarify(str(exc))
+    best = max((v[0] for v in options), default=0)
+    if not best:
         return None
-    rec = matches[0]
-    result: Row = {}
+    matches = [v for v in options if v[0] == best]
     if len(matches) > 1:
-        result["error"] = "多个口径同时匹配，请指定方案名"
-    elif rec.trust_status == "stale":
+        return clarify("多个口径同时匹配，请选择方案", [v[2].name for v in matches])
+    _, params, rec = matches[0]
+    from ontopulse.core.auth import record_object
+
+    record_object(rec.name)
+    result: Row = {}
+    if rec.trust_status == "stale":
         result["error"] = "数据源结构已变化，请重新验证"
     else:
         result = await execute_recipe(session, namespace_id, rec, params, grant)
@@ -233,9 +264,13 @@ async def answer_plan(
         rec.last_used_at = datetime.now(UTC)
     else:
         rec.failure_count += 1
+        if not grant:
+            from ontopulse.worker.alerts import enqueue
+
+            await enqueue(session, namespace_id, "计算未完成", rec.name)
     await session.flush()
     rows = result.get("data", [])
-    summary = json.dumps(rows[:5], default=str, ensure_ascii=False)
+    summary = f"共 {len(rows)} 条记录"
     if rows and isinstance(rows[0], dict) and set(rows[0]) == {"ids", "count", "amount"}:
         row = rows[0]
         final = rec.steps_json[-1]
@@ -267,6 +302,11 @@ async def answer_plan(
         },
         "answer": summary if ok else "暂不能给出完整结论。" + result.get("error", "依赖不可用"),
         "data": rows,
+        "details": result.get("details", []),
+        "scope": params or {},
+        "watermarks": result.get("watermarks", []),
+        "source_ids": result.get("source_ids", []),
+        "unit": rec.steps_json[-1].get("unit", "") if rec.steps_json else "",
         "steps_executed": steps,
         "trace": steps,
         "latency_ms": int((time.monotonic() - t) * 1000),

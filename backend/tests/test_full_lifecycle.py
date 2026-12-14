@@ -283,6 +283,11 @@ async def test_complete_ontopulse_lifecycle(monkeypatch) -> None:
                 },
             )
             assert byoo.status_code == 201, byoo.text
+            change=f"/api/v1/namespaces/{ns_slug}/changesets/{byoo.json()['changeset_id']}"
+            trial=await client.post(change+"/preview")
+            assert trial.status_code==200,trial.text
+            release=await client.post(change+"/publish",json={"approve_all_pending":True,"digest":trial.json()["digest"]})
+            assert release.status_code==200,release.text
             assert byoo.json()["classes_imported"] == 1
 
             byoo_graph = await client.get(

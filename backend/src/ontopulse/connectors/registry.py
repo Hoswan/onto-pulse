@@ -19,7 +19,22 @@ def build_connector(
 ) -> BaseConnector:
     """Instantiate the appropriate zero-copy connector for a DataSourceKind."""
     ds_kind = DataSourceKind(kind)
-    if ds_kind in (DataSourceKind.POSTGRES, DataSourceKind.MYSQL, DataSourceKind.SQLITE):
+    if ds_kind == DataSourceKind.SAP_ODATA:
+        connector = RestApiConnector(
+            config={**config, "pagination": {"items": "value", "param": "__odata_link"}},
+            scope_filter=scope_filter,
+        )
+        connector.kind = ds_kind
+        return connector
+    if ds_kind in (
+        DataSourceKind.HIVE,
+        DataSourceKind.CLICKHOUSE,
+        DataSourceKind.STARROCKS,
+        DataSourceKind.SNOWFLAKE,
+        DataSourceKind.POSTGRES,
+        DataSourceKind.MYSQL,
+        DataSourceKind.SQLITE,
+    ):
         return RdbmsConnector(kind=ds_kind, config=config, scope_filter=scope_filter)
     if ds_kind == DataSourceKind.DUCKDB:
         return DuckDbConnector(config=config, scope_filter=scope_filter)

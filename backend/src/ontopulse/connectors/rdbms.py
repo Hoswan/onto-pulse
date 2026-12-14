@@ -21,7 +21,7 @@ from ontopulse.models.enums import AssetKind, DataSourceKind
 
 
 def _quote_ident(ident: str, dialect: str) -> str:
-    if dialect == "mysql":
+    if dialect in {"mysql", "hive", "clickhouse", "clickhousedb"}:
         return f"`{ident.replace('`', '``')}`"
     return f'"{ident.replace(chr(34), chr(34) * 2)}"'
 
@@ -39,6 +39,14 @@ class RdbmsConnector(BaseConnector):
         self.kind = kind
 
     def _build_url(self) -> str:
+        if self.kind in {"hive", "snowflake", "starrocks", "clickhouse"}:
+            from sqlalchemy.engine import make_url
+
+            url = str(self.config.get("url") or "")
+            dialect = {"starrocks": "mysql", "clickhouse": "clickhousedb"}.get(self.kind, self.kind)
+            if not url or make_url(url).get_backend_name() != dialect:
+                raise ValueError(f"请提供 {dialect} 的只读 SQLAlchemy 连接地址")
+            return url
         if url := self.config.get("url"):
             return str(url)
 
@@ -232,7 +240,10 @@ class RdbmsConnector(BaseConnector):
                     )
 
                     table_names = insp.get_table_names(schema=schema)
-                    view_names = insp.get_view_names(schema=schema)
+                    try:
+                        view_names = insp.get_view_names(schema=schema)
+                    except NotImplementedError:
+                        view_names = []
 
                     for tbl_name, asset_kind in [
                         *((t, AssetKind.TABLE) for t in table_names),
@@ -242,10 +253,19 @@ class RdbmsConnector(BaseConnector):
                             continue
 
                         tbl_qname = f"{schema_qname}.{tbl_name}"
-                        pk_info = insp.get_pk_constraint(tbl_name, schema=schema) or {}
+                        try:
+                            pk_info = insp.get_pk_constraint(tbl_name, schema=schema) or {}
+                        except NotImplementedError:
+                            pk_info = {}
                         pk_cols = set(pk_info.get("constrained_columns") or [])
-                        fk_list = insp.get_foreign_keys(tbl_name, schema=schema) or []
-                        indexes = insp.get_indexes(tbl_name, schema=schema) or []
+                        try:
+                            fk_list = insp.get_foreign_keys(tbl_name, schema=schema) or []
+                        except NotImplementedError:
+                            fk_list = []
+                        try:
+                            indexes = insp.get_indexes(tbl_name, schema=schema) or []
+                        except NotImplementedError:
+                            indexes = []
 
                         try:
                             tbl_comment = (

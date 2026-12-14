@@ -1,0 +1,202 @@
+"""Conservative routing shared by the desk, CLI and MCP. All constraints must bind."""
+
+import re
+from datetime import date, timedelta
+from typing import Any
+
+import sqlglot
+from sqlalchemy import select
+from sqlglot import exp
+from sqlglot.errors import SqlglotError
+
+from ontopulse.models.orm import Ontology
+
+Row = dict[str, Any]
+IDENT = re.compile(r"^[a-zA-Z_]\w*$", re.ASCII)
+
+
+def clarify(reason: str, choices: list[str] | None = None) -> Row:
+    return dict(
+        ok=False,
+        incomplete=True,
+        tier="clarification",
+        resolution="clarify",
+        answer=reason,
+        choices=choices or [],
+        data=[],
+        fast_path=False,
+        trace=[],
+        citations=[],
+    )
+
+
+def canonical(text: str) -> str:
+    return re.sub(r"\s+", "", text.casefold()).strip("，。?？")
+
+
+# Only remove phrases which have no bearing on the scope of a question.
+def phrasing(text: str) -> str:
+    text = canonical(text)
+    text = re.sub(
+        r"^(?:请问|请|帮我|给我|我想知道|麻烦|查一下|查看|查下|查询指标|查询|看看|看一下|看下|拉一下|统计一下|当前|现在|官方|所有|一下)+",
+        "",
+        text,
+    )
+    text = re.sub(
+        r"(?:是多少|多少钱|有多少|多少|是什么|有哪些|呢|吗|如何|分别|的|为|是)+$", "", text
+    )
+    return text
+
+
+def parse(text: str, given: Row | None = None) -> tuple[str, Row]:
+    params = dict(given or {})
+
+    def record(k: str, v: Any) -> str:
+        if k in params and str(params[k]) != str(v):
+            raise ValueError(f"存在多个 {k} 条件，请明确范围")
+        params[k] = v
+        return ""
+
+    text = re.sub(
+        r"(?<![a-zA-Z0-9_-])([a-zA-Z0-9_-]+)\s*批(?:次)?", lambda m: record("lot", m[1]), text
+    )
+    text = re.sub(r"批次[：:= ]*([a-zA-Z0-9_-]+)", lambda m: record("lot", m[1]), text)
+    text = re.sub(
+        r"(\d{4}-\d\d-\d\d)\s*(?:到|至|~)\s*(\d{4}-\d\d-\d\d)",
+        lambda m: record("period", m[1] + "/" + m[2]),
+        text,
+    )
+    text = re.sub(
+        r"(\d{4})[-年](0?[1-9]|1[012])月?(?![\d-])",
+        lambda m: record("month", f"{m[1]}-{int(m[2]):02}"),
+        text,
+    )
+    text = re.sub(
+        r"(?:(?:区域|大区)[：:= ]*)?(华东|华北|华南|华中|东北|西北|西南)(?:大区|区域)?",
+        lambda m: record("region", m[1]),
+        text,
+    )
+    text = re.sub(
+        r"(?:区域|大区)[：:= ]*([\w-]+?)(?=的|[，,\s]|$)", lambda m: record("region", m[1]), text
+    )
+    text = re.sub(
+        r"(?:客户等级|客户级别)[：:= ]*([A-Za-z0-9_-]+)", lambda m: record("tier", m[1]), text
+    )
+    text = re.sub(
+        r"([a-zA-Z_]\w*)=([^\s，,？?]+)", lambda m: record(m[1], m[2]), text, flags=re.ASCII
+    )
+    return text.replace("，", "").strip().lstrip("的"), params
+
+
+def dimensions(spec: Row, params: Row) -> dict[str, tuple[Row, Any]]:
+    result = {}
+    for key, info in spec.items():
+        if not isinstance(info, dict):
+            raise ValueError("参数定义不完整")
+        if info.get("required") and key not in params:
+            raise ValueError(f"需要指定{info.get('label', key)}")
+    for k, v in params.items():
+        if k not in spec:
+            raise ValueError(f"该口径无法应用条件 {k}，请修改范围或新增方案")
+        rule = spec[k]
+        if not isinstance(v, (str, int, float)) or isinstance(v, bool) or not str(v).strip():
+            raise ValueError(f"请核对 {k} 的值")
+        if rule.get("values") and v not in rule["values"]:
+            raise ValueError(f"{k} 不在可用范围内")
+        kind = rule.get("type", "text")
+        if kind == "integer":
+            v = int(str(v))
+        elif kind == "range":
+            left, right = str(v).split("/")
+            start = date.fromisoformat(left)
+            end = date.fromisoformat(right) + timedelta(days=1)
+            if start >= end:
+                raise ValueError("日期范围不正确")
+            v = {"gte": str(start), "lt": str(end)}
+        elif kind == "month":
+            start = date.fromisoformat(str(v) + "-01")
+            end = (start.replace(day=28) + timedelta(days=4)).replace(day=1)
+            v = {"gte": str(start), "lt": str(end)}
+        elif kind == "date":
+            v = date.fromisoformat(str(v)).isoformat()
+        elif kind != "text":
+            raise ValueError("不支持的条件类型")
+        result[k] = (rule, v)
+    return result
+
+
+def metric_match(
+    metrics: list[Any], question: str, params: Row | None
+) -> tuple[Any, str, Row] | Row | None:
+    q = canonical(question)
+    names = [(m, canonical(n)) for m in metrics for n in [m.name, *(m.synonyms or [])] if n]
+    exact = [m for m, n in names if n == q]
+    partial = [(m, n) for m, n in names if n in q]
+    if not partial:
+        return None
+    try:
+        text, args = (question, dict(params or {})) if exact else parse(question, params)
+        matches = exact or [m for m, n in partial if phrasing(text) == phrasing(n)]
+        unique = {m.name: m for m in matches}
+        if len(unique) != 1:
+            return clarify(
+                "请确认指标及查询范围，未执行全量计算", sorted({m.name for m, n in partial})
+            )
+        m = next(iter(unique.values()))
+        sql = m.sql_expression
+        if not args:
+            dimensions(getattr(m, "parameters", {}) or {}, args)
+            return m, sql, args
+        tree = sqlglot.parse_one(sql, read="duckdb")
+        if (
+            not isinstance(tree, exp.Select)
+            or len(list(tree.find_all(exp.Select))) != 1
+            or tree.args.get("with_")
+        ):
+            raise ValueError("该指标需要专用的筛选方案")
+        spec = dict(getattr(m, "parameters", {}) or {})
+        base = tree.args.get("from_")
+        for rule, val in dimensions(spec, args).values():
+            field = rule["field"]
+            if not IDENT.fullmatch(field) or not base or not isinstance(base.this, exp.Table):
+                raise ValueError("筛选字段不适用")
+            column = exp.column(field, table=base.this.alias_or_name)
+            if isinstance(val, dict):
+                tree = tree.where(
+                    exp.and_(column >= exp.convert(val["gte"]), column < exp.convert(val["lt"]))
+                )
+            else:
+                tree = tree.where(column.eq(exp.convert(val)))
+        return m, tree.sql(dialect="duckdb"), args
+    except (ValueError, TypeError, KeyError, SqlglotError) as exc:
+        return clarify("请核对指标范围。" + str(exc))
+
+
+def plan_match(rec: Any, question: str, params: Row | None) -> tuple[int, Row]:
+    patterns = [rec.name, *rec.question_patterns]
+    if canonical(question) in {canonical(x) for x in patterns}:
+        return 3, dict(params or {})
+    stripped, args = parse(question, params)
+    q = phrasing(stripped).lstrip("的")
+    if q and q in {phrasing(x) for x in patterns}:
+        return 2, args
+
+    # Compare complete intent tokens, never route on a shared substring alone.
+    def tokens(t: str) -> str:
+        t = phrasing(t)
+        t = re.sub("(?:需要赔付|需要赔|要赔付|要赔|赔偿|赔付|应赔|赔款)", "赔", t)
+        return re.sub("(?:哪些运单|运单名单|总金额|总额|金额|多少钱|多少|的)+$", "", t)
+
+    if q and tokens(q) and any(tokens(q) == tokens(p) for p in patterns):
+        return 1, args
+    return 0, {}
+
+
+async def domain_id(session: Any, ns: Any, domain: str | None) -> Any:
+    if not domain:
+        return None
+    return await session.scalar(
+        select(Ontology.id).where(
+            Ontology.namespace_id == ns, Ontology.slug == domain, Ontology.status == "published"
+        )
+    )

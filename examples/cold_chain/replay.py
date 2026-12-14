@@ -39,6 +39,7 @@ def pages():
         )
     try:
         offset = 0
+        cursor = None
         ids = []
         while True:
             page = mcp(
@@ -46,19 +47,29 @@ def pages():
                 class_name="Shipment",
                 filters={"status": "DELIVERED"},
                 limit=200,
-                offset=offset,
+                offset=0 if cursor is not None else offset,
+                cursor=cursor,
                 fields=["id"],
             )
             ids.extend(r["id"] for r in page["rows"])
             if not page["has_more"]:
                 break
             offset = page["next_offset"]
+            cursor = page["next_cursor"]
+            assert cursor == ids[-1], page.keys()
         assert ids == [101, 102, 103, 104, 107, 108, 109, *range(201, 451)]
         result = api("/retrieve/ask", dict(question=QUERY))
         assert result["data"][0]["amount"] == 3100 and any(
             s["row_count"] == 257 for s in result["steps_executed"]
         )
-        print(save("pages", dict(unique=len(set(ids)), returned=len(ids))))
+        agg = mcp(
+            "onto_query_object",
+            class_name="Shipment",
+            filters={"status": "DELIVERED"},
+            rollup={"keys": ["lot"], "sums": ["loss_cny"]},
+        )
+        assert sum(r["count"] for r in agg["rows"]) == 257, agg
+        print(save("pages", dict(unique=len(set(ids)), returned=len(ids), groups=len(agg["rows"]))))
     finally:
         with psycopg.connect(db) as c:
             c.execute("delete from shipments where id between 201 and 450")
@@ -91,6 +102,25 @@ def main():
     assert diagnostic["is_preview"] and diagnostic["passed_scenarios"] == 5
     fix = candidate("eval_diagnose", bad)
     release(fix, 3)
+    checks = {}
+    for q, amount in [
+        ("帮我看下召回要赔多少钱？", 3100),
+        ("B 批召回赔多少？", 900),
+        ("B 批有效签收货值是多少？", 3200),
+    ]:
+        response = api("/retrieve/ask", dict(question=q, domain="cold"))
+        assert (
+            response["data"]
+            and response["data"][0].get("amount", response["data"][0].get("delivered_loss"))
+            == amount
+        ), (q, response)
+        checks[q] = amount
+    bound = api("/resolve", dict(intent=QUERY, params={"lot": "B"}))
+    assert bound["data"][0]["amount"] == 900
+    for params in [{"lot": "A"}, {"unbound": "ignored"}]:
+        refused = api("/retrieve/ask", dict(question="B 批召回赔多少？", params=params))
+        assert refused["incomplete"] and not refused["data"]
+    print(save("scoped", checks))
     reject("/changesets/" + bad + "/publish", dict(approve_all_pending=True))
     live()
     pages()

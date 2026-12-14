@@ -11,7 +11,7 @@ export interface DataSource {
   id: string;
   namespace_id: string;
   name: string;
-  kind: "postgres" | "mysql" | "sqlite" | "duckdb" | "documents" | "codebase" | "rest_api" | "mcp_server";
+  kind:"hive"|"clickhouse"|"starrocks"|"snowflake"|"sap_odata"| "postgres" | "mysql" | "sqlite" | "duckdb" | "documents" | "codebase" | "rest_api" | "mcp_server";
   description: string;
   config_redacted: Record<string, unknown>;
   sync_status: string;
@@ -335,6 +335,7 @@ export interface LivingGraphResponse {
 }
 
 export interface ExecutionRecipe {
+ ontology_id?:string
   id: string;
   name: string;
   summary: string;
