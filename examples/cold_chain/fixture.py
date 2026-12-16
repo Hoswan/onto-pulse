@@ -120,6 +120,15 @@ class Service(BaseHTTPRequestHandler):
 
     def do_POST(self):
         req = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        if self.path == "/finance/pay":
+            uid = self.headers.get("Idempotency-Key")
+            if not uid:
+                self.send_error(400)
+                return
+            with (R / "ledger.jsonl").open("a") as ledger:
+                ledger.write(json.dumps({"request": uid, "body": req}) + "\n")
+            self.reply({"ok": True, "receipt_id": "FIN-" + uid})
+            return
         tool = {
             "name": "get_waivers",
             "description": "Retrieve currently waived shipment IDs, waived_ids",

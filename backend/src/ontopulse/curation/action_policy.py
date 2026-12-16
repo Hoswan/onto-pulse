@@ -1,0 +1,252 @@
+"""Declarative predicates and projections over verified, permission-scoped plan results."""
+
+import json
+import uuid
+from datetime import UTC, datetime
+from decimal import Decimal, InvalidOperation
+from typing import Any, Literal
+
+from fastapi import HTTPException
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from ontopulse.core.auth import actor
+from ontopulse.core.security import encrypt_config, sha256_json
+from ontopulse.models.orm import (
+    ActionClaim,
+    ExecutionRecipe,
+    GrantProfile,
+    Ontology,
+    OntologyAction,
+)
+from ontopulse.retrieval.plans import number
+
+Row = dict[str, Any]
+
+
+class Condition(BaseModel):
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+    label: str = Field(min_length=1, max_length=120)
+    scope: Literal["summary", "each"]
+    field: str = Field(pattern=r"^\w{1,128}$")
+    op: Literal["eq", "in", "gt", "gte", "lt", "lte"]
+    value: str | int | float | list[str | int]
+
+    @model_validator(mode="after")
+    def validate_operand(self) -> "Condition":
+        if self.scope == "summary" and self.field not in {"amount", "count"}:
+            raise ValueError("汇总条件只支持金额或数量")
+        if (self.op == "in") != isinstance(self.value, list) or self.value == []:
+            raise ValueError("范围条件需要非空列表")
+        if self.op not in ("eq", "in"):
+            try:
+                number(self.value)
+            except InvalidOperation as exc:
+                raise ValueError("比较条件需要数值") from exc
+        return self
+
+    def matches(self, row: Row) -> bool:
+        left = row.get(self.field)
+        if left is None or isinstance(left, (bool, list, dict)):
+            return False
+        if self.op == "in" and isinstance(self.value, list):
+            return left in self.value
+        if self.op == "eq":
+            return left == self.value
+        try:
+            a, b = number(left), number(self.value)
+        except (InvalidOperation, ValueError):
+            return False
+        return {"gt": a > b, "gte": a >= b, "lt": a < b, "lte": a <= b}[self.op]
+
+
+class ActionPolicy(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    recipe: str = Field(default="", max_length=128)
+    bindings: dict[str, Literal["ids", "amount", "count", "items"]] = Field(default_factory=dict)
+    conditions: list[Condition] = Field(default_factory=list, max_length=24)
+    submit_roles: list[Literal["admin", "steward", "data_engineer", "consumer"]] = Field(
+        default=["admin", "steward", "data_engineer"], min_length=1
+    )
+    review_roles: list[Literal["admin", "steward"]] = Field(
+        default=["admin", "steward"], min_length=1
+    )
+    submit_grants: list[uuid.UUID] = Field(default_factory=list)
+    review_grants: list[uuid.UUID] = Field(default_factory=list)
+    once_per_object: bool = False
+    ttl_minutes: int = Field(default=30, ge=1, le=1440)
+    receipt_field: str = Field(default="", pattern=r"^\w{0,80}$")
+
+    @model_validator(mode="after")
+    def check(self) -> "ActionPolicy":
+        if set(self.submit_grants) == set(self.review_grants) and len(set(self.submit_grants)) == 1:
+            raise ValueError("请指定不同的申请与审批凭据")
+        if self.recipe:
+            if not {"ids", "items"}.intersection(self.bindings.values()) or not all(self.bindings):
+                raise ValueError("必须绑定对象编号或明细")
+        elif (
+            self.bindings
+            or self.conditions
+            or self.once_per_object
+            or "consumer" in self.submit_roles
+        ):
+            raise ValueError("业务查询角色与对象约束必须绑定已验证的计算方案")
+        return self
+
+    def allows(self, grant: GrantProfile | None, *, review: bool = False) -> bool:
+        role = grant.role if grant else "admin"
+        allow = self.review_grants if review else self.submit_grants
+        return role in (self.review_roles if review else self.submit_roles) and (
+            not allow or (grant is not None and grant.id in allow)
+        )
+
+
+def policy_for(action: OntologyAction) -> ActionPolicy:
+    return ActionPolicy.model_validate(action.policy_json.get("policy", {}))
+
+
+def plan_digest(recipe: ExecutionRecipe) -> str:
+    return sha256_json([recipe.id, recipe.steps_json, recipe.parameters, recipe.involved_asset_ids])
+
+
+async def pin_policy(
+    db: AsyncSession, onto: Ontology, policy: ActionPolicy, source: str | None
+) -> Row:
+    config: Row = {"policy": policy.model_dump(mode="json")}
+    if source:
+        config["destination"] = sha256_json(source)
+    for review, ids in [(False, policy.submit_grants), (True, policy.review_grants)]:
+        for gid in ids:
+            grant = await db.get(GrantProfile, gid)
+            if (
+                not grant
+                or not grant.is_active
+                or grant.namespace_id != onto.namespace_id
+                or not policy.allows(grant, review=review)
+            ):
+                raise HTTPException(422, "指定凭据的工作空间、状态或岗位与规则不符")
+    if policy.recipe:
+        rec = await db.scalar(
+            select(ExecutionRecipe).where(
+                ExecutionRecipe.namespace_id == onto.namespace_id,
+                ExecutionRecipe.ontology_id == onto.id,
+                ExecutionRecipe.name == policy.recipe,
+                ExecutionRecipe.trust_status == "verified",
+            )
+        )
+        if (
+            not rec
+            or not rec.steps_json
+            or rec.steps_json[-1].get("kind") != "summarize"
+            or not source
+        ):
+            raise HTTPException(422, "请选择同一业务域的已验证汇总方案及可用动作来源")
+        config["plan"] = plan_digest(rec)
+    return config
+
+
+def project(policy: ActionPolicy, recipe: ExecutionRecipe, result: Row) -> tuple[Row, Row]:
+    """Only selected output fields leave the system, never the full query result."""
+    data = result.get("data", [])
+    rows = result.get("details", [])
+    if not result.get("ok") or result.get("incomplete") or len(data) != 1 or not rows:
+        raise ValueError("没有完整、可执行的业务明细")
+    summary = data[0]
+    step = recipe.steps_json[-1]
+    if not summary.get("ids") or len(rows) != len(summary["ids"]) or len(rows) != summary["count"]:
+        raise ValueError("对象编号重复或明细不完整")
+    rows = sorted(rows, key=lambda r: r[step["key"]])
+    if [r[step["key"]] for r in rows] != summary["ids"]:
+        raise ValueError("明细编号与汇总结果不一致")
+    if sum((number(r[step["field"]]) for r in rows), Decimal(0)) != number(summary["amount"]):
+        raise ValueError("明细金额与合计不符")
+    for rule in policy.conditions:
+        if not all(rule.matches(r) for r in ([summary] if rule.scope == "summary" else rows)):
+            raise ValueError("未满足条件：" + rule.label)
+    items = [{"id": r[step["key"]], "amount": r[step["field"]]} for r in rows]
+    facts = {**summary, "items": items}
+    params = {name: facts[key] for name, key in policy.bindings.items()}
+    proof = {
+        "summary": summary,
+        "items": items,
+        "unit": step.get("unit", ""),
+        "recipe": recipe.name,
+        "basis": recipe.summary,
+        "fingerprint": sha256_json([rows, summary, sorted(result.get("source_ids", []))]),
+        "checks": ["对象编号唯一，明细与汇总一致", *[r.label for r in policy.conditions]],
+    }
+    return json.loads(json.dumps(params, default=str)), json.loads(json.dumps(proof, default=str))
+
+
+def claim_keys(action: OntologyAction, proof: Row) -> list[str]:
+    if not policy_for(action).once_per_object:
+        return []
+    return sorted(
+        {sha256_json([action.namespace_id, action.name, str(k)]) for k in proof["summary"]["ids"]}
+    )
+
+
+async def unclaimed(db: AsyncSession, keys: list[str]) -> None:
+    if keys and await db.scalar(select(ActionClaim.key).where(ActionClaim.key.in_(keys)).limit(1)):
+        raise ValueError("包含已提交或待核实的对象，请先核对执行记录")
+
+
+async def offers(
+    db: AsyncSession,
+    recipe: ExecutionRecipe,
+    result: Row,
+    question: str,
+    scope: Row,
+    grant: GrantProfile | None,
+    version: int | None,
+) -> list[Row]:
+    if not version or not result.get("ok") or actor.get().startswith("task:"):
+        return []
+    actions = await db.scalars(
+        select(OntologyAction).where(
+            OntologyAction.namespace_id == recipe.namespace_id,
+            OntologyAction.ontology_id == recipe.ontology_id,
+            OntologyAction.status == "published",
+            OntologyAction.policy_json["policy"]["recipe"].astext == recipe.name,
+        )
+    )
+    found = []
+    for action in actions:
+        policy = policy_for(action)
+        if not policy.allows(grant):
+            continue
+        offer: Row = {
+            "name": action.name,
+            "label": action.display_name,
+            "description": action.description,
+            "ttl_minutes": policy.ttl_minutes,
+            "once_per_object": policy.once_per_object,
+        }
+        try:
+            if plan_digest(recipe) != action.policy_json.get("plan"):
+                raise ValueError("计算方案已变更，请重新评审动作定义")
+            params, proof = project(policy, recipe, result)
+            await unclaimed(db, claim_keys(action, proof))
+            from ontopulse.curation.approval import validate_params
+
+            validate_params(action, params)
+            offer["checks"] = proof["checks"]
+            offer["token"] = encrypt_config(
+                {
+                    "issued": datetime.now(UTC).timestamp(),
+                    "actor": actor.get(),
+                    "action": str(action.id),
+                    "grant": str(grant.id) if grant else None,
+                    "version": version,
+                    "scope": scope,
+                    "question": question,
+                    "fingerprint": proof["fingerprint"],
+                    "params": sha256_json(params),
+                    "policy": sha256_json(action.policy_json),
+                }
+            )
+        except ValueError as exc:
+            offer["blocked"] = str(exc)
+        found.append(offer)
+    return found

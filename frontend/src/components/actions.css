@@ -1,0 +1,186 @@
+.platform-tabs,
+.action-buttons,
+.action-sent {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.platform-tabs {
+  padding: 0 24px;
+  border-bottom: 1px solid var(--border-hairline);
+  background: var(--bg-surface);
+  gap: 0 20px;
+}
+.platform-tabs button {
+  font: inherit;
+  font-size: 14px;
+  background: none;
+  border: 0;
+  cursor: pointer;
+  color: var(--ink-secondary);
+  padding: 12px 0;
+  border-bottom: 2px solid transparent;
+}
+.platform-tabs button[aria-current] {
+  color: var(--ink-primary);
+  font-weight: 600;
+  border-color: currentColor;
+}
+.action-page {
+  max-width: 1040px;
+  margin: 0 auto;
+}
+.action-page h2 {
+  margin: 28px 0 12px;
+}
+.action-page summary {
+  cursor: pointer;
+  font-size: 14px;
+  font-weight: 500;
+}
+.action-page details,
+.action-buttons,
+.action-sent {
+  margin: 14px 0;
+}
+.ticket {
+  padding: 20px 0;
+  border-top: 1px solid var(--border-strong);
+}
+.ticket h3,
+.action-page h1,
+.action-editor h2 {
+  margin: 0;
+}
+.ticket h3 {
+  font-size: 16px;
+}
+.ticket .ticket-meta,
+.ticket-history {
+  color: var(--ink-secondary);
+  font-size: 13px;
+}
+.ticket-total {
+  display: block;
+  font-size: 22px;
+  margin-top: 6px;
+}
+.ticket-state {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ink-secondary);
+}
+.ticket[data-state="approved"] .ticket-state,
+.ticket[data-state="pending"] .ticket-state {
+  color: var(--accent);
+}
+.ticket[data-state="succeeded"] .ticket-state {
+  color: #16703d;
+}
+.ticket[data-state="uncertain"] .ticket-state,
+.action-confirm [role="alert"] {
+  color: var(--sem-negative);
+}
+.ticket-history {
+  list-style: none;
+  margin: 12px 0;
+  padding: 0 0 0 12px;
+  border-left: 2px solid var(--border-strong);
+}
+.ticket-history li {
+  margin: 6px 0;
+}
+.ticket-history time {
+  margin-right: 12px;
+}
+.ticket-filter,
+.action-confirm input,
+.rule-panel input,
+.rule-panel select {
+  font: inherit;
+  padding: 8px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-strong);
+  min-width: 0;
+  width: 100%;
+  background: var(--bg-surface);
+  color: var(--ink-primary);
+}
+.ticket-filter {
+  margin: 4px 0 16px;
+  max-width: 420px;
+}
+.action-confirm {
+  background: var(--bg-canvas);
+  border-left: 3px solid var(--accent);
+  padding: 16px 20px;
+  margin: 16px 0;
+  font-size: 14px;
+}
+.action-confirm h3 {
+  margin: 0;
+}
+.action-confirm ul {
+  list-style: none;
+  padding: 0;
+}
+.action-confirm li {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin: 6px 0;
+}
+.action-confirm input {
+  margin-top: 6px;
+}
+.action-confirm .action-buttons {
+  margin-bottom: 0;
+}
+.operations .wide,
+.operations form h2 {
+  grid-column: 1/-1;
+}
+.operations form h2 {
+  margin: 12px 0 0;
+}
+.operations label,
+.operations fieldset {
+  min-width: 0;
+  font-size: 14px;
+}
+.operations fieldset {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(180px, 100%), 1fr));
+  gap: 12px;
+  align-items: end;
+  padding: 16px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+}
+.operations label input,
+.operations label select {
+  min-width: 0;
+}
+.operations code {
+  overflow-wrap: anywhere;
+}
+.rule-panel details {
+  border-top: 0;
+}
+.rule-panel summary {
+  font-size: 14px;
+}
+@media (max-width: 760px) {
+  .platform-tabs {
+    padding: 0 16px;
+    column-gap: 14px;
+  }
+  .platform-tabs button {
+    padding: 8px 0;
+    font-size: 13px;
+  }
+  .ticket-total {
+    font-size: 19px;
+  }
+}

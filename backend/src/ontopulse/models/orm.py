@@ -856,6 +856,7 @@ class OntologyAction(Base):
     description: Mapped[str] = mapped_column(Text, default="", nullable=False)
     # JSON Schema describing business-level parameters accepted by `op exec <action_name>`
     input_schema_json: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict, nullable=False)
+    policy_json: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
     # "api_endpoint" | "mcp_tool"
     binding_kind: Mapped[str] = mapped_column(String(32), default="api_endpoint", nullable=False)
     # e.g. {"method": "POST", "path": "/v1/contracts/{contract_id}/pause"} or {"tool_name": "pause_contract"}
@@ -987,6 +988,8 @@ class ActionRequest(Base):
         ForeignKey("namespaces.id", ondelete="CASCADE"), index=True
     )
     action_name: Mapped[str] = mapped_column(Text)
+    evidence: Mapped[str | None] = mapped_column(Text)
+    history: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, default=list)
     digest: Mapped[str] = mapped_column(Text, unique=True)
     payload: Mapped[str] = mapped_column(Text)
     actor: Mapped[str] = mapped_column(Text)
@@ -994,6 +997,16 @@ class ActionRequest(Base):
     state: Mapped[str] = mapped_column(Text, default="pending")
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class ActionClaim(Base):
+    """A once-only business key survives new requests and ontology restores."""
+
+    __tablename__ = "action_claims"
+    key: Mapped[str] = mapped_column(Text, primary_key=True)
+    request_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("action_requests.id", ondelete="CASCADE")
+    )
 
 
 class Alert(Base):

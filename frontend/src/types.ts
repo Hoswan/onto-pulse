@@ -62,7 +62,7 @@ export interface ChangesetSummary {
 export interface ChangesetItem {
   id: string;
   operation: string;
-  entity_kind: "class" | "relation" | "rule" | "metric" | "conflict" | "recipe";
+  entity_kind: "class" | "relation" | "rule" | "metric" | "conflict" | "recipe" | "action" | "retire_action" | "import";
   domain_tag: string;
   triage_bucket: "p0_conflict" | "p1_core" | "p2_batch";
   decision_status: "pending" | "approved" | "amended" | "rejected";

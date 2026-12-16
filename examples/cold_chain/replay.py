@@ -160,6 +160,9 @@ def main():
     save("feedback", feedback)
     final = save("final", api("/evaluations/runs", {}))
     assert final["passed_scenarios"] == final["total_scenarios"] == 6
+    from actions import payout
+
+    payout()
     drift()
     result = save("offline-catalog", api("/retrieve/ask", dict(question=QUERY)))
     assert result["incomplete"]

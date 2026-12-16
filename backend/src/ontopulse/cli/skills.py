@@ -30,8 +30,8 @@ Use the local `ontopulse` (alias `opulse`) CLI as the single governed source of 
    - Governed KPI: `ontopulse query metric <MetricName> --compact`
    - Natural-language fallback: `ontopulse query ask "<question>" --compact`
 4. **Execute governed business actions safely**:
-   - Always preview first: `ontopulse exec <ActionName> --<param> <value> --dry-run`
-   - Execute only after confirming intent: `ontopulse exec <ActionName> --<param> <value>`
+   - For a result-bound action, use the matching token from `query ask` only after the user requests submission. Never supply object IDs or amounts yourself. Run `ontopulse exec <ActionName> --decision-token <token> --dry-run`. For standalone actions, use `--<param> <value>` in place of the token.
+   - A dry run creates a pending request. Wait for separate approval in 我的待办. Only the requester may execute, after explicit confirmation: `ontopulse exec <ActionName> --request-id <id>`. If the outcome is uncertain, check the target system and never retry automatically.
 5. **Feed the organization's experience memory**:
    - When you solve a novel question or receive a human correction, record it:
      `ontopulse exec feedback --question "<question>" --signal positive|correction --note "<takeaway>"`

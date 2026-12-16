@@ -25,6 +25,19 @@ ONTOPULSE_REAL_CODEX=1 bash examples/cold_chain/replay.sh
 
 脚本使用随机端口和 `/tmp/op-case.*` 新建临时 PostgreSQL 集群、API 和本地模拟服务，不复用配置中的业务库。集群仅监听回环地址，实验期间使用 trust 认证，请在独占环境运行。脚本结束自动停止实验服务，保留终端所示临时目录。仅导出需要的 `results` 文件，勿公开原始日志、运行端配置、数据库或备份。完成核对后可清理本次目录。
 
+## 验证动作和审批
+
+默认回放通过 API 提交动作定义、发布第 7 版、验证独立 CLI 的 B 批申请，并并发执行两份批准过的重叠申请。实验中另行登记本地模拟财务系统，成功时只收到一次请求。`results/payout.json` 同时保留处理记录和模拟账本。
+
+若要逐步验证界面，先安装本机 Chrome 和 Node.js，从仓库根目录运行以下命令。浏览器模式通过本地编译产物与实际实验 API 走通配置、试算、发布、查询、双人审批、手机宽度执行和查阅回执，替代默认的并发执行步骤。两种模式均验证越权、拒绝、条件不满足、豁免变化、单票金额互换与重复执行。
+
+```bash
+(cd frontend && pnpm install --frozen-lockfile && pnpm build)
+lab_tools="$(mktemp -d)"
+npm install --prefix "$lab_tools" playwright@1.66.0
+NODE_PATH="$lab_tools/node_modules" ONTOPULSE_BROWSER=1 bash examples/cold_chain/replay.sh
+```
+
 ## 判定标准
 
 |运单|对账依据|结果|
@@ -52,6 +65,6 @@ ONTOPULSE_REAL_CODEX=1 bash examples/cold_chain/replay.sh
 |权限、MCP 客户端与上游协议|`auth.json`、`transports.json`、`upstream.json`|
 |历史定义恢复、重挖与反馈|`native-rollback.json`、`v6.json`、`feedback.json`|
 
-`replay.sh` 成功退出前还会通过 `pg_dump` 和 `pg_restore` 比较四张控制表的记录数，并在临时库回退、升级、执行 `alembic check`。比较行数只证明这次演练的基本恢复路径。固定样本断言针对这组数据，变化实验结束后先还原样本再做正式评测。实验为了重现首轮缺口关闭了 `ONTOPULSE_REQUIRE_BUSINESS_CHECKS`，严格模式另有 [生命周期测试](../../backend/tests/test_full_lifecycle.py)。
+`replay.sh` 成功退出前还会通过 `pg_dump` 和 `pg_restore` 比较六张控制表的记录数，并在临时库回退、升级、执行 `alembic check`。比较行数只证明这次演练的基本恢复路径。固定样本断言针对这组数据，变化实验结束后先还原样本再做正式评测。实验为了重现首轮缺口关闭了 `ONTOPULSE_REQUIRE_BUSINESS_CHECKS`，严格模式另有 [生命周期测试](../../backend/tests/test_full_lifecycle.py)。
 
 参见[验证结论](../../docs/validation-2026-12-12.md)和[项目接入指南](../../README.md)。

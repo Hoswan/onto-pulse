@@ -106,7 +106,7 @@ class OptionalAdminTokenMiddleware(BaseHTTPMiddleware):
                             else getattr(request.state, "grant_slug", "global"),
                             actor=request.state.actor,
                             operation=request.method + " " + path,
-                            detail={"objects": names},
+                            detail={"objects": names, **getattr(request.state, "action_log", {})},
                             status=status,
                         )
                     )
@@ -220,6 +220,12 @@ class OptionalAdminTokenMiddleware(BaseHTTPMiddleware):
                     if profile.role == "runtime"
                     else READ.fullmatch(route) or CONSUME.fullmatch(route)
                 )
+                if profile.role == "consumer" and route in (
+                    "GET action-requests",
+                    "POST exec/action",
+                ):
+                    # Restricted to the caller's inbox and explicitly delegated decision policies.
+                    allowed = True
                 if profile.role in ("steward", "data_engineer"):
                     allowed = allowed or re.fullmatch(
                         r"GET (sources|changesets(/[^/]+)?|evaluations/.*|ontologies(/.*)?|metrics|actions|experiences|runtimes|tasks(/events)?|mining/drift|action-requests|alerts)|POST (changesets/[^/]+/preview|evaluations/runs|exec/action)",
@@ -232,7 +238,7 @@ class OptionalAdminTokenMiddleware(BaseHTTPMiddleware):
                     )
                 if profile.role == "steward":
                     allowed = allowed or re.fullmatch(
-                        r"GET audit|(POST|PATCH|DELETE) (changesets/[^/]+/.*|ontologies/[^/]+/versions/.*|evaluations/.*|action-requests/.*)",
+                        r"GET (audit|action-history)|(POST|PATCH|DELETE) (changesets/[^/]+/.*|ontologies/[^/]+/versions/.*|evaluations/.*|action-requests/.*)",
                         route,
                     )
                 if request.query_params.get("include_groundings") is not None:

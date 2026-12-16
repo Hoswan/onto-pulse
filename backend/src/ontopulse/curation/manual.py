@@ -102,7 +102,10 @@ async def apply_manual(
 
     from ontopulse.api.governance import ActionCreate
 
-    body = ActionCreate.model_validate(p)
+    try:
+        body = ActionCreate.model_validate(p)
+    except ValueError as exc:
+        raise HTTPException(422, "动作策略或配置格式无效，请检查角色、映射和条件") from exc
     try:
         jsonschema.Draft202012Validator.check_schema(body.input_schema)
     except jsonschema.SchemaError as exc:
@@ -114,10 +117,12 @@ async def apply_manual(
         raise HTTPException(422, "请指定 MCP 工具名")
     if body.binding_kind == "api_endpoint" and (
         not str(binding.get("path", "")).startswith("/")
+        or str(binding["path"]).startswith("//")
         or str(binding.get("method", "POST")).upper()
         not in ("POST", "PUT", "DELETE", "PATCH", "GET")
     ):
         raise HTTPException(422, "请输入有效的接口路径与方法")
+    source = None
     if body.data_source_id:
         source = await db.get(DataSource, body.data_source_id)
         if (
@@ -140,12 +145,26 @@ async def apply_manual(
         )
         if not target:
             raise HTTPException(422, "业务对象不存在")
-    if await db.scalar(
-        select(OntologyAction.id).where(
+    existing = await db.scalar(
+        select(OntologyAction).where(
             OntologyAction.namespace_id == onto.namespace_id, OntologyAction.name == body.name
         )
-    ):
+    )
+    if body.replace_id:
+        if not existing or existing.id != body.replace_id or existing.ontology_id != onto.id:
+            raise HTTPException(409, "原动作已变化，请刷新后重新提交")
+    elif existing:
         raise HTTPException(409, "已存在同名动作")
+    from ontopulse.curation.action_policy import pin_policy
+
+    policy = await pin_policy(db, onto, body.policy, source.encrypted_config if source else None)
+    if body.policy.recipe:
+        required = set(body.input_schema.get("required", []))
+        if not required.issubset(body.policy.bindings):
+            raise HTTPException(422, "必须从推导结果映射所有必填字段")
+    if existing:
+        await db.delete(existing)
+        await db.flush()
     action = OntologyAction(
         namespace_id=onto.namespace_id,
         ontology_id=onto.id,
@@ -157,6 +176,7 @@ async def apply_manual(
         input_schema_json=body.input_schema,
         binding_kind=body.binding_kind,
         binding_spec_json=body.binding_spec,
+        policy_json=policy,
         requires_confirmation=True,
         status="published",
     )

@@ -192,6 +192,7 @@ PROGRESSIVE_MCP_TOOL_SPECS: list[dict[str, Any]] = [
                 "action_name": {"type": "string"},
                 "params": {"type": "object", "default": {}},
                 "request_id": {"type": "string"},
+                "decision_token": {"type": "string"},
                 "dry_run": {"type": "boolean", "default": False},
             },
             "required": ["action_name"],
@@ -294,6 +295,7 @@ async def dispatch_mcp_tool(
             action_name=str(arguments["action_name"]),
             params=arguments.get("params") or {},
             request_id=arguments.get("request_id"),
+            decision_token=arguments.get("decision_token"),
             dry_run=bool(arguments.get("dry_run", False)),
         )
     if tool_name == "onto_search":

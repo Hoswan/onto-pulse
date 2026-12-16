@@ -7,6 +7,8 @@ import {
   ChevronRight,
   Database,
   GitPullRequest,
+  Inbox,
+  Workflow,
   KeyRound,
   Layers,
   Network,
@@ -20,9 +22,11 @@ import {
   X,
 } from "lucide-react";
 import { DecisionDesk } from "./components/DecisionDesk";
-import { api, type Identity } from "./api";
+import { api, workspace, type Identity } from "./api";
 import { approve, askText } from "./components/dialog";
-import { Operations } from "./components/Operations";
+import { Alerts, PlatformAccess, ReleaseChecks } from "./components/Operations";
+import { ActionInbox } from "./components/ActionInbox";
+import { ActionDefinitions } from "./components/ActionDefinitions";
 import { AddSourceModal } from "./components/AddSourceModal";
 import type { GovernanceSection } from "./components/GovernanceCenter";
 
@@ -48,7 +52,11 @@ const GovernanceCenter = lazy(() =>
 );
 
 type ActiveView =
-  | "operations"
+  | "inbox"
+  | "actions"
+  | "access"
+  | "alerts"
+  | "audit"
   | "desk"
   | "live"
   | "review"
@@ -61,7 +69,11 @@ type ActiveView =
   | "settings";
 
 const VIEW_META: Record<ActiveView, { group: string; label: string }> = {
-  operations: { group: "业务", label: "动作与审计" },
+  inbox: { group: "业务", label: "我的待办" },
+  actions: { group: "本体建模", label: "业务动作" },
+  access: { group: "平台设置", label: "用户与权限" },
+  alerts: { group: "平台设置", label: "告警通知" },
+  audit: { group: "平台设置", label: "审计日志" },
   desk: { group: "业务", label: "决策台" },
   live: { group: "本体建模", label: "本体图谱" },
   review: { group: "本体建模", label: "变更评审" },
@@ -71,7 +83,7 @@ const VIEW_META: Record<ActiveView, { group: string; label: string }> = {
   playground: { group: "服务与消费", label: "检索验证" },
   serving: { group: "服务与消费", label: "Agent 接入" },
   eval: { group: "服务与消费", label: "质量评测" },
-  settings: { group: "平台", label: "平台设置" },
+  settings: { group: "平台设置", label: "助手与运行端" },
 };
 
 export function App() {
@@ -91,6 +103,34 @@ export function App() {
   const [identity, setIdentity] = useState<Identity>();
   const role = identity?.role;
   const admin = role === "admin";
+  const [todoCount, setTodoCount] = useState(0);
+  useEffect(() => {
+    setTodoCount(0);
+    if (!activeNs || !role || view === "inbox") return;
+    let alive = true;
+    const load = () =>
+      workspace<{ count: number }>(activeNs, "action-requests?count=true")
+        .then((r) => {
+          if (alive) setTodoCount(r.count);
+        })
+        .catch(() => {
+          if (alive) setTodoCount(0);
+        });
+    void load();
+    const timer = window.setInterval(() => {
+      if (!document.hidden) void load();
+    }, 30000);
+    return () => {
+      alive = false;
+      window.clearInterval(timer);
+    };
+  }, [activeNs, role, view]);
+  const platformViews: ActiveView[] = admin
+    ? ["access", "settings", "alerts", "audit"]
+    : role === "steward"
+      ? ["alerts", "audit"]
+      : ["alerts"];
+  const platform = platformViews.includes(view);
   const showWorkbench = !!role && role !== "consumer";
   useEffect(() => {
     api
@@ -377,6 +417,7 @@ export function App() {
           badge: ontologies.length > 0 ? String(ontologies.length) : undefined,
         },
         { key: "metrics", label: "指标口径", icon: BarChart3 },
+        { key: "actions", label: "业务动作", icon: Workflow },
         {
           key: "review",
           label: "变更评审",
@@ -414,8 +455,9 @@ export function App() {
         (item) =>
           admin ||
           item.key === "playground" ||
+          item.key === "actions" ||
           (role === "data_engineer" && item.key === "sources") ||
-          (role === "steward" && item.key === "review"),
+          (role === "steward" && ["review", "eval"].includes(item.key)),
       ),
     }))
     .filter((group) => group.items.length > 0);
@@ -424,7 +466,7 @@ export function App() {
     view === "ontologies" ||
     view === "metrics" ||
     view === "serving" ||
-    view === "eval" ||
+    (view === "eval" && admin) ||
     view === "settings";
 
   return (
@@ -557,14 +599,20 @@ export function App() {
             <Activity size={17} />
             {!sidebarCollapsed && "决策台"}
           </button>
-          {showWorkbench && (
+          {identity && activeNs && (
             <button
-              className={`sidebar-item ${view === "operations" ? "active" : ""}`}
-              title="动作与审计"
-              onClick={() => setView("operations")}
+              className={`sidebar-item ${view === "inbox" ? "active" : ""}`}
+              title="我的待办"
+              aria-label="我的待办"
+              onClick={() => setView("inbox")}
             >
-              <GitPullRequest size={16} />
-              {!sidebarCollapsed && "动作与审计"}
+              <Inbox size={17} />
+              {!sidebarCollapsed && (
+                <>
+                  <span className="sidebar-item-label">我的待办</span>
+                  {todoCount > 0 && <span className="sidebar-item-count">{todoCount}</span>}
+                </>
+              )}
             </button>
           )}
           {showWorkbench && (
@@ -641,17 +689,15 @@ export function App() {
               {!sidebarCollapsed && "退出登录"}
             </button>
           )}
-          {admin && (
+          {showWorkbench && (
             <button
               type="button"
-              className={`sidebar-item ${view === "settings" ? "active" : ""}`}
-              onClick={() => setView("settings")}
-              title={sidebarCollapsed ? VIEW_META.settings.label : undefined}
+              className={`sidebar-item ${platform ? "active" : ""}`}
+              onClick={() => setView(admin ? "settings" : role === "steward" ? "audit" : "alerts")}
+              title="平台设置"
             >
               <Settings size={16} />
-              {!sidebarCollapsed && (
-                <span className="sidebar-item-label">{VIEW_META.settings.label}</span>
-              )}
+              {!sidebarCollapsed && <span className="sidebar-item-label">平台设置</span>}
             </button>
           )}
         </div>
@@ -712,12 +758,47 @@ export function App() {
           </div>
         )}
 
-        {identity && activeNs && view === "operations" && (
-          <Operations
-            ns={activeNs}
+        {platform && showWorkbench && (
+          <nav className="platform-tabs" aria-label="平台设置">
+            {platformViews.map((v) => (
+              <button key={v} aria-current={view === v ? "page" : undefined} onClick={() => setView(v)}>
+                {VIEW_META[v].label}
+              </button>
+            ))}
+          </nav>
+        )}
+        {identity && activeNs && view === "inbox" && (
+          <ActionInbox key={activeNs} ns={activeNs} onCount={setTodoCount} />
+        )}
+        {platform && activeNs && view === "audit" && (
+          <ActionInbox key={"audit:" + activeNs} ns={activeNs} audit />
+        )}
+        {platform && activeNs && view === "alerts" && <Alerts key={activeNs} ns={activeNs} />}
+        {admin && activeNs && view === "access" && <PlatformAccess key={activeNs} ns={activeNs} />}
+        {role === "steward" && activeNs && view === "eval" && (
+          <main className="desk">
+            <div className="desk-inner">
+              <h1>质量评测</h1>
+              <ReleaseChecks key={activeNs} ns={activeNs} refresh={() => loadWorkspace(activeNs)} />
+              <h2>最近评测</h2>
+              {evalRuns.slice(0, 10).map((r) => (
+                <p key={r.id}>
+                  {r.passed_scenarios} / {r.total_scenarios} 项通过
+                </p>
+              ))}
+            </div>
+          </main>
+        )}
+        {showWorkbench && activeNs && view === "actions" && (
+          <ActionDefinitions
             key={activeNs}
-            identity={identity}
+            ns={activeNs}
+            admin={admin}
+            adminOrBuilder={admin || role === "data_engineer"}
+            sources={sources}
+            ontologies={ontologies}
             refresh={() => loadWorkspace(activeNs)}
+            inbox={() => setView("inbox")}
           />
         )}
         {identity && view === "desk" && loadedSpace === activeNs && (
@@ -737,6 +818,7 @@ export function App() {
             demo={handleBootstrapDemo}
             add={() => (activeNs ? setShowAddSource(true) : void handleCreateNamespace())}
             settings={() => setView("settings")}
+            inbox={() => setView("inbox")}
             review={async (id) => {
               setActiveCsId(id);
               await refreshChangeset(id);
@@ -766,6 +848,7 @@ export function App() {
           {/* View 1: 变更评审 (Guided Decision-First Review Workbench) */}
           {view === "review" && (
             <ReviewWorkbench
+              sources={sources}
               activeNs={activeNs}
               changesets={changesets}
               activeCsId={activeCsId}
@@ -902,7 +985,10 @@ export function App() {
                                   <option value="0">仅手动</option>
                                 </select>
                               </td>
-                              <td className="tabular" style={{ fontSize: 12, color: "var(--ink-secondary)" }}>
+                              <td
+                                className="tabular"
+                                style={{ fontSize: 12, color: "var(--ink-secondary)" }}
+                              >
                                 {!s.last_synced_at ? (
                                   <span style={{ color: "var(--ink-muted)" }}>未扫描</span>
                                 ) : hasChg ? (

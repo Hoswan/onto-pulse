@@ -169,6 +169,8 @@ async def api_query_object(
 
 
 class ActionExecRequest(BaseModel):
+    decision_token: str | None = None
+    note: str = Field(default="", max_length=500)
     request_id: str | None = None
     action_name: str = Field(..., min_length=1)
     params: dict[str, Any] = Field(default_factory=dict)
@@ -177,6 +179,7 @@ class ActionExecRequest(BaseModel):
 
 @router.post("/api/v1/namespaces/{slug}/exec/action")
 async def api_exec_action(
+    request: Request,
     slug: str,
     body: ActionExecRequest,
     x_grant_key: str | None = Header(default=None),
@@ -186,14 +189,22 @@ async def api_exec_action(
     """Execute a governed OntologyAction transparently over REST API or External MCP."""
     ns = await get_namespace_or_404(session, slug)
     await _resolve_optional_grant(session, ns.id, _extract_grant_header(x_grant_key, authorization))
-    return await execute_ontology_action(
+    result = await execute_ontology_action(
         session,
         ns.id,
         action_name=body.action_name,
         params=body.params,
         dry_run=body.dry_run,
         request_id=body.request_id,
+        decision_token=body.decision_token,
+        note=body.note,
     )
+    request.state.action_log = {
+        "stage": "submit" if body.dry_run else "execute",
+        "outcome": result.get("state") or ("pending" if result["ok"] else "blocked"),
+        "request_id": result.get("request_id") or (body.request_id or "")[:36],
+    }
+    return result
 
 
 @router.post("/api/v1/namespaces/{slug}/retrieve/search")

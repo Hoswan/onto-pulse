@@ -78,6 +78,8 @@ async def restore(session: AsyncSession, onto: Ontology, version: int) -> None:
         raise HTTPException(409, "目标版本不可用")
     payload = dict(rev.payload)
     payload.setdefault("ontology_actions", [])
+    for action in payload["ontology_actions"]:
+        action.setdefault("policy_json", {})
     for row in payload["execution_recipes"] + payload["governed_metrics"]:
         row.setdefault("parameters", {})
     for row in payload["grounding_links"]:

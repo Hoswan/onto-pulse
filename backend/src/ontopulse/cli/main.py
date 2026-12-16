@@ -155,6 +155,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_exec = sub.add_parser(
         "exec", help="Execute a governed business action or submit experience feedback"
     )
+    p_exec.add_argument("--decision-token", help="Decision from query ask, for a governed dry run")
     p_exec.add_argument("--request-id", help="Approved dry-run request ID")
     p_exec.add_argument("action", help="Published action name, or `feedback`")
     p_exec.add_argument(
@@ -427,7 +428,8 @@ def main(argv: list[str] | None = None) -> int:
                 res = {
                     k: v
                     for k, v in res.items()
-                    if k in ("answer", "data", "citations", "latency_ms", "ok", "incomplete")
+                    if k
+                    in ("answer", "data", "citations", "latency_ms", "ok", "incomplete", "actions")
                 }
             _emit(res, as_json=args.as_json, compact=args.compact, fields=args.fields)
             return 1 if res.get("incomplete") or res.get("ok") is False else 0
@@ -478,10 +480,11 @@ def main(argv: list[str] | None = None) -> int:
                 "params": extra_kv,
                 "dry_run": args.dry_run,
                 "request_id": args.request_id,
+                "decision_token": args.decision_token,
             },
         )
         _emit(res, as_json=args.as_json, compact=args.compact)
-        return 0
+        return 0 if res.get("ok") else 1
 
     if args.cmd == "source":
         if args.src_cmd == "list":

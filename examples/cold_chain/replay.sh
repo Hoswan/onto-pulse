@@ -57,7 +57,7 @@ python upstream.py
 pg_dump --format=custom -f "$R/backup" oplab
 createdb recovered
 pg_restore -e -d recovered "$R/backup"
-for table in ontology_revisions execution_recipes eval_runs changesets; do
+for table in ontology_revisions execution_recipes eval_runs changesets action_requests action_claims; do
   test "$(psql -XAt -d oplab -c "SELECT count(*) FROM $table")" = "$(psql -XAt -d recovered -c "SELECT count(*) FROM $table")"
 done
 echo "Backup restored"

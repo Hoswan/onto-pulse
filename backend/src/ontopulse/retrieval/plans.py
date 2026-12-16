@@ -282,16 +282,21 @@ async def answer_plan(
         if len(row["ids"]) > 30:
             summary += " 等，完整清单见结果"
     steps = result.get("steps_executed", [])
+    from ontopulse.curation.action_policy import offers
+
+    version = (
+        await session.scalar(select(Ontology.version).where(Ontology.id == rec.ontology_id))
+        if rec.ontology_id
+        else None
+    )
+    actions = await offers(session, rec, result, question, params or {}, grant, version)
     return {
         "ok": ok,
         "incomplete": not ok,
         "tier": "tier2_recipe",
         "resolution": "recipe_hit",
-        "ontology_version": await session.scalar(
-            select(Ontology.version).where(Ontology.id == rec.ontology_id)
-        )
-        if rec.ontology_id
-        else None,
+        "ontology_version": version,
+        **({"actions": actions} if actions else {}),
         "fast_path": True,
         "execution_mode": "recipe",
         "recipe": {

@@ -1,3 +1,4 @@
+import { ReleaseChecks } from "./Operations";
 import { useCallback, useEffect, useState } from "react";
 import {
   CheckCircle2,
@@ -1365,6 +1366,8 @@ export function GovernanceCenter({
                   </button>
                 </div>
               </div>
+
+              <ReleaseChecks ns={namespaceSlug} refresh={loadGovernance}/>
 
               {/* Card 1: Eval Scenario Suite */}
               <div className="card">

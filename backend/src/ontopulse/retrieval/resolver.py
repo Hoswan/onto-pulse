@@ -400,7 +400,11 @@ async def show_schema_entity(
             "display_name": action.display_name or action.name,
             "description": action.description,
             "input_schema": action.input_schema_json,
-            "requires_confirmation": action.requires_confirmation,
+            "requires_confirmation": True,
+            "decision_recipe": action.policy_json.get("policy", {}).get("recipe"),
+            "submission_checks": [
+                c["label"] for c in action.policy_json.get("policy", {}).get("conditions", [])
+            ],
         }
 
     return {
@@ -774,58 +778,75 @@ async def execute_ontology_action(
     params: dict[str, Any] | None = None,
     dry_run: bool = False,
     request_id: str | None = None,
+    decision_token: str | None = None,
+    note: str = "",
 ) -> dict[str, Any]:
-    """Validate and execute a governed OntologyAction transparently over REST API or External MCP."""
-    t0 = time.monotonic()
-    params = dict(params or {})
+    """Revalidate and commit the reservation before making a single external call."""
+    from ontopulse.curation.action_policy import policy_for
+    from ontopulse.curation.approval import current_action, event, reserve, submit
 
-    action = await session.scalar(
-        select(OntologyAction).where(
-            OntologyAction.namespace_id == namespace_id,
-            OntologyAction.name == action_name,
-            OntologyAction.status == LifecycleStatus.PUBLISHED,
-        )
-    )
-    if action is None:
-        return {"ok": False, "error": f"未找到已发布的业务动作：{action_name}"}
-
-    schema = action.input_schema_json or {}
-    required_params = list(schema.get("required") or [])
-    missing = [p for p in required_params if p not in params or params[p] in (None, "")]
-    if missing:
-        return {
-            "ok": False,
-            "action_name": action.name,
-            "error": f"缺少必填业务参数：{', '.join(missing)}",
-            "input_schema": schema,
-        }
-
-    from ontopulse.curation.approval import authorize_action
-
-    if not request_id and not dry_run:
-        return {"ok": False, "error": "需要已审批的预演编号"}
     try:
-        uid = await authorize_action(session, action, params, request_id, dry_run)
+        action = await current_action(session, namespace_id, action_name)
+        if dry_run:
+            if request_id:
+                raise ValueError("预演时不能指定已有申请编号")
+            row, validated = await submit(session, action, dict(params or {}), decision_token, note)
+            return {
+                "ok": True,
+                "dry_run": True,
+                "request_id": str(row.id),
+                "action_name": action.name,
+                "display_name": action.display_name,
+                "validated_params": validated,
+                "expires_at": row.expires_at.isoformat(),
+                "requires_confirmation": True,
+                "summary": "已核对参数，等待另一位负责人审批",
+            }
+        if not request_id or decision_token:
+            raise ValueError("需要已审批的申请编号")
+        src = (
+            await session.get(DataSource, action.data_source_id) if action.data_source_id else None
+        )
+        if not src or src.namespace_id != namespace_id:
+            raise ValueError("动作来源已失效")
+        row, validated = await reserve(session, action, uuid.UUID(request_id), dict(params or {}))
     except ValueError as exc:
         return {"ok": False, "error": str(exc)}
-    if dry_run:
-        return {
-            "request_id": uid,
-            "ok": True,
-            "dry_run": True,
-            "action_name": action.name,
-            "display_name": action.display_name or action.name,
-            "validated_params": params,
-            "requires_confirmation": action.requires_confirmation,
-            "summary": f"[预演] 参数校验通过，将执行动作「{action.display_name or action.name}」",
-        }
 
-    if action.data_source_id is None:
-        return {"ok": False, "action_name": action.name, "error": "该动作未绑定下游数据源"}
-    src = await session.get(DataSource, action.data_source_id)
-    if src is None:
-        return {"ok": False, "action_name": action.name, "error": "动作绑定的数据源不存在"}
+    receipt = ""
+    try:
+        response = await _dispatch(action, src, validated, str(row.id))
+        result = response.get("result")
+        field = policy_for(action).receipt_field
+        if field and isinstance(result, dict) and type(result.get(field)) in (int, str):
+            receipt = str(result[field])[:160].strip()
+        confirmed = (
+            response["ok"]
+            and (not field or bool(receipt))
+            and not (isinstance(result, dict) and result.get("ok") is False)
+        )
+    except Exception:
+        confirmed = False
+    event(
+        row,
+        "succeeded" if confirmed else "uncertain",
+        receipt if confirmed else "未取得成功回执，请核对目标系统，勿重复提交",
+    )
+    await session.commit()
+    return {
+        "ok": bool(confirmed),
+        "request_id": str(row.id),
+        "action_name": action.name,
+        "state": row.state,
+        "receipt": receipt if confirmed else "",
+        "summary": "目标系统已确认" if confirmed else row.history[-1]["note"],
+    }
 
+
+async def _dispatch(
+    action: OntologyAction, src: DataSource, params: dict[str, Any], request_id: str
+) -> dict[str, Any]:
+    t0 = time.monotonic()
     connector = build_connector(
         src.kind, decrypt_config(src.encrypted_config), src.scope_filter_json
     )
@@ -866,7 +887,12 @@ async def execute_ontology_action(
             probe_res = await asyncio.to_thread(
                 connector.probe,
                 "call_request",
-                {"method": method, "path": resolved_path, "json_body": body_params},
+                {
+                    "method": method,
+                    "path": resolved_path,
+                    "json_body": body_params,
+                    "idempotency_key": request_id,
+                },
             )
         return {
             "ok": probe_res.ok,

@@ -27,6 +27,7 @@ from ontopulse.models.orm import (
     GroundingLink,
     Namespace,
     Ontology,
+    OntologyAction,
     OntologyClass,
     OntologyProperty,
     OntologyRelation,
@@ -601,6 +602,18 @@ async def publish_changeset(
             [s for s in report["samples"] if s["name"] not in dynamic],
             [tuple(row) for row in reviewed],
         ]
+        # Bind approval to the exact recipe and destination exercised during preview.
+        if any(row.payload_json.get("binding_kind") for row in reviewed):
+            data.append(
+                [
+                    (a.name, a.policy_json)
+                    for a in await session.scalars(
+                        select(OntologyAction)
+                        .where(OntologyAction.ontology_id == onto.id)
+                        .order_by(OntologyAction.name)
+                    )
+                ]
+            )
         report["digest"] = hashlib.sha256(
             json.dumps(data, sort_keys=True, default=str).encode()
         ).hexdigest()

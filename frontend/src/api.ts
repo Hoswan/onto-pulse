@@ -59,6 +59,8 @@ async function req<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export const api = {
+  retireAction: (slug: string, id: string) =>
+    req(`/namespaces/${slug}/actions/${id}`, { method: "DELETE" }),
   options: () => req<{ oidc: boolean }>("/session/options"),
   identity: () => req<Identity>("/session"),
   login: (key: string) =>

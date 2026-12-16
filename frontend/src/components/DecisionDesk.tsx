@@ -1,3 +1,5 @@
+import { ActionReview } from "./ActionDefinitions";
+import { DecisionAction, type Offer } from "./ActionInbox";
 import { useEffect, useState } from "react";
 import { ArrowRight, Check, History, Search, ShieldCheck } from "lucide-react";
 import { ResultTable } from "./ResultTable";
@@ -27,8 +29,10 @@ interface Props {
   add: () => void;
   review: (id: string) => Promise<void>;
   settings: () => void;
+  inbox: () => void;
 }
 type Answer = {
+  actions?: Offer[];
   has_more?: boolean;
   unit?: string;
   scope?: Record<string, unknown>;
@@ -142,6 +146,7 @@ export function DecisionDesk({
   add,
   review,
   settings,
+  inbox,
 }: Props) {
   const reader = role === "consumer";
   const canApprove = role === "admin" || role === "steward";
@@ -493,6 +498,23 @@ export function DecisionDesk({
                   </p>
                 )}
                 {trusted && answer.recipe?.summary && <p>{plain(answer.recipe.summary)}</p>}
+                {trusted &&
+                  answer.actions?.map((offer) => (
+                    <DecisionAction
+                      key={offer.name}
+                      ns={ns}
+                      offer={offer}
+                      summary={
+                        amount(answer.data?.[0].amount) +
+                        " " +
+                        (answer.unit || "") +
+                        " · " +
+                        String(answer.data?.[0].count) +
+                        " 项"
+                      }
+                      inbox={inbox}
+                    />
+                  ))}
                 {trusted && scalar == null && !!answer.data?.length && (
                   <ResultTable
                     lineage={(row) => evidenceFor(answer, row)}
@@ -692,6 +714,11 @@ export function DecisionDesk({
                   <p>
                     {plain(change.summary_json.summary) || "先试算变更对业务结果的影响，线上数据保持原样。"}
                   </p>
+                  {detail?.items
+                    .filter((i) => i.entity_kind === "action")
+                    .map((i) => (
+                      <ActionReview key={i.id} payload={i.payload_json} sources={sources} />
+                    ))}
                   {decisions.map((i) => (
                     <div className="desk-decision" key={i.id}>
                       <strong>{plain(i.payload_json.title || i.payload_json.name)}</strong>

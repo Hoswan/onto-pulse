@@ -249,10 +249,13 @@ class RestApiConnector(BaseConnector):
                         summary="GET 请求已完成",
                         source_anchor=f"api_get:{target_url}",
                     )
+                headers = self._headers()
+                if params.get("idempotency_key"):
+                    headers["Idempotency-Key"] = str(params["idempotency_key"])
                 resp = client.request(
                     method,
                     target_url,
-                    headers=self._headers(),
+                    headers=headers,
                     params=query_params or None,
                     json=json_body,
                 )

@@ -1,3 +1,4 @@
+import { ActionReview } from "./ActionDefinitions";
 import { Fragment, useMemo, useState } from "react";
 import {
   AlertTriangle,
@@ -18,12 +19,13 @@ import {
   SkipForward,
   XCircle,
 } from "lucide-react";
-import type { ChangesetDetail, ChangesetItem, ChangesetSummary } from "../types";
+import type { ChangesetDetail, ChangesetItem, ChangesetSummary, DataSource } from "../types";
 import { CopilotPanel } from "./CopilotPanel";
 import { OntologyGraphCanvas } from "./OntologyGraphCanvas";
 
 interface Props {
   activeNs: string;
+  sources: DataSource[];
   changesets: ChangesetSummary[];
   activeCsId: string;
   csDetail: ChangesetDetail | null;
@@ -43,6 +45,9 @@ const KIND_META: Record<
   ChangesetItem["entity_kind"],
   { label: string; actionLabel: string; icon: typeof Boxes }
 > = {
+  action: { label: "业务动作", actionLabel: "复核规则与权限", icon: ListChecks },
+  retire_action: { label: "停用动作", actionLabel: "复核停用影响", icon: ShieldAlert },
+  import: { label: "导入本体", actionLabel: "复核导入内容", icon: Database },
   recipe: { label: "计算方案", actionLabel: "复核计算步骤", icon: BarChart3 },
   conflict: { label: "跨源冲突", actionLabel: "冲突需裁决", icon: AlertTriangle },
   class: { label: "本体类", actionLabel: "新增本体类", icon: Boxes },
@@ -138,11 +143,14 @@ function defaultConfirmPrompt(item: ChangesetItem): string {
   if (item.entity_kind === "relation") {
     return "请确认两个实体之间的关联方向、基数与关联字段是否正确。";
   }
+  if (item.entity_kind === "action") return "请核对目标系统、参数、申请和审批权限。发布定义不会发起执行。";
+  if (item.entity_kind === "retire_action") return "停用后将无法提交或执行该动作，已执行的操作不会撤销。";
   return "请确认该条业务规则是否应作为默认查询约束生效。";
 }
 
 export function ReviewWorkbench({
   activeNs,
+  sources,
   changesets,
   activeCsId,
   csDetail,
@@ -538,6 +546,9 @@ export function ReviewWorkbench({
                 </div>
 
                 {/* 3. Concrete Proposal Payload Preview (What You Are Actually Approving) */}
+                {selectedItem.entity_kind === "action" && (
+                  <ActionReview payload={selectedItem.payload_json} sources={sources} />
+                )}
                 {selectedItem.entity_kind === "class" && (
                   <div className="decision-section">
                     <div className="decision-sec-title">变更内容 · 本体属性与字段映射</div>
