@@ -547,29 +547,33 @@ export function App() {
           ) : (
             <>
               {namespaces.length > 0 && (
-                <select
-                  className="ns-select"
-                  aria-label="切换工作空间"
-                  value={activeNs}
-                  onChange={(e) => {
-                    setStatusBanner("");
-                    setSources([]);
-                    setChangesets([]);
-                    setCsDetail(null);
-                    setActiveCsId("");
-                    setOntologies([]);
-                    setEvalRuns([]);
-                    setLoadedSpace("");
-                    setActiveNs(e.target.value);
-                    setView("desk");
-                  }}
-                >
-                  {namespaces.map((ns) => (
-                    <option key={ns.id} value={ns.slug}>
-                      {ns.name} · {ns.slug}
-                    </option>
-                  ))}
-                </select>
+                <div className="workspace-picker">
+                  <select
+                    className="ns-select"
+                    aria-label="切换工作空间"
+                    title={activeNsObj ? `${activeNsObj.name} · ${activeNsObj.slug}` : undefined}
+                    value={activeNs}
+                    onChange={(e) => {
+                      setStatusBanner("");
+                      setSources([]);
+                      setChangesets([]);
+                      setCsDetail(null);
+                      setActiveCsId("");
+                      setOntologies([]);
+                      setEvalRuns([]);
+                      setLoadedSpace("");
+                      setActiveNs(e.target.value);
+                      setView("desk");
+                    }}
+                  >
+                    {namespaces.map((ns) => (
+                      <option key={ns.id} value={ns.slug}>
+                        {ns.name} · {ns.slug}
+                      </option>
+                    ))}
+                  </select>
+                  <ChevronDown size={16} aria-hidden="true" />
+                </div>
               )}
               <button
                 className="btn btn-ghost btn-icon"

@@ -175,6 +175,26 @@ textarea:focus-visible {
   padding: 10px 8px 6px;
 }
 
+.workspace-picker {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+}
+
+.workspace-picker .ns-select {
+  appearance: none;
+  padding-inline-end: 32px;
+}
+
+.workspace-picker > svg {
+  position: absolute;
+  inset-inline-end: 8px;
+  color: var(--ink-secondary);
+  pointer-events: none;
+}
+
 .ns-select {
   height: 32px;
   width: 100%;
