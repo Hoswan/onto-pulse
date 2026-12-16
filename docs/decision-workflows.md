@@ -22,7 +22,7 @@
 
 企业登录使用授权码、PKCE 和验证过的 ID Token。配置 `ONTOPULSE_OIDC_ISSUER`、`ONTOPULSE_OIDC_CLIENT_ID`、`ONTOPULSE_OIDC_CLIENT_SECRET`、`ONTOPULSE_OIDC_REDIRECT_URI`，回调路径为 `/api/v1/session/callback`。`ONTOPULSE_OIDC_GRANTS` 是以用户 sub 为键、已启用工作空间授权 UUID 为值的 JSON 对象。每个 sub 目前映射一份授权。撤销授权后会话失效。「平台设置 → 审计日志」展示最近 250 条记录，审计存于控制库。记录使用共享管理密钥的操作时身份统一为 admin。
 
-在「本体工作台 → 业务动作」配置规则，发布后从决策台的查询结果发起申请。另一个授权身份在「我的待办」批准后，由原申请人确认执行。详见[动作权限、规则和异常处理](decision-actions.md)。
+在「本体工作台 → 业务动作」配置规则，发布后从决策台的查询结果发起申请。默认由另一位授权人在「我的待办」审批，原申请人确认执行。也可按金额配置低风险自动批准和两级审批。申请时显式授权自动续办后，Worker 会在批准后复核并执行一次。详见[动作权限、规则和异常处理](decision-actions.md)。
 
 ## 方案和检查
 
@@ -61,3 +61,17 @@
 SAP OData v4 通过 OpenAPI 描述接入，按 value 和同路径 @odata.nextLink 分页。通用 REST 与 MCP 可在接入页的高级选项填 `{"pagination":{"items":"items","next":"next_token","param":"cursor","max_pages":50}}`。双向 TLS 使用服务端可读的 ca_cert、client_cert、client_key。oauth2 对象支持 token_url、client_id、client_secret、scope，通过客户端凭据按请求取令牌。只读 GET 对限流和部分 5xx 做有界重试。MCP 工具调用与写动作不自动重试。
 
 worker 读取 `ONTOPULSE_ALERT_CHANNELS` 的 JSON 数组。机器人元素含 kind 和 url，kind 可选 feishu、wecom、dingtalk、slack。邮件使用 kind=email 以及 host、port、from、to、username、password，端口使用字符串，默认 465。未配置时只保留站内告警。当前所有渠道接收实例级告警，配置前确认接收者有权查看全部工作空间的对象名称。失败后退避重试，最多 6 次，多渠道部分失败时可能重复送达。
+
+## 部署、发布与升级
+
+1. 生产部署设置 `ONTOPULSE_ENV=production`、独立随机的 `ONTOPULSE_ADMIN_TOKEN` 和 `ONTOPULSE_SECRET_KEY`（至少 32 字符）。API、Worker 和 stdio 进程需要一致的解密配置。使用 HTTPS、专用源账号和隔离的存储目录。更多边界见[安全说明](../SECURITY.md)。
+2. 需要减少样本和正文留存时，将数据源范围设置为 `scope_filter.profile_values="none"`，并关闭 `index_content`。同时检查上传文件、Git 检出、查询中间结果、评测预览、日志与外部模型收到的内容。
+3. 试点建议启用 `ONTOPULSE_REQUIRE_BUSINESS_CHECKS=true`。默认关闭时，缺少精确业务检查会显示提示，仍可发布。开启后要求有效的业务检查，发布时还会核对本次变更的指标和方案是否有对应检查。把线上结果保存为固定检查前，先用独立报表核对。
+4. 生产模式的发布 API 要求先对同一变更调用 `/preview`。试算覆盖所有未拒绝项，发布时提交返回的 `digest` 和 `approve_all_pending=true`。未裁决分歧、旧基线、试算摘要变化或检查失败会阻止发布。恢复版本会重新执行当前检查并发布一个新版本，只恢复定义，不能撤销外部写入。
+5. 升级前先处理未完成的动作申请，备份控制库、加密密钥和上传目录。停用旧版本进程后，在 `backend` 目录执行 `uv run alembic upgrade head`，同步更新 API、Worker、控制台和客户端。Docker Compose 中 API 启动时会自动迁移。
+
+| 迁移 | 影响 |
+| --- | --- |
+| `e36d874c9951` | 引入会话、审计、行过滤、审批和告警表。旧草案缺少基线时需重新生成，历史版本无法从迁移前的数据倒推 |
+| `8dff52435895` | 增加动作策略、证据和防重记录，旧版未执行的审批需重新申请 |
+| `b34cb4ea831e` | 增加续办授权和 MCP 动作开关，原有脚本需显式使用 `--submit` 申请。详见[动作升级说明](decision-actions.md#上线与升级) |
