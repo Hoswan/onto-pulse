@@ -26,7 +26,7 @@ ontopulse --profile demo resolve "有效GMV是多少？" --compact
 ontopulse --profile demo query ask "有效GMV是多少？" --trace
 ```
 
-如果服务已启用认证，在「本体工作台 → Agent 接入」签发消费凭据。改用下面的命令保存配置，按提示输入密钥。配置写入当前用户的 `~/.ontopulse/profiles/demo/config.json`。不要共享该文件。
+如果服务已启用认证，在侧栏「Agent 接入」签发消费凭据。改用下面的命令保存配置，按提示输入密钥。配置写入当前用户的 `~/.ontopulse/profiles/demo/config.json`。不要共享该文件。
 
 ```bash
 ontopulse --profile demo setup --url http://localhost:8000 --workspace oms-demo --key-stdin

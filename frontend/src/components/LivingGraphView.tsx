@@ -258,6 +258,7 @@ interface Props {
   namespaceSlug: string;
   onJumpToReview: (changesetId?: string | null) => void;
   onJumpToSources: () => void;
+  onJumpToMining: () => void;
   onJumpToPlayground: () => void;
   onBanner: (msg: string) => void;
 }
@@ -266,22 +267,35 @@ export function LivingGraphView({
   namespaceSlug,
   onJumpToReview,
   onJumpToSources,
+  onJumpToMining,
   onJumpToPlayground,
   onBanner,
 }: Props) {
+  const [portrait, setPortrait] = useState(() => window.matchMedia("(max-width: 600px)").matches);
+  useEffect(() => {
+    const media = window.matchMedia("(max-width: 600px)");
+    const update = () => setPortrait(media.matches);
+    media.addEventListener("change", update);
+    return () => media.removeEventListener("change", update);
+  }, []);
+  // Keep measured sizes when a refresh or hover recreates the controlled nodes.
+  // React Flow otherwise hides unchanged nodes waiting for a resize that may never fire.
+  const [measured, setMeasured] = useState(() => new Map<string, Node["measured"]>());
   const [graph, setGraph] = useState<LivingGraphResponse | null>(null);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [showBuiltin, setShowBuiltin] = useState(false);
   const [pulsing, setPulsing] = useState(false);
   const [filter, setFilter] = useState<GraphFilter>("all");
   const [ontologyScope, setOntologyScope] = useState<string>("__default__");
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [hoveredNodeId, setHoveredNodeId] = useState<string | null>(null);
 
-  const loadGraph = useCallback(async () => {
+  const loadGraph = useCallback(async (signal?: AbortSignal) => {
     if (!namespaceSlug) return;
     setLoading(true);
     try {
-      const data = await api.getLivingGraph(namespaceSlug);
+      const data = await api.getLivingGraph(namespaceSlug, signal);
+      if (signal?.aborted) return;
       setGraph(data);
       const defaultOnto = data.ontologies[0]?.slug ?? "__all__";
       setOntologyScope((prev) => {
@@ -299,15 +313,17 @@ export function LivingGraphView({
         return data.metrics[0]?.id || data.classes[0]?.id || null;
       });
     } catch (e) {
-      onBanner(`图谱加载失败：${String(e)}`);
+      if (!signal?.aborted) onBanner(`图谱加载失败：${String(e)}`);
     } finally {
-      setLoading(false);
+      if (!signal?.aborted) setLoading(false);
     }
   }, [namespaceSlug, onBanner]);
 
   useEffect(() => {
+    const controller = new AbortController();
     setOntologyScope("__default__");
-    void loadGraph();
+    void loadGraph(controller.signal);
+    return () => controller.abort();
   }, [loadGraph]);
 
   const handlePulse = async () => {
@@ -380,7 +396,7 @@ export function LivingGraphView({
       kind: e.kind,
     }));
 
-    const { positions, edgeRoutes } = layoutOntologyGraph(nodeSpecs, edgeSpecs);
+    const { positions, edgeRoutes } = layoutOntologyGraph(nodeSpecs, edgeSpecs, portrait ? "TB" : "LR");
 
     const focusId = hoveredNodeId || (visibleIdSet.has(selectedNodeId || "") ? selectedNodeId : null);
     const isDense = visibleEdges.length > 6;
@@ -397,6 +413,7 @@ export function LivingGraphView({
       ...scopedClasses.map((cls) => ({
         id: cls.id,
         type: "livingClass",
+        measured: measured.get(cls.id) ?? {},
         position: positions.get(cls.id) ?? { x: 40, y: 40 },
         data: {
           node: cls,
@@ -407,6 +424,7 @@ export function LivingGraphView({
       ...scopedMetrics.map((met) => ({
         id: met.id,
         type: "livingMetric",
+        measured: measured.get(met.id) ?? {},
         position: positions.get(met.id) ?? { x: 40, y: 40 },
         data: {
           node: met,
@@ -473,9 +491,9 @@ export function LivingGraphView({
       };
     });
 
-    const key = `${namespaceSlug}-${activeScopeSlug}-${filter}-${scopedClasses.length}-${scopedMetrics.length}-${visibleEdges.length}`;
+    const key = `${portrait}-${namespaceSlug}-${activeScopeSlug}-${filter}-${scopedClasses.length}-${scopedMetrics.length}-${visibleEdges.length}`;
     return { nodes: rfNodes, edges: rfEdges, layoutKey: key };
-  }, [graph, activeScopeSlug, filter, selectedNodeId, hoveredNodeId, namespaceSlug]);
+  }, [graph, activeScopeSlug, filter, selectedNodeId, hoveredNodeId, namespaceSlug, portrait, measured]);
 
   const selectedClass = useMemo(
     () => graph?.classes.find((c) => c.id === selectedNodeId) || null,
@@ -497,23 +515,32 @@ export function LivingGraphView({
 
   const isEmpty = !graph || (graph.classes.length === 0 && graph.metrics.length === 0);
 
-  if (isEmpty) {
+  const builtinOnly = graph && !graph.metrics.length && graph.ontologies.length > 0 &&
+    graph.ontologies.every((ontology) => ontology.kind === "builtin");
+
+  if (isEmpty || (builtinOnly && !showBuiltin)) {
     return (
       <div className="empty-state">
         <div className="empty-icon">
           <Boxes size={22} strokeWidth={1.5} />
         </div>
-        <h2>当前空间尚未发布本体图谱</h2>
+        <h2>当前空间尚未发布业务本体</h2>
         <p>
-          图谱将展示已发布的本体类、自动挖掘的治理指标、指标与本体间的血缘关系，以及底层数据源的实时变更状态。请先接入数据源或在「变更评审」中发布本体。
+          {graph?.stats.pending_changesets
+            ? "已有待确认的变更。核对分歧、试算并发布后，这里会展示业务对象、关系和指标。"
+            : "在「本体挖掘」中接入数据、核对并发布候选方案后，这里会展示业务对象、关系和指标。"}
         </p>
-        <div style={{ display: "flex", gap: 8 }}>
-          <button className="btn btn-primary" onClick={() => onJumpToReview(null)}>
-            <GitPullRequest size={15} strokeWidth={1.5} /> 前往变更评审
+        <div className="action-buttons">
+          <button className="btn btn-primary" onClick={onJumpToMining}>
+            <GitPullRequest size={15} strokeWidth={1.5} /> 前往本体挖掘
           </button>
-          <button className="btn" onClick={onJumpToSources}>
-            <Database size={15} strokeWidth={1.5} /> 接入数据源
-          </button>
+          {builtinOnly ? (
+            <button className="btn" onClick={() => setShowBuiltin(true)}>浏览内置本体</button>
+          ) : (
+            <button className="btn" onClick={onJumpToSources}>
+              <Database size={15} strokeWidth={1.5} /> 接入数据源
+            </button>
+          )}
         </div>
       </div>
     );
@@ -573,7 +600,7 @@ export function LivingGraphView({
           <button
             className={`living-stat-card living-stat-btn ${hasAttention ? "is-attention" : ""}`}
             onClick={() => onJumpToReview(graph.drift_summary.pending_changeset_id)}
-            title="点击前往变更评审处理待审提案"
+            title="点击前往本体挖掘处理待审提案"
           >
             <div className="living-stat-label">
               <AlertTriangle size={14} strokeWidth={1.5} /> 变更与漂移状态
@@ -669,8 +696,18 @@ export function LivingGraphView({
             nodes={nodes}
             edges={edges}
             nodeTypes={livingNodeTypes}
+            onNodesChange={(changes) => {
+              const sizes = changes.filter((change) => change.type === "dimensions");
+              if (!sizes.length) return;
+              setMeasured((prev) => {
+                const next = new Map(prev);
+                for (const { id, dimensions } of sizes) next.set(id, dimensions);
+                return next;
+              });
+            }}
             fitView
-            fitViewOptions={{ padding: 0.2, maxZoom: 0.96 }}
+            minZoom={0.12}
+            fitViewOptions={{ padding: 0.12, maxZoom: 0.96 }}
             onNodeClick={(_, n) => setSelectedNodeId(n.id)}
             onNodeMouseEnter={(_, n) => setHoveredNodeId(n.id)}
             onNodeMouseLeave={() => setHoveredNodeId(null)}

@@ -142,10 +142,11 @@ export const api = {
     slug: string,
     ontology_slug = "enterprise-domain",
     ontology_name = "Enterprise Domain Ontology",
+    source_ids?: string[],
   ) =>
     req<ChangesetSummary>(`/namespaces/${slug}/mining/run`, {
       method: "POST",
-      body: JSON.stringify({ ontology_slug, ontology_name }),
+      body: JSON.stringify({ ontology_slug, ontology_name, source_ids }),
     }),
   getDrift: (slug: string) => req<Record<string, unknown>>(`/namespaces/${slug}/mining/drift`),
 
@@ -180,7 +181,8 @@ export const api = {
     }),
 
   listOntologies: (slug: string) => req<OntologyInfo[]>(`/namespaces/${slug}/ontologies`),
-  getLivingGraph: (slug: string) => req<LivingGraphResponse>(`/namespaces/${slug}/live-graph`),
+  getLivingGraph: (slug: string, signal?: AbortSignal) =>
+    req<LivingGraphResponse>(`/namespaces/${slug}/live-graph`, { signal }),
   pulseLivingGraph: (slug: string) =>
     req<LivingGraphResponse>(`/namespaces/${slug}/live-graph/pulse`, { method: "POST" }),
   exportW3C: (slug: string, ontoSlug: string) =>

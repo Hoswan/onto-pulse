@@ -140,7 +140,7 @@ export function AddSourceModal({ namespaceSlug, onClose, onCreated }: Props) {
         setStage("正在扫描结构");
         await api.scanSource(namespaceSlug, created.id);
       }
-      setStage(mine ? "正在整理规则" : "正在更新");
+      setStage(mine ? "正在挖掘本体" : "正在更新");
       await onCreated(mine);
       onClose();
     } catch (err) {
@@ -476,7 +476,7 @@ export function AddSourceModal({ namespaceSlug, onClose, onCreated }: Props) {
         <div className="modal-footer" style={{ justifyContent: "space-between", alignItems: "center" }}>
           <label>
             <input type="checkbox" checked={mine} onChange={(e) => setMine(e.target.checked)} />{" "}
-            扫描后自动整理规则，交由我审阅
+            扫描后自动挖掘本体，交由我审阅
           </label>
           <div style={{ display: "flex", gap: 8 }}>
             {!(kind === "documents" && docMode === "upload") && (

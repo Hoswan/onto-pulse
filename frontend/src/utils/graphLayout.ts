@@ -71,7 +71,8 @@ function verticalCorridorBlocked(src: Box, dst: Box, allBoxes: Box[]): boolean {
  */
 export function layoutOntologyGraph(
   nodeSpecs: LayoutNodeSpec[],
-  edgeSpecs: LayoutEdgeSpec[]
+  edgeSpecs: LayoutEdgeSpec[],
+  direction: "LR" | "TB" = "LR"
 ): GraphLayoutResult {
   const positions = new Map<string, { x: number; y: number }>();
   const edgeRoutes = new Map<string, RoutedEdgeSpec>();
@@ -106,10 +107,10 @@ export function layoutOntologyGraph(
   if (connectedNodes.length > 0) {
     const g = new dagre.graphlib.Graph({ multigraph: true });
     g.setGraph({
-      rankdir: "LR",
+      rankdir: direction,
       ranker: "network-simplex",
       nodesep: 72,
-      ranksep: 230,
+      ranksep: direction === "TB" ? 76 : 230,
       edgesep: 40,
       marginx: 40,
       marginy: 40,
@@ -138,7 +139,7 @@ export function layoutOntologyGraph(
   // Place isolated nodes neatly in a dedicated horizontal row below connected components
   if (isolatedNodes.length > 0) {
     const startY = connectedNodes.length > 0 ? maxConnectedBottom + 96 : 40;
-    const cols = isolatedNodes.length <= 4 ? isolatedNodes.length : 4;
+    const cols = Math.min(isolatedNodes.length, direction === "TB" ? 2 : 4);
     let cursorX = 40;
     let cursorY = startY;
     let rowMaxH = 0;

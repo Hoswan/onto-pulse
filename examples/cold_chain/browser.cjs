@@ -31,7 +31,29 @@ async function signIn(browser, key) {
 async function configure(browser) {
   const a = data.action;
   const admin = await signIn(browser, process.env.ONTOPULSE_ADMIN_TOKEN);
-  await button(admin, "本体工作台").click();
+  const nav = admin.getByRole("navigation", { name: "主导航" });
+  await button(nav, "本体图谱").click();
+  await button(admin, "实时数据核验").waitFor();
+  const node = admin.locator(".react-flow__node").first();
+  await node.hover();
+  await admin.getByTitle("刷新图谱元数据").click();
+  await node.waitFor();
+  await admin.setViewportSize({ width: 390, height: 852 });
+  await button(nav, "本体评测").click();
+  await button(nav, "本体图谱").click();
+  await node.waitFor();
+  const canvas = await admin.locator(".living-canvas-pane").boundingBox();
+  assert(canvas.width > 280 && canvas.height > 300);
+  await admin.setViewportSize({ width: 1360, height: 980 });
+  await button(nav, "本体挖掘").click();
+  await admin.getByRole("heading", { name: "本体挖掘" }).waitFor();
+  await admin.locator("form.mining-options").waitFor({ state: "attached" });
+  await button(nav, "本体评测").click();
+  await button(admin, "开始评测").click();
+  await admin.getByText(/本体评测完成，6 \/ 6 项通过/).waitFor({ timeout: 30000 });
+  await button(admin, "评测场景").click();
+  await admin.getByText("新增发布检查").first().waitFor();
+  await button(admin, "检索验证").waitFor();
   await button(admin, "业务动作").click();
   await button(admin, "新增动作").click();
   const form = admin.locator("form.action-editor");
@@ -89,6 +111,16 @@ async function main() {
     const [applicantKey, reviewerKey] = data;
     const user = await signIn(browser, applicantKey);
     const reviewer = await signIn(browser, reviewerKey);
+    for (const name of ["本体图谱", "本体挖掘", "本体评测"]) {
+      assert.equal(await button(user, name).count(), 0);
+    }
+    assert.equal(await button(reviewer, "本体挖掘").count(), 0);
+    await button(reviewer, "变更评审").waitFor();
+    await button(reviewer, "本体评测").click();
+    await button(reviewer, "开始评测").waitFor();
+    await reviewer.getByLabel("评测记录").waitFor();
+    await button(reviewer, "评测场景").click();
+    await reviewer.getByText("新增发布检查").first().waitFor();
     await user.getByLabel("业务问题").fill("冷链召回应赔哪些运单？");
     await button(user, "查看结果").click();
     await button(user, "发起赔付").click();

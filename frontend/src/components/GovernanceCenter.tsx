@@ -2,6 +2,7 @@ import { ReleaseChecks } from "./Operations";
 import { useCallback, useEffect, useState } from "react";
 import {
   CheckCircle2,
+  ChevronDown,
   Copy,
   Cpu,
   Database,
@@ -28,7 +29,7 @@ import type {
   W3CExport,
 } from "../types";
 
-export type GovernanceSection = "ontologies" | "metrics" | "serving" | "eval" | "settings";
+export type GovernanceSection = "ontologies" | "metrics" | "serving" | "eval" | "scenarios" | "settings";
 
 const EVAL_ROUTE_LABEL: Record<string, string> = {
   tier1_governed_metric: "治理指标直算",
@@ -127,6 +128,11 @@ function renderInlineText(text: string) {
 
 interface Props {
   section: GovernanceSection;
+  admin: boolean;
+  builder: boolean;
+  pendingCount: number;
+  onMining: () => void;
+  onDesk: () => void;
   namespaceSlug: string;
   ontologies: OntologyInfo[];
   evalRuns: EvalRun[];
@@ -136,6 +142,11 @@ interface Props {
 
 export function GovernanceCenter({
   section,
+  admin,
+  builder,
+  onMining,
+  onDesk,
+  pendingCount,
   namespaceSlug,
   ontologies,
   evalRuns,
@@ -203,7 +214,20 @@ export function GovernanceCenter({
   const [byooName, setByooName] = useState("");
   const [byooTurtle, setByooTurtle] = useState("");
 
+  const evaluation = section === "eval" || section === "scenarios";
+  const published = ontologies.some((o) => o.kind !== "builtin" && o.status === "published");
+  const latest = evalRuns.find((run) => !run.is_preview) ?? evalRuns[0];
   const loadGovernance = useCallback(async () => {
+    // Evaluating a published version never requires admin settings or grant details.
+    if (evaluation) {
+      const [scenarios, available] = await Promise.all([
+        api.listEvalScenarios(namespaceSlug),
+        admin ? api.listRuntimes(namespaceSlug) : Promise.resolve([]),
+      ]);
+      setEvalScenarios(scenarios);
+      setRuntimes(available);
+      return;
+    }
     const [llmCfg, mList, expList, gList, scList, lgRes, rtList, taskList] = await Promise.all([
       api.getLlmSettings(),
       api.listMetrics(namespaceSlug),
@@ -247,14 +271,14 @@ export function GovernanceCenter({
       setMappedObjects([]);
       setDetectedPiiCols([]);
     }
-  }, [namespaceSlug]);
+  }, [namespaceSlug, evaluation, admin]);
 
   useEffect(() => {
     setLatestApiKey("");
     setMcpTestRes(null);
     setSelectedTables([]);
-    void loadGovernance();
-  }, [loadGovernance, namespaceSlug]);
+    void loadGovernance().catch((e) => onBanner(String(e)));
+  }, [loadGovernance, namespaceSlug, onBanner]);
 
   useEffect(() => {
     if (evalRuns.length === 0) {
@@ -262,9 +286,9 @@ export function GovernanceCenter({
       return;
     }
     if (!selectedRunId || !evalRuns.some((r) => r.id === selectedRunId)) {
-      setSelectedRunId(evalRuns[0].id);
+      setSelectedRunId(latest?.id ?? null);
     }
-  }, [evalRuns, selectedRunId]);
+  }, [evalRuns, selectedRunId, latest]);
 
   const scopedMcpUrl = `${window.location.origin}/api/v1/namespaces/${namespaceSlug}/mcp`;
   const effectiveKey = latestApiKey || "<可选：填入下方生成的 X-Grant-Key>";
@@ -332,7 +356,7 @@ export function GovernanceCenter({
   };
 
   return (
-    <div className="page-scroll">
+    <div className={evaluation ? "page-scroll evaluation-page" : "page-scroll"} key={section}>
       <div className="page-container" style={{ maxWidth: 960 }}>
         {/* ============================================================
             1. 本体目录 (Ontologies + W3C OWL 2 / R2RML / BYOO)
@@ -1275,98 +1299,36 @@ export function GovernanceCenter({
         )}
 
         {/* ============================================================
-            4. 质量评测 (Eval Gate & Trace Feedback Loop)
+            4. 本体评测
             ============================================================ */}
-        {section === "eval" && (() => {
-          const selectedRun =
-            evalRuns.find((r) => r.id === selectedRunId) || evalRuns[0] || null;
-          return (
-            <>
-              <div className="page-header">
-                <div>
-                  <h1 className="page-title">质量评测与反馈自学习</h1>
-                  <p className="page-subtitle">
-                    针对已发布本体与物理数据源执行真实端到端检索测试，逐条核验路由、SQL 返回与断言结果
-                  </p>
-                </div>
-                <div style={{ display: "flex", gap: 8, flexShrink: 0, flexWrap: "wrap" }}>
-                  {onlineRuntimes.length > 0 && (
-                    <button
-                      className="btn"
-                      disabled={busy}
-                      onClick={async () => {
-                        setBusy(true);
-                        try {
-                          const task = await api.createAgentTask(namespaceSlug, {
-                            task_type: "eval_diagnose",
-                            runtime_id: onlineRuntimes[0].id,
-                            title: "回归评测诊断与修复",
-                            prompt:
-                              "运行 regression eval，分析失败场景并向「变更评审」提交最小修复提案。",
-                          });
-                          await loadGovernance();
-                          onBanner(
-                            `已派发给本机 Agent（${onlineRuntimes[0].display_name}），任务 ID：${task.id.slice(
-                              0,
-                              8
-                            )}。可在「Agent Runtime」查看执行日志。`
-                          );
-                        } finally {
-                          setBusy(false);
-                        }
-                      }}
-                    >
-                      <Cpu size={14} strokeWidth={1.5} /> 派发本机 Agent 诊断
-                    </button>
-                  )}
-                  <button
-                    className="btn"
-                    disabled={busy}
-                    onClick={async () => {
-                      setBusy(true);
-                      try {
-                        const res = await api.mineTraces(namespaceSlug);
-                        onBanner(
-                          `Trace 反馈挖掘完成：分析 ${String(res.analyzed_traces ?? 0)} 条，生成 ${String(
-                            res.proposals_created ?? 0
-                          )} 条提案。`
-                        );
-                        await onRefresh();
-                      } finally {
-                        setBusy(false);
-                      }
-                    }}
-                  >
-                    挖掘 Trace 反馈
-                  </button>
-                  <button
-                    className="btn btn-primary"
-                    disabled={busy}
-                    onClick={async () => {
-                      setBusy(true);
-                      try {
-                        const run = await api.runEvaluation(namespaceSlug);
-                        await Promise.all([onRefresh(), loadGovernance()]);
-                        setSelectedRunId(run.id);
-                        if (run.total_scenarios === 0) {
-                          onBanner("当前工作空间尚无已发布的本体或指标，无法生成可执行评测场景。");
-                        } else {
-                          onBanner(
-                            `回归评测完成：共真实执行 ${run.total_scenarios} 个场景，通过 ${run.passed_scenarios} 个（${Math.round(
-                              run.score * 100
-                            )}%）。`
-                          );
-                        }
-                      } finally {
-                        setBusy(false);
-                      }
-                    }}
-                  >
-                    <Play size={14} strokeWidth={1.5} /> {busy ? "评测执行中..." : "运行回归评测"}
-                  </button>
-                </div>
+        {section === "scenarios" && (
+          <>
+            <div className="page-header">
+              <div>
+                <h1 className="page-title">评测场景</h1>
+                <p className="page-subtitle">定义哪些问题必须答对。试算时检查候选方案，发布后可反复验证。</p>
               </div>
-
+              {admin && (
+                <button
+                  className="btn"
+                  disabled={busy}
+                  onClick={async () => {
+                    setBusy(true);
+                    try {
+                      const res = await api.mineTraces(namespaceSlug);
+                      await onRefresh();
+                      onBanner(`已分析 ${res.analyzed_traces ?? 0} 条查询反馈，生成 ${res.proposals_created ?? 0} 条提案。`);
+                    } catch (e) {
+                      onBanner(String(e));
+                    } finally {
+                      setBusy(false);
+                    }
+                  }}
+                >
+                  从查询反馈挖掘
+                </button>
+              )}
+            </div>
               <ReleaseChecks ns={namespaceSlug} refresh={loadGovernance}/>
 
               {/* Card 1: Eval Scenario Suite */}
@@ -1375,7 +1337,7 @@ export function GovernanceCenter({
                   <div>
                     <h2 className="card-title">评测场景集（{evalScenarios.length}）</h2>
                     <p className="card-desc">
-                      每条场景会真实触发一次检索请求并检验路由、返回数据与引用锚点；首次运行时若为空将自动基于当前已发布本体派生
+                      每个场景包含一个业务问题和一组检查条件。
                     </p>
                   </div>
                   <div style={{ display: "flex", gap: 8, flexShrink: 0 }}>
@@ -1527,7 +1489,7 @@ export function GovernanceCenter({
 
                 {evalScenarios.length === 0 ? (
                   <div style={{ padding: "18px 8px", textAlign: "center", color: "var(--ink-muted)", fontSize: 13 }}>
-                    尚未配置评测场景。点击「自动生成场景」或直接点击右上角「运行回归评测」，系统将基于当前已发布指标、映射表与关系自动创建真实用例。
+                    可从已发布的指标和对象自动生成场景，也可以手动添加业务问题和预期结果。
                   </div>
                 ) : (
                   <div className="table-wrap">
@@ -1614,7 +1576,95 @@ export function GovernanceCenter({
                 )}
               </div>
 
-              {/* Card 2: Selected Run Per-Scenario Proof */}
+          </>
+        )}
+        {section === "eval" && (() => {
+          const selectedRun = evalRuns.find((r) => r.id === selectedRunId) || latest;
+          const runtime = admin && runtimes.find((r) => r.status === "online");
+          return (
+            <>
+              <div className="page-header">
+                <div>
+                  <h1 className="page-title">本体评测</h1>
+                  <p className="page-subtitle">
+                    {published
+                      ? evalScenarios.length
+                        ? `用 ${evalScenarios.length} 个场景检查已发布版本，优先查看未通过的问题。`
+                        : "首次评测会根据已发布的对象和指标自动生成检查场景。"
+                      : "发布首个本体后，就能在这里验证业务问题能否得到预期答案。"}
+                  </p>
+                </div>
+                {published && (
+                  <button className="btn btn-primary" disabled={busy} onClick={async () => {
+                    setBusy(true);
+                    try {
+                      const run = await api.runEvaluation(namespaceSlug);
+                      await Promise.all([onRefresh(), loadGovernance()]);
+                      setSelectedRunId(run.id);
+                      onBanner(run.total_scenarios
+                        ? `本体评测完成，${run.passed_scenarios} / ${run.total_scenarios} 项通过。`
+                        : "本次没有可执行的场景，请检查发布内容和评测场景。");
+                    } catch (e) {
+                      onBanner(String(e));
+                    } finally {
+                      setBusy(false);
+                    }
+                  }}>
+                    <Play size={14} /> {busy ? "处理中…" : "开始评测"}
+                  </button>
+                )}
+              </div>
+              {(!published || pendingCount > 0) && (
+                <div className="eval-guidance">
+                  <span>{pendingCount
+                    ? `还有 ${pendingCount} 份待确认变更。要验证未发布的内容，请先试算。`
+                    : "还没有已发布的本体。请先完成数据接入、挖掘和发布。"}</span>
+                  <button className="btn" onClick={onMining}>
+                    {pendingCount ? "核对变更并试算" : builder ? "前往本体挖掘" : "查看当前进度"}
+                  </button>
+                </div>
+              )}
+              {published && !selectedRun && (
+                <p className="page-subtitle">尚无评测记录。点击「开始评测」查看每个问题的结果和依据。</p>
+              )}
+              {selectedRun && (
+                <div className="eval-guidance">
+                  <label>
+                    评测记录
+                    <span className="workspace-picker">
+                      <select className="ns-select" value={selectedRun.id} onChange={(e) => setSelectedRunId(e.target.value)}>
+                        {evalRuns.map((r) => (
+                          <option key={r.id} value={r.id}>
+                            {r.is_preview ? "候选试算" : "线上评测"} · {new Date(r.created_at).toLocaleString("zh-CN")} · {r.passed_scenarios}/{r.total_scenarios}
+                          </option>
+                        ))}
+                      </select>
+                      <ChevronDown size={16} aria-hidden="true" />
+                    </span>
+                  </label>
+                  {selectedRun.passed_scenarios < selectedRun.total_scenarios && runtime ? (
+                    <button className="btn" disabled={busy} onClick={async () => {
+                      setBusy(true);
+                      try {
+                        const task = await api.createAgentTask(namespaceSlug, {
+                          task_type: "eval_diagnose",
+                          runtime_id: runtime.id,
+                          title: "评测诊断与修复",
+                          prompt: `诊断评测记录 ${selectedRun.id} 中未通过的场景，并提交修复提案。`,
+                          context: { eval_run_id: selectedRun.id },
+                        });
+                        onBanner(`已派发诊断任务 ${task.id.slice(0, 8)}，可在「平台设置 → 助手与运行端」查看进度。`);
+                      } catch (e) {
+                        onBanner(String(e));
+                      } finally {
+                        setBusy(false);
+                      }
+                    }}>
+                      <Cpu size={14} /> 请助手诊断
+                    </button>
+                  ) : published && <button className="btn" onClick={onDesk}>去决策台提问</button>}
+                </div>
+              )}
               {selectedRun && (
                 <div className="card">
                   <div className="card-header">
@@ -1629,7 +1679,8 @@ export function GovernanceCenter({
                         </span>
                       </h2>
                       <p className="card-desc">
-                        每条记录均来自该次回归评测的真实接口返回、实际执行 SQL 与断言校验结果
+                        共耗时 {selectedRun.results.reduce((total, r) => total + (r.latency_ms || 0), 0)} ms
+                        {selectedRun.delta_score != null && ` · 较基线变化 ${(selectedRun.delta_score * 100).toFixed(1)} 个百分点`}
                       </p>
                     </div>
                     <span
@@ -1650,11 +1701,11 @@ export function GovernanceCenter({
 
                   {selectedRun.results.length === 0 ? (
                     <div style={{ padding: "20px 8px", textAlign: "center", color: "var(--ink-muted)", fontSize: 13 }}>
-                      该次运行未包含可执行场景（旧记录或尚未发布本体）。点击「运行回归评测」即可重新生成并真实执行。
+                      这次评测没有可执行的场景。
                     </div>
                   ) : (
                     <div className="eval-detail-list">
-                      {selectedRun.results.map((item, idx) => (
+                      {[...selectedRun.results].sort((a, b) => Number(a.passed) - Number(b.passed)).map((item, idx) => (
                         <div
                           key={`${item.name}-${idx}`}
                           className={`eval-detail-card ${item.passed ? "passed" : "failed"}`}
@@ -1706,9 +1757,10 @@ export function GovernanceCenter({
                           </div>
 
                           {item.sql && (
-                            <pre className="code-block" style={{ marginTop: 8, marginBottom: 8, fontSize: 12 }}>
-                              {item.sql}
-                            </pre>
+                            <details>
+                              <summary>查看执行 SQL</summary>
+                              <pre className="code-block">{item.sql}</pre>
+                            </details>
                           )}
 
                           {item.answer_preview && (
@@ -1741,91 +1793,6 @@ export function GovernanceCenter({
                 </div>
               )}
 
-              {/* Card 3: Historical Runs */}
-              <div className="card" style={{ padding: 0, overflow: "hidden" }}>
-                <div
-                  style={{
-                    padding: "14px 18px",
-                    borderBottom: "1px solid var(--border-hairline)",
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "space-between",
-                  }}
-                >
-                  <span style={{ fontWeight: 500, fontSize: 14 }}>历史回归记录</span>
-                  <span className="tabular" style={{ fontSize: 12, color: "var(--ink-muted)" }}>
-                    点击任意一行可切换查看该次逐场景明细
-                  </span>
-                </div>
-                {evalRuns.length === 0 ? (
-                  <div style={{ padding: "32px 24px", textAlign: "center", color: "var(--ink-muted)" }}>
-                    暂无评测记录，点击右上角「运行回归评测」建立基线。
-                  </div>
-                ) : (
-                  <table className="table-clean">
-                    <thead>
-                      <tr>
-                        <th>运行时间</th>
-                        <th>通过场景</th>
-                        <th>总耗时</th>
-                        <th>得分</th>
-                        <th>较基线变化</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {evalRuns.map((r) => {
-                        const totalMs = (r.results || []).reduce(
-                          (acc, it) => acc + (Number(it.latency_ms) || 0),
-                          0
-                        );
-                        const isSelected = selectedRun?.id === r.id;
-                        return (
-                          <tr
-                            key={r.id}
-                            onClick={() => setSelectedRunId(r.id)}
-                            style={{
-                              cursor: "pointer",
-                              background: isSelected ? "var(--accent-soft)" : undefined,
-                            }}
-                          >
-                            <td className="tabular" style={{ color: "var(--ink-secondary)" }}>
-                              {r.is_preview ? "候选试算" : "线上评测"} · {new Date(r.created_at).toLocaleString()}
-                            </td>
-                            <td className="mono tabular">
-                              {r.passed_scenarios} / {r.total_scenarios}
-                            </td>
-                            <td className="mono tabular" style={{ color: "var(--ink-secondary)" }}>
-                              {totalMs} ms
-                            </td>
-                            <td>
-                              {r.total_scenarios === 0 ? (
-                                <span className="tag tag-warning">0 场景</span>
-                              ) : (
-                                <span
-                                  className={`tag mono tabular ${
-                                    r.passed_scenarios === r.total_scenarios
-                                      ? "tag-positive"
-                                      : r.score >= 0.5
-                                      ? "tag-warning"
-                                      : "tag-negative"
-                                  }`}
-                                >
-                                  {Math.round(r.score * 100)}%
-                                </span>
-                              )}
-                            </td>
-                            <td className="mono tabular" style={{ color: "var(--ink-secondary)" }}>
-                              {r.delta_score === null
-                                ? "基线"
-                                : `${r.delta_score >= 0 ? "+" : ""}${Math.round(r.delta_score * 100)}%`}
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                )}
-              </div>
             </>
           );
         })()}

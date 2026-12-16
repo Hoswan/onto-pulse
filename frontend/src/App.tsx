@@ -1,30 +1,26 @@
 import { useCallback, useEffect, useMemo, useState, useRef, Suspense, lazy } from "react";
 import {
   Activity,
-  BarChart3,
-  Boxes,
+  ListChecks,
   ChevronDown,
-  ChevronRight,
   Database,
   GitPullRequest,
   Inbox,
   Workflow,
   KeyRound,
-  Layers,
+  ScanSearch,
   Network,
   PanelLeftClose,
   PanelLeftOpen,
-  Play,
   Plus,
   RefreshCw,
-  Search,
   Settings,
   X,
 } from "lucide-react";
 import { DecisionDesk } from "./components/DecisionDesk";
 import { api, workspace, type Identity } from "./api";
 import { approve, askText } from "./components/dialog";
-import { Alerts, PlatformAccess, ReleaseChecks } from "./components/Operations";
+import { Alerts, PlatformAccess } from "./components/Operations";
 import { ActionInbox } from "./components/ActionInbox";
 import { ActionDefinitions } from "./components/ActionDefinitions";
 import { AddSourceModal } from "./components/AddSourceModal";
@@ -58,6 +54,8 @@ type ActiveView =
   | "alerts"
   | "audit"
   | "desk"
+  | "mine"
+  | "scenarios"
   | "live"
   | "review"
   | "ontologies"
@@ -70,19 +68,21 @@ type ActiveView =
 
 const VIEW_META: Record<ActiveView, { group: string; label: string }> = {
   inbox: { group: "业务", label: "我的待办" },
-  actions: { group: "本体建模", label: "业务动作" },
+  actions: { group: "配置", label: "业务动作" },
   access: { group: "平台设置", label: "用户与权限" },
   alerts: { group: "平台设置", label: "告警通知" },
   audit: { group: "平台设置", label: "审计日志" },
   desk: { group: "业务", label: "决策台" },
-  live: { group: "本体建模", label: "本体图谱" },
-  review: { group: "本体建模", label: "变更评审" },
-  ontologies: { group: "本体建模", label: "本体目录" },
-  metrics: { group: "本体建模", label: "指标口径" },
-  sources: { group: "数据集成", label: "数据源" },
-  playground: { group: "服务与消费", label: "检索验证" },
-  serving: { group: "服务与消费", label: "Agent 接入" },
-  eval: { group: "服务与消费", label: "质量评测" },
+  mine: { group: "本体", label: "本体挖掘" },
+  scenarios: { group: "本体评测", label: "评测场景" },
+  live: { group: "本体", label: "本体图谱" },
+  review: { group: "本体挖掘", label: "变更评审" },
+  ontologies: { group: "本体图谱", label: "本体目录" },
+  metrics: { group: "本体图谱", label: "指标口径" },
+  sources: { group: "配置", label: "数据源" },
+  playground: { group: "本体评测", label: "检索验证" },
+  serving: { group: "配置", label: "Agent 接入" },
+  eval: { group: "本体", label: "本体评测" },
   settings: { group: "平台设置", label: "助手与运行端" },
 };
 
@@ -103,6 +103,8 @@ export function App() {
   const [identity, setIdentity] = useState<Identity>();
   const role = identity?.role;
   const admin = role === "admin";
+  const builder = admin || role === "data_engineer";
+  const reviewer = admin || role === "steward";
   const [todoCount, setTodoCount] = useState(0);
   useEffect(() => {
     setTodoCount(0);
@@ -140,7 +142,6 @@ export function App() {
   }, []);
   const [locked, setLocked] = useState(false);
   const [attempt, setAttempt] = useState("");
-  const [workbenchOpen, setWorkbenchOpen] = useState(false);
   useEffect(() => {
     const lock = () => {
       setIdentity(undefined);
@@ -149,7 +150,19 @@ export function App() {
     window.addEventListener("need-admin", lock);
     return () => window.removeEventListener("need-admin", lock);
   }, []);
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => window.innerWidth < 760);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => window.innerWidth <= 760);
+  useEffect(() => {
+    const media = window.matchMedia("(max-width: 760px)");
+    const update = () => setSidebarCollapsed(media.matches);
+    media.addEventListener("change", update);
+    return () => media.removeEventListener("change", update);
+  }, []);
+
+  function navigate(next: ActiveView) {
+    setStatusBanner("");
+    setView(next);
+    if (window.innerWidth <= 760) setSidebarCollapsed(true);
+  }
 
   const [sources, setSources] = useState<DataSource[]>([]);
   const [changesets, setChangesets] = useState<ChangesetSummary[]>([]);
@@ -271,6 +284,7 @@ export function App() {
       await api.createNamespace(slug, name);
       await loadNamespaces();
       setActiveNs(slug);
+      navigate("mine");
       setStatusBanner(`已创建空间 ${name}（${slug}），并初始化内置系统本体。`);
     } catch (e) {
       setStatusBanner(`创建失败：${String(e)}`);
@@ -296,9 +310,9 @@ export function App() {
       }
       const res = await api.bootstrapDemo(targetSlug);
       if (!res.ok) throw new Error("未找到示例，请检查部署中的 examples 目录");
-      setStatusBanner("订单示例已就绪，试算后即可核对业务分歧。");
       await loadWorkspace(targetSlug);
-      setView("desk");
+      navigate("mine");
+      setStatusBanner("订单示例已就绪。请先核对分歧，系统会按你的选择试算。");
     } catch (e) {
       setStatusBanner(`初始化失败：${String(e)}`);
     } finally {
@@ -372,102 +386,70 @@ export function App() {
     }
   };
 
-  useEffect(() => {
-    setStatusBanner("");
-  }, [view]);
-
   const activeNsObj = useMemo(
     () => namespaces.find((n) => n.slug === activeNs) || null,
     [namespaces, activeNs],
-  );
-
-  const openAutoDrafts = useMemo(
-    () => changesets.filter((c) => c.origin === "drift_reinduce" && c.status !== "published").length,
-    [changesets],
   );
 
   const driftEvents = (drift?.drifts as Array<Record<string, unknown>> | undefined) || [];
   const driftHasChanges = Boolean(drift?.has_drift) || driftEvents.length > 0;
   const currentMeta = VIEW_META[view];
 
-  const navGroups: Array<{
-    label: string;
-    items: Array<{
-      key: ActiveView;
-      label: string;
-      icon: typeof GitPullRequest;
-      badge?: string;
-      badgeAccent?: boolean;
-    }>;
-  }> = [
+  const pendingChanges = changesets.filter((c) => {
+    if (!["draft", "in_review"].includes(c.status)) return false;
+    const base = c.summary_json.base_version;
+    const target = ontologies.find((o) => o.id === c.ontology_id);
+    return base == null || target?.status !== "published" || target.version === base;
+  });
+  const pendingCount = pendingChanges.length;
+  const lastRun = evalRuns.find((run) => !run.is_preview && run.total_scenarios > 0);
+  const failures = lastRun ? lastRun.total_scenarios - lastRun.passed_scenarios : 0;
+  type NavItem = {
+    key: ActiveView;
+    icon: typeof Activity;
+    visible: boolean;
+    badge?: string | number;
+    tabs?: ActiveView[];
+  };
+  const groups: { label: string; items: NavItem[] }[] = [
     {
-      label: "本体建模",
+      label: "业务",
       items: [
-        {
-          key: "live",
-          label: "本体图谱",
-          icon: Network,
-          badge: driftHasChanges ? "漂移" : undefined,
-          badgeAccent: driftHasChanges,
-        },
-        {
-          key: "ontologies",
-          label: "本体目录",
-          icon: Boxes,
-          badge: ontologies.length > 0 ? String(ontologies.length) : undefined,
-        },
-        { key: "metrics", label: "指标口径", icon: BarChart3 },
-        { key: "actions", label: "业务动作", icon: Workflow },
-        {
-          key: "review",
-          label: "变更评审",
-          icon: GitPullRequest,
-          badge: openAutoDrafts > 0 ? `+${openAutoDrafts}` : undefined,
-          badgeAccent: openAutoDrafts > 0,
-        },
+        { key: "desk", icon: Activity, visible: true },
+        { key: "inbox", icon: Inbox, visible: !!activeNs, badge: todoCount },
       ],
     },
     {
-      label: "数据集成",
+      label: "本体",
       items: [
-        {
-          key: "sources",
-          label: "数据源",
-          icon: Database,
-          badge: String(sources.length),
-        },
+        { key: "live", icon: Network, visible: admin, tabs: ["live", "ontologies", "metrics"],
+          badge: driftHasChanges ? "漂移" : undefined },
+        { key: "mine", icon: ScanSearch, visible: builder, badge: pendingCount,
+          tabs: admin ? ["mine", "review"] : undefined },
+        { key: "review", icon: GitPullRequest, visible: role === "steward", badge: pendingCount },
+        { key: "eval", icon: ListChecks, visible: showWorkbench, badge: failures ? `${failures} 未通过` : undefined,
+          tabs: reviewer ? ["eval", "scenarios", "playground"] : ["eval", "playground"] },
       ],
     },
     {
-      label: "服务与消费",
+      label: "配置",
       items: [
-        { key: "playground", label: "检索验证", icon: Search },
-        { key: "serving", label: "Agent 接入", icon: KeyRound },
-        { key: "eval", label: "质量评测", icon: Activity },
+        { key: "sources", icon: Database, visible: builder },
+        { key: "actions", icon: Workflow, visible: showWorkbench },
+        { key: "serving", icon: KeyRound, visible: admin },
       ],
     },
   ];
-
-  const visibleGroups = navGroups
-    .map((group) => ({
-      ...group,
-      items: group.items.filter(
-        (item) =>
-          admin ||
-          item.key === "playground" ||
-          item.key === "actions" ||
-          (role === "data_engineer" && item.key === "sources") ||
-          (role === "steward" && ["review", "eval"].includes(item.key)),
-      ),
-    }))
-    .filter((group) => group.items.length > 0);
-
+  const parent = groups.flatMap((g) => g.items)
+    .find((item) => item.visible && (item.key === view || item.tabs?.includes(view)));
+  const tabs = platform ? platformViews : parent?.tabs;
   const isGovernanceView =
-    view === "ontologies" ||
-    view === "metrics" ||
-    view === "serving" ||
-    (view === "eval" && admin) ||
-    view === "settings";
+    view === "ontologies" || view === "metrics" || view === "serving" ||
+    view === "eval" || view === "scenarios" || view === "settings";
+  const needsSpace = !activeNs && view !== "desk" && view !== "mine";
+  const tabLabels: Partial<Record<ActiveView, string>> = {
+    live: "图谱视图", mine: "挖掘与发布", eval: "评测结果",
+  };
 
   return (
     <div className="app-shell">
@@ -563,7 +545,7 @@ export function App() {
                       setEvalRuns([]);
                       setLoadedSpace("");
                       setActiveNs(e.target.value);
-                      setView("desk");
+                      navigate("desk");
                     }}
                   >
                     {namespaces.map((ns) => (
@@ -590,95 +572,37 @@ export function App() {
           )}
         </div>
 
-        {/* Grouped Lifecycle Navigation */}
         <nav className="sidebar-nav" aria-label="主导航">
-          <button
-            className={`sidebar-item ${view === "desk" ? "active" : ""}`}
-            title="决策台"
-            onClick={() => {
-              setView("desk");
-              setWorkbenchOpen(false);
-            }}
-          >
-            <Activity size={17} />
-            {!sidebarCollapsed && "决策台"}
-          </button>
-          {identity && activeNs && (
-            <button
-              className={`sidebar-item ${view === "inbox" ? "active" : ""}`}
-              title="我的待办"
-              aria-label="我的待办"
-              onClick={() => setView("inbox")}
-            >
-              <Inbox size={17} />
-              {!sidebarCollapsed && (
-                <>
-                  <span className="sidebar-item-label">我的待办</span>
-                  {todoCount > 0 && <span className="sidebar-item-count">{todoCount}</span>}
-                </>
-              )}
-            </button>
-          )}
-          {showWorkbench && (
-            <button
-              type="button"
-              className="sidebar-item"
-              aria-label="本体工作台"
-              title={sidebarCollapsed ? "本体工作台" : "接入数据源、构建本体、验证查询结果"}
-              aria-expanded={workbenchOpen}
-              onClick={() => setWorkbenchOpen((open) => !open)}
-            >
-              <Layers size={17} />
-              {!sidebarCollapsed && (
-                <>
-                  <span className="sidebar-item-label">本体工作台</span>
-                  {workbenchOpen ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
-                </>
-              )}
-            </button>
-          )}
-          {showWorkbench &&
-            workbenchOpen &&
-            visibleGroups.map((group, gi) => (
-              <div key={group.label} className="sidebar-group">
-                {sidebarCollapsed ? (
-                  gi > 0 && <div className="sidebar-divider" />
-                ) : (
-                  <div className="sidebar-group-label">{group.label}</div>
-                )}
-                {group.items.map((item) => {
-                  const Icon = item.icon;
+          {groups.map(({ label, items }, groupIndex) => {
+            const visible = items.filter((item) => item.visible);
+            if (!visible.length) return null;
+            return (
+              <div className="sidebar-group" key={label}>
+                {groupIndex > 0 && (sidebarCollapsed
+                  ? <div className="sidebar-divider" />
+                  : <div className="sidebar-group-label">{label}</div>)}
+                {visible.map(({ key, icon: Icon, badge }) => {
+                  const title = VIEW_META[key].label;
+                  const active = parent?.key === key;
                   return (
                     <button
-                      key={item.key}
+                      key={key}
                       type="button"
-                      className={`sidebar-item ${view === item.key ? "active" : ""}`}
-                      onClick={() => setView(item.key)}
-                      title={sidebarCollapsed ? `${group.label} · ${item.label}` : undefined}
+                      className={`sidebar-item${active ? " active" : ""}`}
+                      aria-label={title}
+                      aria-current={active ? "page" : undefined}
+                      title={sidebarCollapsed ? title : undefined}
+                      onClick={() => navigate(key)}
                     >
-                      <Icon size={16} strokeWidth={1.5} style={{ flexShrink: 0 }} />
-                      {!sidebarCollapsed && (
-                        <>
-                          <span className="sidebar-item-label">{item.label}</span>
-                          {item.badge &&
-                            (item.badgeAccent ? (
-                              <span
-                                className="tag tag-accent mono tabular"
-                                style={{ padding: "0 5px", fontSize: 11 }}
-                                title="检测到上游漂移，已自动生成待审增量提案"
-                              >
-                                {item.badge}
-                              </span>
-                            ) : (
-                              <span className="sidebar-item-count">{item.badge}</span>
-                            ))}
-                        </>
-                      )}
+                      <Icon size={17} strokeWidth={1.65} />
+                      <span className="sidebar-item-label">{sidebarCollapsed && key === "serving" ? "Agent" : title}</span>
+                      {!sidebarCollapsed && !!badge && <span className="sidebar-item-count">{badge}</span>}
                     </button>
                   );
                 })}
               </div>
-            ))}
+            );
+          })}
         </nav>
 
         {/* Account and platform settings */}
@@ -697,7 +621,7 @@ export function App() {
             <button
               type="button"
               className={`sidebar-item ${platform ? "active" : ""}`}
-              onClick={() => setView(admin ? "settings" : role === "steward" ? "audit" : "alerts")}
+              onClick={() => navigate(admin ? "settings" : role === "steward" ? "audit" : "alerts")}
               title="平台设置"
             >
               <Settings size={16} />
@@ -717,8 +641,12 @@ export function App() {
               {activeNsObj?.name || activeNs || "未选择空间"}
             </span>
             <span className="breadcrumb-sep">/</span>
-            <span className="breadcrumb-muted">{currentMeta.group}</span>
-            <span className="breadcrumb-sep">/</span>
+            {currentMeta.group !== "本体" && (
+              <>
+                <span className="breadcrumb-muted">{currentMeta.group}</span>
+                <span className="breadcrumb-sep">/</span>
+              </>
+            )}
             <span className="breadcrumb-current">{currentMeta.label}</span>
           </div>
 
@@ -762,11 +690,11 @@ export function App() {
           </div>
         )}
 
-        {platform && showWorkbench && (
-          <nav className="platform-tabs" aria-label="平台设置">
-            {platformViews.map((v) => (
-              <button key={v} aria-current={view === v ? "page" : undefined} onClick={() => setView(v)}>
-                {VIEW_META[v].label}
+        {tabs && !needsSpace && (
+          <nav className="platform-tabs" aria-label={platform ? "平台设置" : VIEW_META[tabs[0]].label}>
+            {tabs.map((v) => (
+              <button key={v} aria-current={view === v ? "page" : undefined} onClick={() => navigate(v)}>
+                {tabLabels[v] || VIEW_META[v].label}
               </button>
             ))}
           </nav>
@@ -779,18 +707,16 @@ export function App() {
         )}
         {platform && activeNs && view === "alerts" && <Alerts key={activeNs} ns={activeNs} />}
         {admin && activeNs && view === "access" && <PlatformAccess key={activeNs} ns={activeNs} />}
-        {role === "steward" && activeNs && view === "eval" && (
-          <main className="desk">
-            <div className="desk-inner">
-              <h1>质量评测</h1>
-              <ReleaseChecks key={activeNs} ns={activeNs} refresh={() => loadWorkspace(activeNs)} />
-              <h2>最近评测</h2>
-              {evalRuns.slice(0, 10).map((r) => (
-                <p key={r.id}>
-                  {r.passed_scenarios} / {r.total_scenarios} 项通过
-                </p>
-              ))}
-            </div>
+        {needsSpace && (
+          <main className="empty-state">
+            <h2>先创建工作空间</h2>
+            <p>{admin
+              ? "创建工作空间后，从「本体挖掘」接入数据、核对并发布本体。也可以先用订单示例体验。"
+              : "请联系管理员分配工作空间。"}</p>
+            {admin && <div className="action-buttons">
+              <button className="btn btn-primary" disabled={busy} onClick={handleCreateNamespace}>创建工作空间</button>
+              <button className="btn" disabled={busy} onClick={handleBootstrapDemo}>用订单示例体验</button>
+            </div>}
           </main>
         )}
         {showWorkbench && activeNs && view === "actions" && (
@@ -802,16 +728,21 @@ export function App() {
             sources={sources}
             ontologies={ontologies}
             refresh={() => loadWorkspace(activeNs)}
-            inbox={() => setView("inbox")}
+            inbox={() => navigate("inbox")}
           />
         )}
-        {identity && view === "desk" && loadedSpace === activeNs && (
+        {identity && (view === "desk" || view === "mine") && loadedSpace === activeNs && (
           <DecisionDesk
             role={identity.role}
+            mining={view === "mine"}
+            openMining={() => navigate("mine")}
+            openSources={() => navigate("sources")}
+            openEvaluation={() => navigate("eval")}
+            openGraph={admin ? () => navigate("live") : undefined}
             key={activeNs}
             ns={activeNs}
             sources={sources}
-            changes={changesets}
+            changes={pendingChanges}
             ontologies={ontologies}
             runs={evalRuns}
             busy={busy}
@@ -821,13 +752,14 @@ export function App() {
             }}
             demo={handleBootstrapDemo}
             add={() => (activeNs ? setShowAddSource(true) : void handleCreateNamespace())}
-            settings={() => setView("settings")}
-            inbox={() => setView("inbox")}
+            settings={() => navigate("settings")}
+            inbox={() => navigate("inbox")}
             review={async (id) => {
-              setActiveCsId(id);
               await refreshChangeset(id);
-              setWorkbenchOpen(true);
-              setView("review");
+              if (currentSpace.current === activeNs) {
+                setActiveCsId(id);
+                navigate("review");
+              }
             }}
           />
         )}
@@ -835,25 +767,26 @@ export function App() {
           {/* View 0: 本体图谱 */}
           {view === "live" && activeNs && (
             <LivingGraphView
+              key={activeNs}
               namespaceSlug={activeNs}
               onJumpToReview={async (csId) => {
                 if (csId) {
                   setActiveCsId(csId);
                   await refreshChangeset(csId);
                 }
-                setView("review");
+                navigate("review");
               }}
-              onJumpToSources={() => setView("sources")}
-              onJumpToPlayground={() => setView("playground")}
+              onJumpToMining={() => navigate("mine")}
+              onJumpToSources={() => navigate("sources")}
+              onJumpToPlayground={() => navigate("playground")}
               onBanner={setStatusBanner}
             />
           )}
 
           {/* View 1: 变更评审 (Guided Decision-First Review Workbench) */}
-          {view === "review" && (
+          {view === "review" && reviewer && activeNs && (
             <ReviewWorkbench
               sources={sources}
-              activeNs={activeNs}
               changesets={changesets}
               activeCsId={activeCsId}
               csDetail={csDetail}
@@ -875,13 +808,12 @@ export function App() {
               onBatchApproveP2={handleBatchApproveP2}
               onPublish={handlePublish}
               onSendChat={handleSendChat}
-              onBootstrapDemo={handleBootstrapDemo}
-              onOpenAddSource={() => setShowAddSource(true)}
+              onOpenMining={admin ? () => navigate("mine") : undefined}
             />
           )}
 
           {/* View 2: 数据源 (Keep Data In Place + Zero-Config Auto Sync) */}
-          {view === "sources" && (
+          {view === "sources" && activeNs && (
             <div className="page-scroll">
               <div className="page-container">
                 <div className="page-header">
@@ -893,25 +825,16 @@ export function App() {
                     </p>
                   </div>
                   <div style={{ display: "flex", gap: 8 }}>
-                    <button className="btn" disabled={busy} onClick={handleBootstrapDemo}>
-                      加载 OMS 示例
-                    </button>
-                    <button
-                      className="btn btn-primary"
-                      disabled={busy || !activeNs || sources.length === 0}
-                      onClick={async () => {
-                        setBusy(true);
-                        try {
-                          await api.runMining(activeNs);
-                          await loadWorkspace(activeNs);
-                          setView("review");
-                        } finally {
-                          setBusy(false);
-                        }
-                      }}
-                    >
-                      <Play size={14} strokeWidth={1.5} /> 运行本体挖掘
-                    </button>
+                    {admin && !sources.length && (
+                      <button className="btn" disabled={busy} onClick={handleBootstrapDemo}>
+                        用订单示例体验
+                      </button>
+                    )}
+                    {sources.length > 0 && (
+                      <button className="btn" disabled={busy} onClick={() => navigate("mine")}>
+                        <ScanSearch size={15} /> 前往本体挖掘
+                      </button>
+                    )}
                   </div>
                 </div>
 
@@ -1092,9 +1015,15 @@ export function App() {
           {/* View 3: 检索验证 */}
           {view === "playground" && activeNs && <PlaygroundPanel namespaceSlug={activeNs} />}
 
-          {/* Views 4-8: 本体目录 / 指标口径 / MCP 与授权 / 质量评测 / 平台设置 */}
+          {/* 本体目录、指标口径、Agent 接入、评测和运行端 */}
           {isGovernanceView && activeNs && (
             <GovernanceCenter
+              key={activeNs + ":" + view}
+              builder={builder}
+              admin={admin}
+              onMining={() => navigate(builder ? "mine" : "desk")}
+              onDesk={() => navigate("desk")}
+              pendingCount={pendingCount}
               section={view as GovernanceSection}
               namespaceSlug={activeNs}
               ontologies={ontologies}
@@ -1111,15 +1040,15 @@ export function App() {
           namespaceSlug={activeNs}
           onClose={() => setShowAddSource(false)}
           onCreated={async (mine) => {
-            setView("desk");
+            navigate("mine");
             setStatusBanner("扫描完成。");
             if (mine) {
               const domain = ontologies.find((o) => o.kind === "induced" && o.slug !== "manual");
               try {
                 await api.runMining(activeNs, domain?.slug || "enterprise-domain", domain?.name);
-                setStatusBanner("已整理规则。请核对分歧，再试算发布。");
+                setStatusBanner("本体挖掘完成。请核对分歧并试算。");
               } catch (e) {
-                setStatusBanner("扫描已完成，规则整理失败。" + String(e));
+                setStatusBanner("扫描已完成，本体挖掘失败。" + String(e));
               }
             }
             await loadWorkspace(activeNs);

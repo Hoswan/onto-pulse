@@ -320,11 +320,13 @@
 .desk-answer > .btn {
   margin: 8px 8px 0 0;
 }
-.desk-inner > .desk-line:first-child {
+.desk-inner > .desk-line:first-child,
+.desk-inner > h1 + .desk-line {
   justify-content: flex-start;
   gap: 16px;
 }
-.desk-inner > .desk-line:first-child button {
+.desk-inner > .desk-line:first-child button,
+.desk-inner > h1 + .desk-line button {
   margin-left: auto;
 }
 .runtime-state {
@@ -552,4 +554,129 @@
 }
 [hidden] {
   display: none !important;
+}
+
+/* The primary actions stay visible while optional inputs and SQL stay folded. */
+.desk-inner:has(.mining-options) {
+  max-width: 1180px;
+}
+.desk-inner > h1:first-child {
+  margin-top: 0;
+}
+.mining-options {
+  margin: 20px 0;
+  border-block: 1px solid var(--border-hairline);
+}
+.mining-options details {
+  border-top: 1px solid var(--border-hairline);
+}
+.mining-options summary,
+.mining-again > summary,
+.evaluation-page summary {
+  color: var(--ink-secondary);
+  font-size: 13px;
+  cursor: pointer;
+  padding: 12px 0;
+}
+.mining-options fieldset {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 20px;
+  min-width: 0;
+  border: none;
+  padding: 0 0 16px;
+  margin: 0;
+}
+.mining-options legend {
+  font-size: 13px;
+  margin-bottom: 8px;
+}
+.mining-options label {
+  max-width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.mining-options textarea {
+  width: 100%;
+  font: inherit;
+  padding: 10px 12px;
+  min-height: 76px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  margin-bottom: 16px;
+}
+.mining-run, .eval-guidance {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding-block: 20px;
+}
+.mining-run strong {
+  font-size: 16px;
+}
+.mining-run p {
+  margin: 4px 0 0;
+}
+.desk-start .btn {
+  margin: 0 8px 8px 0;
+}
+.mining-again + .desk-columns {
+  margin-top: 4px;
+}
+.evaluation-page {
+  background: var(--bg-surface);
+}
+.evaluation-page .page-title {
+  font-weight: 600;
+  font-size: 24px;
+}
+.evaluation-page :is(.page-header, .card-header, .card-header > div) {
+  flex-wrap: wrap;
+  max-width: 100%;
+}
+.evaluation-page .card {
+  min-width: 0;
+  overflow: auto;
+  box-shadow: none;
+}
+.eval-guidance {
+  border-top: 1px solid var(--border-hairline);
+  padding-bottom: 0;
+  color: var(--ink-secondary);
+}
+.eval-guidance label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  white-space: nowrap;
+}
+.eval-guidance .workspace-picker {
+  flex: 0 1 auto;
+  max-width: 100%;
+}
+.evaluation-page .eval-detail-card {
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+@media (max-width: 760px) {
+  .evaluation-page {
+    padding: 20px 16px;
+  }
+  .evaluation-page .card {
+    padding: 12px;
+  }
+  .eval-guidance label {
+    flex-wrap: wrap;
+  }
+  .eval-guidance .workspace-picker {
+    width: 100%;
+  }
+  .desk .desk-line, .desk .desk-start {
+    flex-wrap: wrap;
+  }
 }

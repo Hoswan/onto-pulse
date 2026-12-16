@@ -1,3 +1,4 @@
+import { MiningPanel } from "./MiningPanel";
 import { ActionReview } from "./ActionDefinitions";
 import { DecisionAction, type Offer } from "./ActionInbox";
 import { useEffect, useState } from "react";
@@ -18,6 +19,11 @@ import "./desk.css";
 
 interface Props {
   role: string;
+  mining: boolean;
+  openMining: () => void;
+  openSources: () => void;
+  openEvaluation: () => void;
+  openGraph?: () => void;
   ns: string;
   sources: DataSource[];
   changes: ChangesetSummary[];
@@ -150,6 +156,11 @@ const amount = (v: unknown) => {
 };
 export function DecisionDesk({
   role,
+  mining,
+  openMining,
+  openSources,
+  openEvaluation,
+  openGraph,
   ns,
   sources,
   changes,
@@ -177,24 +188,25 @@ export function DecisionDesk({
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
   const [working, setWorking] = useState(false);
+  useEffect(() => {
+    setNotice("");
+    setError("");
+  }, [mining]);
   const [detail, setDetail] = useState<ChangesetDetail>();
   const [task, setTask] = useState<AgentTaskInfo>();
   const [selected, setSelected] = useState("");
   const [history, setHistory] = useState<{ version: number; title: string }[]>([]);
   const [selectedDomain, setSelectedDomain] = useState("");
   const domains = ontologies.filter((o) => o.kind !== "builtin" && o.status === "published");
-  const live = domains.find((o) => o.slug === selectedDomain) || domains[0];
-  const domain = live?.slug || "enterprise-domain";
-  const pending = changes.filter(
-    (c) =>
-      ["draft", "in_review"].includes(c.status) &&
-      (!live ||
-        !c.ontology_id ||
-        (c.ontology_id === live.id && c.summary_json.base_version === live.version) ||
-        c.summary_json.base_version === 0),
-  );
+  const live = domains.find((o) => o.slug === selectedDomain) ||
+    domains.find((o) => o.id === changes[0]?.ontology_id) || domains[0];
+  const candidate = ontologies.find((o) => o.kind === "induced" && o.slug !== "manual");
+  const domain = live?.slug || candidate?.slug || "enterprise-domain";
+  const pending = changes.filter((c) => !live || !c.ontology_id || c.ontology_id === live.id ||
+    !domains.some((o) => o.id === c.ontology_id));
   const change = pending.find((c) => c.id === selected) || pending[0];
   const id = change?.id;
+  const running = !!task && ["queued", "claimed", "running"].includes(task.status);
   const run = runs.find((r) => !r.is_preview && r.total_scenarios > 0);
   const ready = sources.filter((s) => s.sync_status === "ready").length;
   const blocked = working || busy;
@@ -355,6 +367,27 @@ export function DecisionDesk({
       }),
     );
   }
+  function startMining(sourceIds: string[], runtimeId: string, goal: string) {
+    return act(async () => {
+      if (runtimeId) {
+        const names = sources.filter((s) => sourceIds.includes(s.id)).map((s) => s.name);
+        const result = await api.createAgentTask(ns, {
+          runtime_id: runtimeId,
+          task_type: "mine_ontology",
+          title: goal.slice(0, 100) || "本体挖掘",
+          prompt: `目标 ontology_slug 为 ${domain}。仅分析所选来源 ${JSON.stringify(names)}。根据证据提出对象、关系和业务规则，标明分歧。
+${goal}`,
+          context: { ontology_slug: domain, source_ids: sourceIds },
+        });
+        setTask(result);
+        return;
+      }
+      const cs = await api.runMining(ns, domain, live?.name || candidate?.name, sourceIds);
+      setSelected(cs.id);
+      await refresh();
+      setNotice("已生成候选方案，请核对以下变更并试算。");
+    });
+  }
   const decisions =
     detail?.items.filter(
       (i) =>
@@ -367,8 +400,9 @@ export function DecisionDesk({
     !answer.has_more &&
     ["tier1_governed_metric", "tier2_recipe"].includes(answer.tier);
   return (
-    <main className="desk">
+    <main className="desk" key={mining ? "mine" : "desk"}>
       <div className="desk-inner">
+        {mining && <h1>本体挖掘</h1>}
         <div className="desk-line">
           {reader ? (
             <span className="desk-kicker">按当前账号的授权范围查询</span>
@@ -378,7 +412,7 @@ export function DecisionDesk({
               {sources.length ? `${ready} / ${sources.length} 个来源已就绪` : "尚未接入数据"}
             </span>
           )}
-          {builder && (
+          {builder && sources.length > 0 && (
             <span className="runtime-state" title={online?.display_name}>
               {online
                 ? `${online.display_name || online.provider} 在线`
@@ -406,15 +440,15 @@ export function DecisionDesk({
               ))}
             </select>
           )}
-          {builder && (
+          {builder && sources.length > 0 && (
             <button className="btn btn-ghost" onClick={add} disabled={blocked}>
-              {ns ? "接入数据" : "创建工作空间"}
+              接入数据
             </button>
           )}
         </div>
-        {!reader && !live && (
+        {!reader && !live && (mining || !sources.length) && (
           <ol className="desk-flow" aria-label="首次接入进度">
-            {["接入数据", "扫描结构", "整理规则", "核对分歧", "试算发布"].map((name, i) => {
+            {["接入数据", "扫描结构", "本体挖掘", "核对分歧", "试算发布"].map((name, i) => {
               const current = !sources.length ? 0 : !ready ? 1 : !change ? 2 : decisions.length ? 3 : 4;
               return (
                 <li key={name} aria-current={i === current ? "step" : undefined}>
@@ -424,16 +458,30 @@ export function DecisionDesk({
             })}
           </ol>
         )}
-        <h1>{sources.length || reader ? "业务查询" : "接入第一个数据源"}</h1>
+        {!mining && <h1>{sources.length || reader ? "业务查询" : "接入第一个数据源"}</h1>}
         {!sources.length && !reader ? (
           <section className="desk-start">
-            <p>接入业务数据和规则，系统会整理证据，把有分歧的地方交给你确认。</p>
+            <p>{builder ? "接入数据源后，系统会扫描结构、挖掘本体，并把有分歧的地方交给你确认。" : "请联系数据工程师接入数据并生成候选方案。"}</p>
+            {builder && <button className="btn btn-secondary" onClick={add} disabled={blocked}>
+              {ns ? "接入数据源" : "创建工作空间"}
+            </button>}
             {role === "admin" && (
               <button disabled={blocked} className="btn btn-primary" onClick={() => void demo()}>
                 用订单示例体验 <ArrowRight size={15} />
               </button>
             )}
           </section>
+        ) : mining ? (
+          <MiningPanel
+            key={domain + (id || "")}
+            sources={sources}
+            agents={agents}
+            blocked={blocked || running}
+            pending={!!change}
+            openSources={openSources}
+            settings={role === "admin" ? settings : undefined}
+            start={startMining}
+          />
         ) : (
           <>
             <form
@@ -634,25 +682,18 @@ export function DecisionDesk({
             {builder && (
               <div className="desk-line desk-tools">
                 <button
+                  hidden={!online && !answer?.incomplete && !!live}
                   disabled={blocked || !online || !question.trim()}
                   className="btn btn-ghost"
                   onClick={() => void act(() => delegate(false))}
                 >
                   请本地助手建立计算方案
                 </button>
-                <button
-                  disabled={blocked}
-                  className="btn btn-ghost"
-                  onClick={() =>
-                    void act(async () => {
-                      const cs = await api.runMining(ns, domain, live?.name);
-                      setSelected(cs.id);
-                      await refresh();
-                    })
-                  }
-                >
-                  从已有资料整理规则
-                </button>
+                {!live && (
+                  <button disabled={blocked} className="btn btn-ghost" onClick={openMining}>
+                    前往本体挖掘 <ArrowRight size={14} />
+                  </button>
+                )}
               </div>
             )}
           </>
@@ -678,7 +719,7 @@ export function DecisionDesk({
         {error && (
           <div className="desk-warning" role="alert">
             {error}{" "}
-            {error.includes("平台设置") && (
+            {role === "admin" && error.includes("平台设置") && (
               <button className="btn" onClick={settings}>
                 平台设置
               </button>
@@ -686,14 +727,14 @@ export function DecisionDesk({
           </div>
         )}
         {notice && <p role="status">{notice}</p>}
-        {!reader && (!!sources.length || !!id) && (
+        {!reader && (!!id || (mining && !!live) || (!builder && !!sources.length)) && (
           <div className="desk-columns">
             <section>
               <div className="desk-line">
                 <h2>
                   待确认变更 <small>{pending.length}</small>
                 </h2>
-                {id && (
+                {id && canApprove && (
                   <button
                     className="btn btn-ghost"
                     disabled={blocked}
@@ -704,7 +745,10 @@ export function DecisionDesk({
                 )}
               </div>
               {!change ? (
-                <p>当前没有待确认的变更。</p>
+                <>
+                  <p>当前没有待确认的变更。</p>
+                  {live && openGraph && <button className="btn" onClick={openGraph}>查看本体图谱</button>}
+                </>
               ) : (
                 <>
                   {pending.length > 1 ? (
@@ -720,6 +764,9 @@ export function DecisionDesk({
                       {pending.map((c) => (
                         <option key={c.id} value={c.id}>
                           {c.title}
+                          {pending.some((other) => other.id !== c.id && other.title === c.title)
+                            ? " · " + new Date(c.created_at).toLocaleString("zh-CN")
+                            : ""}
                         </option>
                       ))}
                     </select>
@@ -734,6 +781,9 @@ export function DecisionDesk({
                     .map((i) => (
                       <ActionReview key={i.id} payload={i.payload_json} sources={sources} />
                     ))}
+                  {decisions.length > 0 && (
+                    <p>有 {decisions.length} 项需要核对。{canApprove ? "选择口径后将自动试算。" : "请业务审批人确认口径并发布。"}</p>
+                  )}
                   {decisions.map((i) => (
                     <div className="desk-decision" key={i.id}>
                       <strong>{plain(i.payload_json.title || i.payload_json.name)}</strong>
@@ -768,6 +818,7 @@ export function DecisionDesk({
                           </button>
                         ))}
                       <button
+                        hidden={!canApprove}
                         className="btn btn-ghost"
                         disabled={blocked}
                         onClick={() => void act(() => review(id))}
@@ -787,7 +838,7 @@ export function DecisionDesk({
                             {metric.unit === "CNY" ? "元" : metric.unit}
                           </strong>
                           {metric.field &&
-                            typeof metric.value === "number" &&
+                            canApprove && typeof metric.value === "number" &&
                             !trial.business.some((b) => b.question === "查询指标 " + key) && (
                               <button
                                 className="btn btn-ghost"
@@ -819,7 +870,7 @@ export function DecisionDesk({
                                     setTrial(undefined);
                                     setTrial(await api.preview(ns, id));
                                     setNotice(
-                                      "已加入对账检查并重新试算。可在“本体工作台”的“质量评测”中管理固定样本。",
+                                      "已加入对账检查并重新试算。可在“本体评测 → 评测场景”中管理固定样本。",
                                     );
                                   })
                                 }
@@ -875,6 +926,7 @@ export function DecisionDesk({
                     </button>
                     <button
                       className="btn btn-primary"
+                      hidden={!canApprove}
                       disabled={!canApprove || blocked || !trial?.ready}
                       onClick={() =>
                         void act(async () => {
@@ -888,7 +940,7 @@ export function DecisionDesk({
                           setTrial(undefined);
                           setAnswer(undefined);
                           await refresh();
-                          setNotice(`已发布 v${published.published_version}。可在右侧查看历史版本。`);
+                          setNotice(`已发布 v${published.published_version}。可在本体图谱查看结果，或运行本体评测。`);
                         })
                       }
                     >
@@ -900,27 +952,19 @@ export function DecisionDesk({
             </section>
             <aside>
               <h2>
-                <ShieldCheck size={18} /> 线上验证
+                <ShieldCheck size={18} /> 本体评测
               </h2>
-              <p>
+              {live && <p>
                 {run
                   ? `最近通过 ${run.passed_scenarios} / ${run.total_scenarios} 项检查`
                   : "还没有线上检查记录"}
-              </p>
-              {run && <p>{new Date(run.created_at).toLocaleString("zh-CN")}</p>}
-              <button
-                className="btn btn-secondary"
-                disabled={blocked || !live}
-                onClick={() =>
-                  void act(async () => {
-                    const r = await api.runEvaluation(ns);
-                    await refresh();
-                    setNotice(`通过 ${r.passed_scenarios} / ${r.total_scenarios} 项检查`);
-                  })
-                }
-              >
-                立即验证
-              </button>
+              </p>}
+              {live && run && <p>{new Date(run.created_at).toLocaleString("zh-CN")}</p>}
+              {live ? (
+                <button className="btn btn-secondary" disabled={blocked} onClick={openEvaluation}>
+                  前往本体评测 <ArrowRight size={14} />
+                </button>
+              ) : <p>先试算并发布首个版本，再评测线上结果。</p>}
               {history.length > 0 && (
                 <>
                   <h2 className="desk-history">
@@ -935,6 +979,7 @@ export function DecisionDesk({
                         <button
                           className="btn btn-ghost"
                           disabled={blocked}
+                          hidden={!canApprove}
                           onClick={() =>
                             void act(async () => {
                               if (

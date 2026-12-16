@@ -13,7 +13,6 @@ import {
   GitFork,
   ListChecks,
   Network,
-  Plus,
   Scale,
   ShieldAlert,
   SkipForward,
@@ -24,7 +23,6 @@ import { CopilotPanel } from "./CopilotPanel";
 import { OntologyGraphCanvas } from "./OntologyGraphCanvas";
 
 interface Props {
-  activeNs: string;
   sources: DataSource[];
   changesets: ChangesetSummary[];
   activeCsId: string;
@@ -37,8 +35,7 @@ interface Props {
   onBatchApproveP2: () => Promise<void>;
   onPublish: () => Promise<void>;
   onSendChat: (message: string) => Promise<void>;
-  onBootstrapDemo: () => Promise<void>;
-  onOpenAddSource: () => void;
+  onOpenMining?: () => void;
 }
 
 const KIND_META: Record<
@@ -149,7 +146,6 @@ function defaultConfirmPrompt(item: ChangesetItem): string {
 }
 
 export function ReviewWorkbench({
-  activeNs,
   sources,
   changesets,
   activeCsId,
@@ -162,8 +158,7 @@ export function ReviewWorkbench({
   onBatchApproveP2,
   onPublish,
   onSendChat,
-  onBootstrapDemo,
-  onOpenAddSource,
+  onOpenMining,
 }: Props) {
   const [queueFilter, setQueueFilter] = useState<"pending" | "all">("all");
   const [stageMode, setStageMode] = useState<"card" | "graph">("card");
@@ -231,19 +226,14 @@ export function ReviewWorkbench({
             <ListChecks size={22} strokeWidth={1.5} />
           </div>
           <h2>暂无待评审的变更提案</h2>
-          <p>
-            接入关系型数据库、分析湖仓、代码库、业务文档或 API 后，系统会自动分析并生成待确认的本体与指标变更提案。
-          </p>
-          <div style={{ display: "flex", justifyContent: "center", gap: 10 }}>
-            <button className="btn btn-primary" disabled={busy} onClick={onBootstrapDemo}>
-              加载 OMS 示例并开始挖掘
-            </button>
-            {activeNs && (
-              <button className="btn" disabled={busy} onClick={onOpenAddSource}>
-                <Plus size={15} strokeWidth={1.5} /> 添加数据源
+          {onOpenMining ? (
+            <>
+              <p>先在本体挖掘中生成候选方案，再到这里逐项查看证据。</p>
+              <button className="btn btn-primary" disabled={busy} onClick={onOpenMining}>
+                前往本体挖掘
               </button>
-            )}
-          </div>
+            </>
+          ) : <p>请等待数据工程师提交新的变更提案。</p>}
         </div>
       </div>
     );

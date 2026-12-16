@@ -275,6 +275,29 @@ textarea:focus-visible {
   padding: 0;
 }
 
+.app-sidebar.collapsed .sidebar-item-label {
+  display: none;
+}
+
+@media (max-width: 760px) {
+  .app-sidebar.collapsed .sidebar-nav {
+    padding-inline: 3px;
+  }
+  .app-sidebar.collapsed .sidebar-nav .sidebar-item {
+    height: 50px;
+    gap: 3px;
+    flex-direction: column;
+    padding: 3px 0;
+  }
+  .app-sidebar.collapsed .sidebar-nav .sidebar-item-label {
+    display: block;
+    flex: none;
+    font-size: 11px;
+    line-height: 15px;
+    max-width: 100%;
+  }
+}
+
 .sidebar-item:hover {
   background: rgba(23, 23, 23, 0.045);
   color: var(--ink-primary);
@@ -1266,6 +1289,20 @@ textarea:focus-visible {
   box-shadow: var(--shadow-sm);
 }
 
+.empty-state .action-buttons {
+  justify-content: center;
+  flex-wrap: wrap;
+}
+
+@media (max-width: 760px) {
+  .empty-state {
+    max-width: calc(100% - 32px);
+    margin: 24px auto;
+    padding: 24px 16px;
+    overflow-y: auto;
+  }
+}
+
 .empty-state h1 {
   font-size: 18px;
   font-weight: 500;
@@ -1819,6 +1856,66 @@ textarea:focus-visible {
   gap: 12px;
   flex-shrink: 0;
   overflow: hidden;
+}
+
+@media (max-width: 980px) {
+  .living-workspace {
+    overflow-y: auto;
+  }
+  .living-top-strip {
+    padding: 12px 16px;
+  }
+  .living-stat-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .living-stat-card {
+    padding: 8px;
+    min-width: 0;
+  }
+  .living-stat-val {
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+  .living-controls-row > div {
+    flex-wrap: wrap;
+    max-width: 100%;
+  }
+  .living-controls-row :is(.ns-select, .segmented-control) {
+    max-width: 100%;
+    overflow-x: auto;
+    white-space: nowrap;
+  }
+  .living-main-split {
+    flex: none;
+    flex-direction: column;
+    overflow: visible;
+  }
+  .living-canvas-pane {
+    flex: none;
+    height: clamp(290px, 42vh, 440px);
+  }
+  .living-inspector {
+    width: 100%;
+    border-left: 0;
+    border-top: 1px solid var(--border-hairline);
+  }
+  .living-inspector .inspector-scroll {
+    flex: none;
+    overflow: visible;
+  }
+}
+@media (max-width: 600px) {
+  .living-canvas-pane {
+    height: clamp(370px, 56vh, 540px);
+  }
+  .living-stat-meta, .living-stat-label {
+    font-size: 11px;
+  }
+  .living-controls-row .seg-btn {
+    padding-inline: 6px;
+    font-size: 12px;
+  }
 }
 
 .timeline-label {
