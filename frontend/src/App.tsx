@@ -81,9 +81,9 @@ const VIEW_META: Record<ActiveView, { group: string; label: string }> = {
   metrics: { group: "本体图谱", label: "指标口径" },
   sources: { group: "配置", label: "数据源" },
   playground: { group: "本体评测", label: "检索验证" },
-  serving: { group: "配置", label: "Agent 接入" },
+  serving: { group: "Agent 接入", label: "CLI 与 MCP" },
   eval: { group: "本体", label: "本体评测" },
-  settings: { group: "平台设置", label: "助手与运行端" },
+  settings: { group: "配置", label: "Agent 接入" },
 };
 
 export function App() {
@@ -128,7 +128,7 @@ export function App() {
     };
   }, [activeNs, role, view]);
   const platformViews: ActiveView[] = admin
-    ? ["access", "settings", "alerts", "audit"]
+    ? ["access", "alerts", "audit"]
     : role === "steward"
       ? ["alerts", "audit"]
       : ["alerts"];
@@ -436,7 +436,7 @@ export function App() {
       items: [
         { key: "sources", icon: Database, visible: builder },
         { key: "actions", icon: Workflow, visible: showWorkbench },
-        { key: "serving", icon: KeyRound, visible: admin },
+        { key: "settings", icon: KeyRound, visible: admin, tabs: ["settings", "serving"] },
       ],
     },
   ];
@@ -448,7 +448,7 @@ export function App() {
     view === "eval" || view === "scenarios" || view === "settings";
   const needsSpace = !activeNs && view !== "desk" && view !== "mine";
   const tabLabels: Partial<Record<ActiveView, string>> = {
-    live: "图谱视图", mine: "挖掘与发布", eval: "评测结果",
+    settings: "运行端与任务", live: "图谱视图", mine: "挖掘与发布", eval: "评测结果",
   };
 
   return (
@@ -595,7 +595,7 @@ export function App() {
                       onClick={() => navigate(key)}
                     >
                       <Icon size={17} strokeWidth={1.65} />
-                      <span className="sidebar-item-label">{sidebarCollapsed && key === "serving" ? "Agent" : title}</span>
+                      <span className="sidebar-item-label">{sidebarCollapsed && key === "settings" ? "Agent" : title}</span>
                       {!sidebarCollapsed && !!badge && <span className="sidebar-item-count">{badge}</span>}
                     </button>
                   );
@@ -621,7 +621,7 @@ export function App() {
             <button
               type="button"
               className={`sidebar-item ${platform ? "active" : ""}`}
-              onClick={() => navigate(admin ? "settings" : role === "steward" ? "audit" : "alerts")}
+              onClick={() => navigate(admin ? "access" : role === "steward" ? "audit" : "alerts")}
               title="平台设置"
             >
               <Settings size={16} />
@@ -697,6 +697,7 @@ export function App() {
                 {tabLabels[v] || VIEW_META[v].label}
               </button>
             ))}
+            {admin && platform && <button onClick={() => navigate("settings")}>助手与运行端 ↗</button>}
           </nav>
         )}
         {identity && activeNs && view === "inbox" && (

@@ -1,3 +1,4 @@
+import { RuntimePicker, RuntimeSetup, useAgentFeed, runtimeName } from "./RuntimeAccess";
 import { ReleaseChecks } from "./Operations";
 import { useCallback, useEffect, useState } from "react";
 import {
@@ -13,14 +14,12 @@ import {
   RefreshCw,
   ShieldCheck,
   Sparkles,
-  Terminal,
   Trash2,
   Upload,
   XCircle,
 } from "lucide-react";
 import { api } from "../api";
 import type {
-  AgentRuntimeInfo,
   AgentTaskInfo,
   EvalRun,
   EvalScenario,
@@ -190,11 +189,17 @@ export function GovernanceCenter({
     error?: string;
   } | null>(null);
 
-  // Local Agent Runtime & Tasks state (Multica-style)
-  const [daemonKey,setDaemonKey]=useState("");
-  useEffect(()=>setDaemonKey(""),[namespaceSlug]);
-  const [runtimes, setRuntimes] = useState<AgentRuntimeInfo[]>([]);
-  const [agentTasks, setAgentTasks] = useState<AgentTaskInfo[]>([]);
+  const { agents: runtimes, tasks: recentTasks } = useAgentFeed(
+    namespaceSlug, builder && (section === "eval" || section === "settings"),
+  );
+  const [history, setHistory] = useState<AgentTaskInfo[]>([]);
+  const agentTasks = [...recentTasks, ...history.filter((t) => !recentTasks.some((r) => r.id === t.id))];
+  const [agentId, setAgentId] = useState("");
+  const [dispatched, setDispatched] = useState<AgentTaskInfo>();
+  const currentTask = dispatched?.status === "cancelled" ? dispatched :
+    recentTasks.find((t) => t.id === dispatched?.id) || dispatched;
+  const evaluating = !!currentTask && ["queued", "claimed", "running"].includes(currentTask.status);
+  const runtime = runtimes.find((r) => r.id === agentId && r.status === "online");
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
 
   // Eval Scenarios & Selected Run state
@@ -220,22 +225,16 @@ export function GovernanceCenter({
   const loadGovernance = useCallback(async () => {
     // Evaluating a published version never requires admin settings or grant details.
     if (evaluation) {
-      const [scenarios, available] = await Promise.all([
-        api.listEvalScenarios(namespaceSlug),
-        admin ? api.listRuntimes(namespaceSlug) : Promise.resolve([]),
-      ]);
-      setEvalScenarios(scenarios);
-      setRuntimes(available);
+      setEvalScenarios(await api.listEvalScenarios(namespaceSlug));
       return;
     }
-    const [llmCfg, mList, expList, gList, scList, lgRes, rtList, taskList] = await Promise.all([
+    const [llmCfg, mList, expList, gList, scList, lgRes, taskList] = await Promise.all([
       api.getLlmSettings(),
       api.listMetrics(namespaceSlug),
       api.listExperiences(namespaceSlug).catch(() => []),
       api.listGrants(namespaceSlug),
       api.listEvalScenarios(namespaceSlug),
       api.getLivingGraph(namespaceSlug).catch(() => null),
-      api.listRuntimes(namespaceSlug).catch(() => []),
       api.listAgentTasks(namespaceSlug).catch(() => []),
     ]);
     setLlmBaseUrl(String(llmCfg.llm_base_url || ""));
@@ -246,8 +245,7 @@ export function GovernanceCenter({
     setExperiences(expList);
     setGrants(gList);
     setEvalScenarios(scList);
-    setRuntimes(rtList);
-    setAgentTasks(taskList);
+    setHistory(taskList);
     if (lgRes) {
       const objs: Array<{ name: string; display_name: string; table: string }> = [];
       const seenTbl = new Set<string>();
@@ -289,6 +287,33 @@ export function GovernanceCenter({
       setSelectedRunId(latest?.id ?? null);
     }
   }, [evalRuns, selectedRunId, latest]);
+
+  useEffect(() => {
+    if (currentTask?.status !== "completed" || !currentTask.result_eval_run_id) return;
+    const resultId = currentTask.result_eval_run_id;
+    void onRefresh().then(() => setSelectedRunId(resultId)).catch((e) => onBanner(String(e)));
+  }, [currentTask?.status, currentTask?.result_eval_run_id]);
+
+  const dispatchEvaluation = async (previous?: EvalRun) => {
+    if (!runtime || evaluating || busy) return;
+    const candidate = previous?.is_preview ? previous.changeset_id : null;
+    setBusy(true);
+    try {
+      const task = await api.createAgentTask(namespaceSlug, {
+        task_type: "eval_diagnose",
+        runtime_id: runtime.id,
+        title: candidate ? "候选版本评测与诊断" : "线上本体评测与诊断",
+        prompt: (candidate ? `评测候选方案，使用 --changeset-id ${candidate}。` : "重新评测当前已发布的本体。") +
+          "返回本次评测记录，诊断失败场景，必要时提交最小修复提案，禁止直接发布。",
+        context: { eval_run_id: previous?.id, changeset_id: candidate || undefined },
+      });
+      setDispatched(task);
+    } catch (e) {
+      onBanner(String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const scopedMcpUrl = `${window.location.origin}/api/v1/namespaces/${namespaceSlug}/mcp`;
   const effectiveKey = latestApiKey || "<可选：填入下方生成的 X-Grant-Key>";
@@ -356,7 +381,7 @@ export function GovernanceCenter({
   };
 
   return (
-    <div className={evaluation ? "page-scroll evaluation-page" : "page-scroll"} key={section}>
+    <div className={evaluation ? "page-scroll evaluation-page" : section === "settings" ? "page-scroll runtime-page" : "page-scroll"} key={section}>
       <div className="page-container" style={{ maxWidth: 960 }}>
         {/* ============================================================
             1. 本体目录 (Ontologies + W3C OWL 2 / R2RML / BYOO)
@@ -832,9 +857,9 @@ export function GovernanceCenter({
           <>
             <div className="page-header">
               <div>
-                <h1 className="page-title">Agent 接入</h1>
+                <h1 className="page-title">CLI 与 MCP</h1>
                 <p className="page-subtitle">
-                  支持 CLI + Skill 与工作空间专属 MCP 双协议接入，向消费侧 Agent 仅暴露统一业务语义并自动屏蔽底层存储协议与敏感字段
+                  让外部 Agent 查询工作空间的业务数据。要让 Agent 执行本体挖掘和评测，请打开「运行端与任务」。
                 </p>
               </div>
               <button
@@ -1580,7 +1605,6 @@ export function GovernanceCenter({
         )}
         {section === "eval" && (() => {
           const selectedRun = evalRuns.find((r) => r.id === selectedRunId) || latest;
-          const runtime = admin && runtimes.find((r) => r.status === "online");
           return (
             <>
               <div className="page-header">
@@ -1595,7 +1619,8 @@ export function GovernanceCenter({
                   </p>
                 </div>
                 {published && (
-                  <button className="btn btn-primary" disabled={busy} onClick={async () => {
+                  <button className="btn btn-primary" disabled={busy || evaluating || (!!agentId && !runtime)} onClick={async () => {
+                    if (agentId) return dispatchEvaluation();
                     setBusy(true);
                     try {
                       const run = await api.runEvaluation(namespaceSlug);
@@ -1610,10 +1635,26 @@ export function GovernanceCenter({
                       setBusy(false);
                     }
                   }}>
-                    <Play size={14} /> {busy ? "处理中…" : "开始评测"}
+                    <Play size={14} /> {busy || evaluating ? "评测中…" : agentId ? "开始评测并诊断" : "开始评测"}
                   </button>
                 )}
               </div>
+              {builder && (
+                <RuntimePicker ns={namespaceSlug} admin={admin} agents={runtimes} value={agentId}
+                  change={setAgentId} label="评测方式" disabled={busy || evaluating} />
+              )}
+              {currentTask && (
+                <p role="status" className="runtime-task">
+                  {currentTask.runtime_name} · {currentTask.error_message || currentTask.result_summary ||
+                    (currentTask.status === "queued" ? "等待 Agent 领取任务" :
+                      currentTask.status === "cancelled" ? "任务已取消" : evaluating ? "正在运行评测并诊断失败项" : "任务已结束")}
+                  {currentTask.result_changeset_id && " · 修复提案已提交，请到本体挖掘核对。"}
+                  {evaluating && <button className="btn btn-sm" disabled={busy} onClick={async () => {
+                    try { setDispatched(await api.cancelTask(namespaceSlug, currentTask.id)); }
+                    catch (e) { onBanner(String(e)); }
+                  }}>取消任务</button>}
+                </p>
+              )}
               {(!published || pendingCount > 0) && (
                 <div className="eval-guidance">
                   <span>{pendingCount
@@ -1642,25 +1683,11 @@ export function GovernanceCenter({
                       <ChevronDown size={16} aria-hidden="true" />
                     </span>
                   </label>
-                  {selectedRun.passed_scenarios < selectedRun.total_scenarios && runtime ? (
-                    <button className="btn" disabled={busy} onClick={async () => {
-                      setBusy(true);
-                      try {
-                        const task = await api.createAgentTask(namespaceSlug, {
-                          task_type: "eval_diagnose",
-                          runtime_id: runtime.id,
-                          title: "评测诊断与修复",
-                          prompt: `诊断评测记录 ${selectedRun.id} 中未通过的场景，并提交修复提案。`,
-                          context: { eval_run_id: selectedRun.id },
-                        });
-                        onBanner(`已派发诊断任务 ${task.id.slice(0, 8)}，可在「平台设置 → 助手与运行端」查看进度。`);
-                      } catch (e) {
-                        onBanner(String(e));
-                      } finally {
-                        setBusy(false);
-                      }
-                    }}>
-                      <Cpu size={14} /> 请助手诊断
+                  {selectedRun.passed_scenarios < selectedRun.total_scenarios && runtime &&
+                    (!selectedRun.is_preview || selectedRun.changeset_id) ? (
+                    <button className="btn" disabled={busy || evaluating}
+                      onClick={() => void dispatchEvaluation(selectedRun)}>
+                      <Cpu size={14} /> {selectedRun.is_preview ? "重跑候选试算并诊断" : "复测线上版本并诊断"}
                     </button>
                   ) : published && <button className="btn" onClick={onDesk}>去决策台提问</button>}
                 </div>
@@ -1801,16 +1828,15 @@ export function GovernanceCenter({
             5. Agent Runtime (Multica-style Local Agent Runtime + Optional LLM Fallback)
             ============================================================ */}
         {section === "settings" && (() => {
-          const daemonSetupSnippet = `ontopulse --profile agent setup --url "${window.location.origin}" --workspace "${namespaceSlug}" --key-stdin\nontopulse --profile agent daemon start`;
           const selectedTask =
             agentTasks.find((t) => t.id === selectedTaskId) || agentTasks[0] || null;
           return (
             <>
               <div className="page-header">
                 <div>
-                  <h1 className="page-title">Agent Runtime</h1>
+                  <h1 className="page-title">接入本机 Agent</h1>
                   <p className="page-subtitle">
-                    复用你本机已有的 Claude Code、Codex、Antigravity 或 Cursor 执行本体挖掘、漂移修复与评测诊断；请在专用目录启动，模型提供方可能接收任务上下文和查询结果
+                    用自己的 CLI 执行本体挖掘、评测和诊断。Agent 提交的变更需要评审后才能发布。
                   </p>
                 </div>
                 <div style={{ display: "flex", gap: 8, alignItems: "center", flexShrink: 0 }}>
@@ -1820,7 +1846,7 @@ export function GovernanceCenter({
                     />
                     {onlineRuntimes.length > 0
                       ? `${onlineRuntimes.length} 个本机 Agent 在线`
-                      : "未挂载本机 Agent"}
+                      : "暂无在线 Agent"}
                   </span>
                   <button
                     className="btn btn-sm"
@@ -1833,7 +1859,8 @@ export function GovernanceCenter({
                 </div>
               </div>
 
-              {/* Card 1: Registered Local Agent Runtimes */}
+              <RuntimeSetup ns={namespaceSlug} agents={runtimes} admin={admin} />
+              {/* Registered runtimes */}
               <div className="card" style={{ padding: 0, overflow: "hidden" }}>
                 <div
                   style={{
@@ -1847,10 +1874,10 @@ export function GovernanceCenter({
                 >
                   <div>
                     <div style={{ fontWeight: 500, fontSize: 14 }}>
-                      已挂载的本机 Agent Runtime（{runtimes.length}）
+                      已注册的运行端（{runtimes.length}）
                     </div>
                     <div style={{ fontSize: 12, color: "var(--ink-muted)", marginTop: 2 }}>
-                      本机运行 <code className="mono">ontopulse daemon start</code> 后会自动扫描并注册可用 CLI，通过短时效任务令牌安全认领工作空间任务
+                      回到「本体挖掘」或「本体评测」即可按工具和主机选择运行端。
                     </div>
                   </div>
                 </div>
@@ -1863,7 +1890,7 @@ export function GovernanceCenter({
                       fontSize: 13,
                     }}
                   >
-                    尚未检测到在线的本机 Agent Runtime。请先在下方生成专用密钥并按提示连接。
+                    按上方步骤连接后，运行端会自动出现在这里。
                   </div>
                 ) : (
                   <table className="table-clean">
@@ -1887,7 +1914,7 @@ export function GovernanceCenter({
                           <tr key={rt.id}>
                             <td>
                               <div style={{ fontWeight: 500, color: "var(--ink-primary)" }}>
-                                {rt.display_name}
+                                {runtimeName(rt)}
                               </div>
                               <div className="mono" style={{ fontSize: 11.5, color: "var(--ink-muted)" }}>
                                 {rt.provider}
@@ -1913,7 +1940,7 @@ export function GovernanceCenter({
                                 <button
                                   type="button"
                                   className="btn btn-sm"
-                                  disabled={busy}
+                                  disabled={busy || rt.status !== "online"}
                                   onClick={async () => {
                                     setBusy(true);
                                     try {
@@ -1927,6 +1954,8 @@ export function GovernanceCenter({
                                       setSelectedTaskId(task.id);
                                       await loadGovernance();
                                       onBanner(`已向 ${rt.display_name} 派发本体挖掘任务。`);
+                                    } catch (e) {
+                                      onBanner(String(e));
                                     } finally {
                                       setBusy(false);
                                     }
@@ -1937,7 +1966,7 @@ export function GovernanceCenter({
                                 <button
                                   type="button"
                                   className="btn btn-sm"
-                                  disabled={busy}
+                                  disabled={busy || rt.status !== "online"}
                                   onClick={async () => {
                                     setBusy(true);
                                     try {
@@ -1951,6 +1980,8 @@ export function GovernanceCenter({
                                       setSelectedTaskId(task.id);
                                       await loadGovernance();
                                       onBanner(`已向 ${rt.display_name} 派发评测诊断任务。`);
+                                    } catch (e) {
+                                      onBanner(String(e));
                                     } finally {
                                       setBusy(false);
                                     }
@@ -1986,59 +2017,6 @@ export function GovernanceCenter({
                 )}
               </div>
 
-              {/* Card 2: Local Daemon Onboarding */}
-              <div className="card">
-                <div className="card-header">
-                  <div>
-                    <h2 className="card-title">快速挂载本机 Coding Agent</h2>
-                    <p className="card-desc">
-                      在专用工作目录执行第一行，按提示输入运行端密钥，再执行第二行。请勿把密钥写入命令历史。
-                    </p>
-                  </div>
-                  <button
-                    className="btn btn-sm"
-                    onClick={() => {
-                      void navigator.clipboard.writeText(daemonSetupSnippet);
-                      onBanner("已复制本机挂载命令。");
-                    }}
-                  >
-                    <Copy size={13} strokeWidth={1.5} /> 一键复制
-                  </button>
-                </div>
-                <button className="btn btn-secondary" disabled={busy||!!daemonKey} onClick={async()=>{
-                  try {
-                    const result=await api.createGrant(namespaceSlug,{role:"runtime",name:"运行端-"+Date.now(),table_allowlist:[],column_denylist:[],doc_acl_tags:[]});
-                    setDaemonKey(String(result.api_key));
-                  }catch(e){onBanner(String(e))}
-                }}>生成运行端密钥</button>
-                {daemonKey&&<button className="btn" onClick={async()=>{await navigator.clipboard.writeText(daemonKey);setDaemonKey("");onBanner("已复制，请在终端密钥提示处粘贴。")}}>复制一次并隐藏</button>}
-                <pre className="code-block">{daemonSetupSnippet}</pre>
-                <div
-                  style={{
-                    marginTop: 10,
-                    display: "flex",
-                    gap: 8,
-                    flexWrap: "wrap",
-                    alignItems: "center",
-                    fontSize: 12,
-                    color: "var(--ink-muted)",
-                  }}
-                >
-                  <Terminal size={13} strokeWidth={1.5} />
-                  <span>安装便携式 Skill：</span>
-                  <span className="tag mono" style={{ fontSize: 11.5 }}>
-                    onto-consume
-                  </span>
-                  <span className="tag mono" style={{ fontSize: 11.5 }}>
-                    onto-mine
-                  </span>
-                  <span className="tag mono" style={{ fontSize: 11.5 }}>
-                    onto-eval
-                  </span>
-                  <span>（也可跳过守护进程，直接在本地对话中让 Agent 调用 ontopulse CLI 提交提案）</span>
-                </div>
-              </div>
-
               {/* Card 3: Agent Task Queue & Execution Logs */}
               <div className="card" style={{ padding: 0, overflow: "hidden" }}>
                 <div
@@ -2057,54 +2035,8 @@ export function GovernanceCenter({
                       任务队列与执行日志（{agentTasks.length}）
                     </div>
                     <div style={{ fontSize: 12, color: "var(--ink-muted)", marginTop: 2 }}>
-                      派发后的任务会由本机在线守护进程自动认领执行，产物以增量提案形式进入「变更评审」
+                      任务由所选主机领取。评测结果在「本体评测」查看，变更提案在「本体挖掘」核对。
                     </div>
-                  </div>
-                  <div style={{ display: "flex", gap: 8 }}>
-                    <button
-                      className="btn btn-sm"
-                      disabled={busy}
-                      onClick={async () => {
-                        setBusy(true);
-                        try {
-                          const task = await api.createAgentTask(namespaceSlug, {
-                            task_type: "mine_ontology",
-                            title: "多源本体与指标挖掘",
-                            prompt:
-                              "扫描工作空间数据源，挖掘业务对象、关系、敏感字段与指标口径并提交提案。",
-                          });
-                          setSelectedTaskId(task.id);
-                          await loadGovernance();
-                          onBanner("已创建本体挖掘任务，等待本机 Agent 守护进程认领。");
-                        } finally {
-                          setBusy(false);
-                        }
-                      }}
-                    >
-                      <Plus size={13} strokeWidth={1.5} /> 派发本体挖掘任务
-                    </button>
-                    <button
-                      className="btn btn-sm"
-                      disabled={busy}
-                      onClick={async () => {
-                        setBusy(true);
-                        try {
-                          const task = await api.createAgentTask(namespaceSlug, {
-                            task_type: "eval_diagnose",
-                            title: "回归评测诊断与修复",
-                            prompt:
-                              "运行回归评测并针对失败场景输出最小修复提案。",
-                          });
-                          setSelectedTaskId(task.id);
-                          await loadGovernance();
-                          onBanner("已创建评测诊断任务，等待本机 Agent 守护进程认领。");
-                        } finally {
-                          setBusy(false);
-                        }
-                      }}
-                    >
-                      <Play size={13} strokeWidth={1.5} /> 派发评测诊断任务
-                    </button>
                   </div>
                 </div>
                 {agentTasks.length === 0 ? (
@@ -2199,7 +2131,7 @@ export function GovernanceCenter({
                     justifyContent: "space-between",
                   }}
                 >
-                  <span>高级选项：内置直连大模型 API 配置（可选，未挂载本机 Agent 时用于服务端直连）</span>
+                  <span>高级选项 · 服务端直连大模型（可选）</span>
                   <span className={`tag ${llmConfigured ? "tag-positive" : ""}`} style={{ marginLeft: 8 }}>
                     <span className={`status-dot ${llmConfigured ? "positive" : "neutral"}`} />
                     {llmConfigured ? "已配置直连通道" : "离线确定性引擎"}

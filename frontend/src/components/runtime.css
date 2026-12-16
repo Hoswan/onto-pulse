@@ -1,0 +1,133 @@
+.runtime-picker,
+.runtime-setup,
+.runtime-dialog {
+  color: var(--ink-primary);
+  font: 14px/1.6 var(--font-sans);
+  min-width: 0;
+}
+.runtime-picker {
+  margin: 16px 0;
+}
+.runtime-setup {
+  margin-bottom: 24px;
+}
+.runtime-setup ol {
+  padding: 0 0 0 20px;
+  margin: 16px 0 0;
+}
+.runtime-setup li {
+  margin: 16px 0;
+  padding-left: 4px;
+}
+.runtime-setup li::marker {
+  color: var(--ink-muted);
+  font-variant-numeric: tabular-nums;
+}
+.runtime-setup summary {
+  cursor: pointer;
+  font-size: 13px;
+}
+.runtime-row,
+.runtime-command,
+.runtime-row label,
+.runtime-dialog header,
+.runtime-presence {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  min-width: 0;
+}
+.runtime-row label {
+  gap: 8px;
+  font-weight: 500;
+}
+.runtime-row .workspace-picker {
+  flex: 0 1 auto;
+  max-width: min(100%, 360px);
+}
+.runtime-row .workspace-picker select.ns-select {
+  width: 100%;
+  max-width: 100%;
+  min-width: 140px;
+  padding: 0 32px 0 10px;
+  font-size: 13px;
+  border-color: var(--border-hairline);
+}
+.runtime-picker > p,
+.runtime-setup li p,
+.runtime-task,
+.runtime-presence,
+.runtime-row [role] {
+  color: var(--ink-secondary);
+  font-size: 13px;
+  line-height: 1.6;
+  margin: 6px 0;
+  overflow-wrap: anywhere;
+}
+.runtime-command {
+  justify-content: space-between;
+  margin: 8px 0;
+  border-radius: var(--radius-md);
+  padding: 8px 12px;
+  background: var(--bg-canvas);
+  border: 1px solid var(--border-hairline);
+}
+.runtime-command code {
+  flex: 1 1 240px;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  font: 12px/1.6 var(--font-mono);
+}
+.runtime-dialog {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-xl);
+  padding: 22px 26px;
+  box-shadow: var(--shadow-md);
+  margin: auto;
+  width: min(720px, 94vw);
+  max-height: 90dvh;
+  overflow-y: auto;
+}
+.runtime-dialog::backdrop {
+  background: rgb(0 0 0 / 0.28);
+}
+.runtime-dialog header {
+  justify-content: space-between;
+  margin-bottom: 16px;
+}
+.runtime-dialog header h2 {
+  margin: 0;
+  font-size: 18px;
+}
+.runtime-dialog .runtime-setup,
+.runtime-dialog li:last-child {
+  margin-bottom: 0;
+}
+.runtime-task button {
+  margin-left: 8px;
+}
+@media (max-width: 600px) {
+  .runtime-dialog {
+    padding: 16px;
+  }
+  .runtime-row .workspace-picker {
+    max-width: min(100%, 52vw);
+  }
+}
+.runtime-page .card {
+  min-width: 0;
+  overflow-x: auto !important;
+}
+.runtime-page .page-header {
+  flex-wrap: wrap;
+}
+.runtime-page .runtime-row {
+  overflow-wrap: anywhere;
+}
+@media (max-width: 760px) {
+  .runtime-page {
+    padding: 18px 16px;
+  }
+}

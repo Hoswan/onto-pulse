@@ -448,6 +448,7 @@ async def list_eval_runs(
             "id": str(r.id),
             "suite_hash": r.suite_hash,
             "is_preview": r.is_preview,
+            "changeset_id": str(r.changeset_id) if r.changeset_id else None,
             "total_scenarios": r.total_scenarios,
             "passed_scenarios": r.passed_scenarios,
             "score": r.score,

@@ -1,3 +1,4 @@
+import { RuntimePicker, useAgentFeed } from "./RuntimeAccess";
 import { MiningPanel } from "./MiningPanel";
 import { ActionReview } from "./ActionDefinitions";
 import { DecisionAction, type Offer } from "./ActionInbox";
@@ -8,7 +9,6 @@ import { askText, approve } from "./dialog";
 import { workspace, api, type Trial } from "../api";
 import type {
   AgentTaskInfo,
-  AgentRuntimeInfo,
   ChangesetDetail,
   ChangesetSummary,
   DataSource,
@@ -177,8 +177,10 @@ export function DecisionDesk({
   const reader = role === "consumer";
   const canApprove = role === "admin" || role === "steward";
   const builder = role === "admin" || role === "data_engineer";
-  const [agents, setAgents] = useState<AgentRuntimeInfo[]>([]);
-  const online = agents.find((a) => a.status === "online");
+  const { agents, tasks } = useAgentFeed(ns, builder);
+  const [agentId, setAgentId] = useState("");
+  const availableAgents = agents.filter((a) => a.status === "online");
+  const online = agentId ? availableAgents.find((a) => a.id === agentId) : availableAgents[0];
   const [question, setQuestion] = useState("");
   const [answered, setAnswered] = useState("");
   const [answer, setAnswer] = useState<Answer>();
@@ -298,45 +300,14 @@ export function DecisionDesk({
     };
   }, [id, ns]);
   useEffect(() => {
-    if (reader || !ns || !builder) return;
-    let alive = true;
-    let fallback: number | undefined;
-    const update = (runtimes: AgentRuntimeInfo[], tasks: AgentTaskInfo[]) => {
-      if (!alive) return;
-      setAgents(runtimes);
-      const next = tasks.find((t) => t.id === task?.id);
-      if (next && task) {
-        setTask(next);
-        if (next.status === "completed" && task.status !== "completed") {
-          setSelected(next.result_changeset_id || "");
-          void refresh();
-        }
-      }
-    };
-    const events = new EventSource(`/api/v1/namespaces/${ns}/tasks/events`);
-    events.onmessage = (e) => {
-      const data = JSON.parse(e.data);
-      update(data.runtimes, data.tasks);
-    };
-    events.onopen = () => {
-      window.clearInterval(fallback);
-      fallback = undefined;
-    };
-    events.onerror = () => {
-      if (!alive || fallback !== undefined) return;
-      const poll = () =>
-        Promise.all([api.listRuntimes(ns), api.listAgentTasks(ns)])
-          .then(([r, t]) => update(r, t))
-          .catch(() => setAgents([]));
-      void poll();
-      fallback = window.setInterval(poll, 5000);
-    };
-    return () => {
-      alive = false;
-      events.close();
-      window.clearInterval(fallback);
-    };
-  }, [reader, builder, ns, task?.id, task?.status]);
+    const next = tasks.find((t) => t.id === task?.id);
+    if (!next || !task || task === next) return;
+    setTask(next);
+    if (next.status === "completed" && task.status !== "completed") {
+      setSelected(next.result_changeset_id || "");
+      void refresh();
+    }
+  }, [tasks, task?.id]);
   const ask = (q: string) =>
     act(async () => {
       setQuestion(q);
@@ -346,11 +317,11 @@ export function DecisionDesk({
     });
   async function delegate(diagnose: boolean) {
     const agents = (await api.listRuntimes(ns)).filter((r) => r.status === "online");
-    const agent = agents.find((r) => r.provider === "codex") || agents[0];
+    const agent = agentId ? agents.find((r) => r.id === agentId) : agents.length === 1 ? agents[0] : undefined;
     if (!agent) {
       setError(
-        role === "admin"
-          ? "当前没有可用的本地助手。请在平台设置中查看启动步骤。"
+        agents.length ? "请先选择一个在线的 Agent。" : role === "admin"
+          ? "当前没有可用的本地助手。请到 Agent 接入查看启动步骤。"
           : "当前没有可用的本地助手。请联系管理员启动已授权的运行端。",
       );
       return;
@@ -412,9 +383,11 @@ ${goal}`,
               {sources.length ? `${ready} / ${sources.length} 个来源已就绪` : "尚未接入数据"}
             </span>
           )}
-          {builder && sources.length > 0 && (
+          {!mining && builder && sources.length > 0 && (
             <span className="runtime-state" title={online?.display_name}>
-              {online
+              {availableAgents.length > 1 && !agentId
+                ? `${availableAgents.length} 个本地助手在线`
+                : online
                 ? `${online.display_name || online.provider} 在线`
                 : agents.some((a) => a.status === "busy")
                   ? "助手正在处理任务"
@@ -458,6 +431,10 @@ ${goal}`,
             })}
           </ol>
         )}
+        {mining && builder && ns && (
+          <RuntimePicker ns={ns} agents={agents} admin={role === "admin"} value={agentId}
+            change={setAgentId} disabled={blocked || running} label="挖掘方式" />
+        )}
         {!mining && <h1>{sources.length || reader ? "业务查询" : "接入第一个数据源"}</h1>}
         {!sources.length && !reader ? (
           <section className="desk-start">
@@ -479,7 +456,7 @@ ${goal}`,
             blocked={blocked || running}
             pending={!!change}
             openSources={openSources}
-            settings={role === "admin" ? settings : undefined}
+            agentId={agentId}
             start={startMining}
           />
         ) : (
@@ -681,9 +658,18 @@ ${goal}`,
             )}
             {builder && (
               <div className="desk-line desk-tools">
+                {(availableAgents.length > 1 || agentId) && (
+                  <select aria-label="选择本地助手" value={agentId} disabled={blocked || running}
+                    onChange={(e) => setAgentId(e.target.value)}>
+                    <option value="">选择本地助手</option>
+                    {agentId && !online && <option disabled value={agentId}>所选助手不可用</option>}
+                    {availableAgents.map((a) =>
+                      <option key={a.id} value={a.id}>{a.display_name || a.provider}</option>)}
+                  </select>
+                )}
                 <button
-                  hidden={!online && !answer?.incomplete && !!live}
-                  disabled={blocked || !online || !question.trim()}
+                  hidden={!availableAgents.length && !answer?.incomplete && !!live}
+                  disabled={blocked || running || !online || (!agentId && availableAgents.length > 1) || !question.trim()}
                   className="btn btn-ghost"
                   onClick={() => void act(() => delegate(false))}
                 >
@@ -719,9 +705,9 @@ ${goal}`,
         {error && (
           <div className="desk-warning" role="alert">
             {error}{" "}
-            {role === "admin" && error.includes("平台设置") && (
+            {role === "admin" && error.includes("Agent 接入") && (
               <button className="btn" onClick={settings}>
-                平台设置
+                Agent 接入
               </button>
             )}
           </div>
@@ -902,7 +888,7 @@ ${goal}`,
                           保留线上版本。未通过的检查有 {trial.failures.join("、")}{" "}
                           <button
                             className="btn"
-                            disabled={!builder || !online}
+                            disabled={!builder || running || !online || (!agentId && availableAgents.length > 1)}
                             onClick={() => void act(() => delegate(true))}
                           >
                             请助手诊断

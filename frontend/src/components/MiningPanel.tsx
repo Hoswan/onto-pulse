@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ArrowRight, ScanSearch } from "lucide-react";
+import { ScanSearch } from "lucide-react";
 import type { AgentRuntimeInfo, DataSource } from "../types";
 
 interface Props {
@@ -8,13 +8,12 @@ interface Props {
   blocked: boolean;
   pending: boolean;
   openSources: () => void;
-  settings?: () => void;
+  agentId: string;
   start: (sourceIds: string[], agentId: string, goal: string) => Promise<void>;
 }
 
-export function MiningPanel({ sources, agents, blocked, pending, openSources, settings, start }: Props) {
+export function MiningPanel({ sources, agents, blocked, pending, openSources, agentId, start }: Props) {
   const [excluded, setExcluded] = useState<string[]>([]);
-  const [agentId, setAgentId] = useState("");
   const [goal, setGoal] = useState("");
   const ready = sources.filter((s) => s.sync_status === "ready");
   const selected = ready.filter((s) => !excluded.includes(s.id));
@@ -27,7 +26,11 @@ export function MiningPanel({ sources, agents, blocked, pending, openSources, se
       onSubmit={(event) => {
         event.preventDefault();
         if (selected.length && available && !blocked)
-          void start(selected.map((s) => s.id), agentId, goal.trim());
+          void start(
+            selected.map((s) => s.id),
+            agentId,
+            goal.trim(),
+          );
       }}
     >
       <div className="mining-run">
@@ -42,7 +45,9 @@ export function MiningPanel({ sources, agents, blocked, pending, openSources, se
       {ready.length !== sources.length && (
         <p className="desk-warning">
           {sources.length - ready.length} 个来源尚未就绪，已排除。
-          <button type="button" className="btn btn-ghost" onClick={openSources}>检查数据源</button>
+          <button type="button" className="btn btn-ghost" onClick={openSources}>
+            检查数据源
+          </button>
         </p>
       )}
       <details>
@@ -54,9 +59,9 @@ export function MiningPanel({ sources, agents, blocked, pending, openSources, se
               <input
                 type="checkbox"
                 checked={!excluded.includes(s.id)}
-                onChange={(e) => setExcluded(e.target.checked
-                  ? excluded.filter((id) => id !== s.id)
-                  : [...excluded, s.id])}
+                onChange={(e) =>
+                  setExcluded(e.target.checked ? excluded.filter((id) => id !== s.id) : [...excluded, s.id])
+                }
               />
               {s.name} <small>{s.kind}</small>
             </label>
@@ -64,32 +69,21 @@ export function MiningPanel({ sources, agents, blocked, pending, openSources, se
         </fieldset>
         <p>这里选择的是挖掘资料。试算时仍会运行工作空间的发布检查。</p>
       </details>
-      <details>
-        <summary>挖掘方式 · {agentId ? "本地助手" : "内置挖掘"}</summary>
-        <label>
-          运行方式
-          <select value={agentId} disabled={blocked} onChange={(e) => setAgentId(e.target.value)}>
-            <option value="">内置挖掘</option>
-            {online.map((a) => <option key={a.id} value={a.id}>{a.display_name || a.provider}</option>)}
-            {!available && <option value={agentId}>已选助手不可用</option>}
-          </select>
-        </label>
-        {!online.length && (
-          <p>内置挖掘可直接使用。{settings
-            ? <button type="button" className="btn btn-ghost" onClick={settings}>连接本地助手 <ArrowRight size={14} /></button>
-            : "如需本地助手，请联系管理员。"}</p>
-        )}
-        {agentId && (
-          <>
-            <p>所选来源会写入任务说明。助手按工作空间授权访问资料，模型服务可能收到任务内容。</p>
-            <label>
-              挖掘目标（选填）
-              <textarea value={goal} disabled={blocked} maxLength={1500}
-                onChange={(e) => setGoal(e.target.value)} placeholder="例如，梳理哪些订单符合退款条件" />
-            </label>
-          </>
-        )}
-      </details>
+      {agentId && (
+        <>
+          <p>所选来源会写入任务说明。Agent 的访问权限仍由工作空间授权决定。</p>
+          <label>
+            挖掘目标（选填）
+            <textarea
+              value={goal}
+              disabled={blocked}
+              maxLength={1500}
+              onChange={(e) => setGoal(e.target.value)}
+              placeholder="例如，梳理哪些订单符合退款条件"
+            />
+          </label>
+        </>
+      )}
     </form>
   );
 
@@ -98,5 +92,7 @@ export function MiningPanel({ sources, agents, blocked, pending, openSources, se
       <summary>重新挖掘</summary>
       {form}
     </details>
-  ) : form;
+  ) : (
+    form
+  );
 }

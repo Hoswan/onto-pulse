@@ -119,13 +119,16 @@ docker compose exec -T api uv run --no-sync ontopulse --workspace oms-demo \
 | 验证发布质量 | 本体评测 | 运行评测，优先检查失败项。在「评测场景」配置固定样本、历史月份、不变量和独立来源对账 |
 | 查询业务结果 | 决策台 | 按批次、区域或时间等已定义条件提问，查看依据、下钻明细、筛选并导出 CSV / Excel |
 | 执行业务动作 | 业务动作 | 配置提交条件、权限和审批级别。发布后从查询结果发起申请，在「我的待办」处理审批、执行和回执核对 |
-| 管理访问和追溯 | 平台设置 | 配置岗位、行级范围、助手与运行端、漂移告警，查阅审计日志 |
+| 用自己的 Agent 挖掘和评测 | Agent 接入 → 运行端与任务 | 选择工具，生成专用密钥，在本机启动运行端。也可以从本体挖掘或本体评测直接点「接入 Agent」 |
+| 管理访问和追溯 | 平台设置 | 配置岗位、行级范围和漂移告警，撤销凭据，查阅审计日志 |
 
 当答案标为「仅供探索」或「数据不完整」时，先补齐条件、检查来源或提交反馈。只有已发布的问法、别名和参数覆盖了问题，系统才能复用相应口径。
 
 ## CLI 与 MCP
 
-查询已发布的本体用**消费凭据**，委托 Agent 挖掘和评测用**运行端凭据**。按照 [Agent 接入指南](docs/agent-integration.md)安装本机 CLI 并配置 `demo` 后，可在同一工作空间尝试以下命令。
+**让 Agent 执行挖掘和评测**，可按[运行端配置指南](docs/agent-integration.md#接入-codex-或自定义-agent-runtime)接入 Codex、Claude Code、OpenCode 或 Antigravity。连接后在「挖掘方式」或「评测方式」中选择工具和主机。默认的内置方式无需连接 Agent。
+
+**让 Agent 查询已发布的本体**，在「Agent 接入 → CLI 与 MCP」使用消费凭据。按照 [Agent 接入指南](docs/agent-integration.md)安装本机 CLI 并配置 `demo` 后，可在同一工作空间尝试以下命令。
 
 | 任务 | CLI | MCP 工具 |
 | --- | --- | --- |
@@ -137,7 +140,7 @@ docker compose exec -T api uv run --no-sync ontopulse --workspace oms-demo \
 
 动作需要额外授权。`--dry-run` 只预演，`--submit` 正式申请，提交时加 `--resume` 才授权获批后自动执行。MCP 动作工具需为相应岗位凭据显式开启。
 
-更多示例见[调用工作空间 MCP](docs/agent-integration.md#mcp)和[接入 Codex 或自定义运行端](docs/agent-integration.md#接入-codex-或自定义-agent-runtime)。
+更多示例见[调用工作空间 MCP](docs/agent-integration.md#mcp)。
 
 ## 开发与部署
 

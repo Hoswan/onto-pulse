@@ -183,6 +183,7 @@ export interface EvalRunResultItem {
 }
 
 export interface EvalRun {
+  changeset_id?: string | null;
   is_preview?: boolean;
   id: string;
   total_scenarios: number;

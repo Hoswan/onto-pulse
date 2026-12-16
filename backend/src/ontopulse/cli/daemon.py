@@ -61,14 +61,16 @@ def _probe_cli_version(exe: str) -> str:
         return "unknown"
 
 
-def detect_local_agent_clis() -> list[DetectedCli]:
+def detect_local_agent_clis(provider: str | None = None) -> list[DetectedCli]:
     """Scan local PATH for supported coding agent CLIs (plus optional ONTOPULSE_CUSTOM_RUNTIME_CMD)."""
     detected: list[DetectedCli] = []
     custom_cmd = os.environ.get("ONTOPULSE_CUSTOM_RUNTIME_CMD", "").strip()
-    if custom_cmd:
+    if custom_cmd and provider in (None, "custom"):
         parts = shlex.split(custom_cmd)
         if parts:
-            exe = shutil.which(parts[0]) or parts[0]
+            exe = shutil.which(parts[0])
+            if not exe:
+                raise RuntimeError("找不到 ONTOPULSE_CUSTOM_RUNTIME_CMD 配置的可执行文件")
             detected.append(
                 DetectedCli(
                     provider="custom",
@@ -78,13 +80,15 @@ def detect_local_agent_clis() -> list[DetectedCli]:
                 )
             )
 
-    for provider, candidates in PROVIDER_BINARIES:
+    for name, candidates in PROVIDER_BINARIES:
+        if provider and name != provider:
+            continue
         for bin_name in candidates:
             found = shutil.which(bin_name)
             if found:
                 detected.append(
                     DetectedCli(
-                        provider=provider,
+                        provider=name,
                         command=bin_name,
                         executable_path=found,
                         version=_probe_cli_version(found),
@@ -122,6 +126,7 @@ def build_provider_argv(cli: DetectedCli, prompt: str) -> list[str]:
             cli.executable_path,
             "exec",
             "--ephemeral",
+            "--skip-git-repo-check",
             "--ignore-user-config",
             "-s",
             "workspace-write",
@@ -136,7 +141,7 @@ def build_provider_argv(cli: DetectedCli, prompt: str) -> list[str]:
             prompt,
         ]
     if cli.provider == "antigravity":
-        return [cli.executable_path, "run", "--prompt", prompt]
+        return [cli.executable_path, "-p", prompt]
     if cli.provider == "cursor":
         return [cli.executable_path, "-p", prompt]
     if cli.provider == "opencode":
@@ -248,6 +253,7 @@ def run_daemon_once(
                 argv,
                 cwd=os.getcwd(),
                 env=child_env,
+                stdin=subprocess.DEVNULL,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
                 text=True,
@@ -323,8 +329,13 @@ def run_daemon_loop(
     poll_interval: float = 3.0,
     heartbeat_interval: float = 15.0,
     once: bool = False,
+    provider: str | None = None,
 ) -> None:
-    registered = register_detected_runtimes(prof)
+    detected = detect_local_agent_clis(provider)
+    if provider and not detected:
+        expected = " / ".join(dict(PROVIDER_BINARIES).get(provider, ["ONTOPULSE_CUSTOM_RUNTIME_CMD"]))
+        raise RuntimeError(f"找不到指定的运行端 {provider}，请检查 {expected} 和 PATH")
+    registered = register_detected_runtimes(prof, detected)
     if not registered:
         raise RuntimeError(
             "No supported coding agent CLI found on PATH (checked: claude, codex, agy, antigravity, cursor-agent, opencode). "

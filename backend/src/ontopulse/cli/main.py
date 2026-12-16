@@ -19,7 +19,7 @@ from ontopulse.cli.config import (
     project_fields,
     save_profile,
 )
-from ontopulse.cli.daemon import detect_local_agent_clis, run_daemon_loop
+from ontopulse.cli.daemon import PROVIDER_BINARIES, detect_local_agent_clis, run_daemon_loop
 from ontopulse.cli.skills import install_skills
 
 
@@ -259,7 +259,13 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_dstart.add_argument("--once", action="store_true", help="Run a single poll pass and exit")
     p_dstart.add_argument("--poll-interval", type=float, default=3.0)
-    sub_daemon.add_parser("status", help="Show detected local coding agent CLIs")
+    p_status = sub_daemon.add_parser("status", help="Show detected local coding agent CLIs")
+    for command in (p_status, p_dstart):
+        command.add_argument(
+            "--provider",
+            choices=[name for name, _ in PROVIDER_BINARIES] + ["custom"],
+            help="Only detect or start this provider. Defaults to all available providers.",
+        )
     sub_daemon.add_parser("runtimes", help="List registered runtimes in the active workspace")
 
     return parser
@@ -299,6 +305,8 @@ def main(argv: list[str] | None = None) -> int:
         else:
             rest.append(token)
     args, unknown = parser.parse_known_args(global_args + rest)
+    if args.cmd == "daemon" and unknown:
+        parser.error(f"unrecognized arguments: {' '.join(unknown)}")
     extra_kv = _parse_dynamic_kv(unknown)
 
     if args.cmd == "setup":
@@ -350,13 +358,13 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.cmd == "daemon":
         if args.daemon_cmd == "status":
-            clis = detect_local_agent_clis()
+            clis = detect_local_agent_clis(args.provider)
             _emit(
                 {
                     "detected_clis": [
                         {
                             "provider": c.provider,
-                            "command": c.command,
+                            "command": "custom" if c.provider == "custom" else c.command,
                             "path": c.executable_path,
                             "version": c.version,
                         }
@@ -373,7 +381,9 @@ def main(argv: list[str] | None = None) -> int:
             _emit(res, as_json=args.as_json, compact=args.compact, fields=args.fields)
             return 0
         if args.daemon_cmd == "start":
-            run_daemon_loop(prof, poll_interval=args.poll_interval, once=args.once)
+            run_daemon_loop(
+                prof, poll_interval=args.poll_interval, once=args.once, provider=args.provider
+            )
             return 0
 
     ws = _require_workspace(prof)

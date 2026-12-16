@@ -48,7 +48,23 @@ async function configure(browser) {
   await button(nav, "本体挖掘").click();
   await admin.getByRole("heading", { name: "本体挖掘" }).waitFor();
   await admin.locator("form.mining-options").waitFor({ state: "attached" });
+  assert.equal(await admin.getByLabel("挖掘方式", { exact: true }).inputValue(), "");
+  await button(admin, "接入 Agent").click();
+  const dialog = admin.getByRole("dialog", { name: "接入本机 Agent" });
+  for (const provider of ["codex", "claude", "opencode", "antigravity"]) {
+    await dialog.getByLabel("选择工具").selectOption(provider);
+    const instructions = await dialog.innerText();
+    assert.match(instructions, /--workspace coldchain --key-stdin/);
+    assert(instructions.includes("daemon start --provider " + provider));
+  }
+  await button(dialog, "生成运行端密钥").waitFor();
+  await button(dialog, "关闭接入说明").click();
+  await button(nav, "Agent 接入").click();
+  await button(admin, "运行端与任务").waitFor();
+  await button(admin, "CLI 与 MCP").waitFor();
   await button(nav, "本体评测").click();
+  await button(admin, "接入 Agent").waitFor();
+  assert.equal(await admin.getByLabel("评测方式", { exact: true }).inputValue(), "");
   await button(admin, "开始评测").click();
   await admin.getByText(/本体评测完成，6 \/ 6 项通过/).waitFor({ timeout: 30000 });
   await button(admin, "评测场景").click();
@@ -118,6 +134,7 @@ async function main() {
     await button(reviewer, "变更评审").waitFor();
     await button(reviewer, "本体评测").click();
     await button(reviewer, "开始评测").waitFor();
+    assert.equal(await button(reviewer, "接入 Agent").count(), 0);
     await reviewer.getByLabel("评测记录").waitFor();
     await button(reviewer, "评测场景").click();
     await reviewer.getByText("新增发布检查").first().waitFor();
