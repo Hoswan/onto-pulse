@@ -184,3 +184,32 @@
     font-size: 19px;
   }
 }
+.action-balances,
+.approval-levels {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(160px, 100%), 1fr));
+  gap: 16px;
+  margin: 12px 0;
+}
+.action-balances dt {
+  color: var(--ink-secondary);
+  font-size: 13px;
+}
+.action-balances dd {
+  margin: 4px 0 0;
+  color: var(--ink-primary);
+  font-size: 18px;
+  font-variant-numeric: tabular-nums;
+}
+.action-resume {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  margin-top: 12px;
+}
+.action-confirm .action-resume input {
+  width: auto;
+}
+.ticket {
+  overflow-wrap: anywhere;
+}

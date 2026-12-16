@@ -25,6 +25,7 @@ test -x "$ROOT/backend/.venv/bin/ontopulse"
 initdb -U oplab -D "$R/pgdata" -E UTF8 --locale=C --auth=trust >"$R/init.log"
 pg_ctl -D "$R/pgdata" -o "-p $PGPORT -h 127.0.0.1 -k $R" -l "$R/pg.log" -w start
 stop_lab() {
+  if [ -n "${WORKERPID:-}" ]; then kill "$WORKERPID" 2>/dev/null || true; wait "$WORKERPID" 2>/dev/null || true; fi
   if [ -n "${APIPID:-}" ]; then kill "$APIPID" 2>/dev/null || true; fi
   if [ -n "${MOCKPID:-}" ]; then kill "$MOCKPID" 2>/dev/null || true; fi
   if [ -n "${APIPID:-}" ]; then wait "$APIPID" 2>/dev/null || true; fi
@@ -51,6 +52,14 @@ python pipeline.py
 export ONTOPULSE_GRANT_KEY="$(cat "$R/reader")"
 rm "$R/reader"
 python -u replay.py
+if [ "${ONTOPULSE_AGENT_LAB:-}" = 1 ]; then
+  ontopulse-worker >"$R/worker.log" 2>&1 &
+  WORKERPID=$!
+  echo "CLI lab ready. Use HOME=$R/sales ontopulse --help from a clean shell. Stop with touch $R/stop."
+  touch "$R/ready"
+  while [ ! -e "$R/stop" ]; do kill -0 "$WORKERPID"; sleep 1; done
+  exit 0
+fi
 python grants.py
 python transport.py
 python upstream.py

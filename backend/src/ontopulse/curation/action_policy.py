@@ -15,6 +15,7 @@ from ontopulse.core.auth import actor
 from ontopulse.core.security import encrypt_config, sha256_json
 from ontopulse.models.orm import (
     ActionClaim,
+    ActionRequest,
     ExecutionRecipe,
     GrantProfile,
     Ontology,
@@ -74,6 +75,11 @@ class ActionPolicy(BaseModel):
     )
     submit_grants: list[uuid.UUID] = Field(default_factory=list)
     review_grants: list[uuid.UUID] = Field(default_factory=list)
+    # Empty thresholds preserve the default, one independent reviewer.
+    auto_approve_up_to: Decimal | None = Field(default=None, gt=0, allow_inf_nan=False)
+    second_review_above: Decimal | None = Field(default=None, ge=0, allow_inf_nan=False)
+    second_review_grants: list[uuid.UUID] = Field(default_factory=list)
+    receipt_path: str = Field(default="", pattern=r"^(?:/[a-zA-Z0-9_/-]+/\{request_id\})?$")
     once_per_object: bool = False
     ttl_minutes: int = Field(default=30, ge=1, le=1440)
     receipt_field: str = Field(default="", pattern=r"^\w{0,80}$")
@@ -82,6 +88,31 @@ class ActionPolicy(BaseModel):
     def check(self) -> "ActionPolicy":
         if set(self.submit_grants) == set(self.review_grants) and len(set(self.submit_grants)) == 1:
             raise ValueError("请指定不同的申请与审批凭据")
+        if self.receipt_path and not self.receipt_field:
+            raise ValueError("配置对账路径时必须指定回执字段")
+        if self.auto_approve_up_to is not None:
+            if (
+                not self.recipe
+                or not self.once_per_object
+                or not self.submit_grants
+                or not self.receipt_field
+            ):
+                raise ValueError("自动审批需要方案、指定申请人、逐对象防重和回执")
+            if (
+                self.second_review_above is not None
+                and self.auto_approve_up_to > self.second_review_above
+            ):
+                raise ValueError("自动审批不得覆盖复审范围")
+        if self.second_review_above is not None:
+            if (
+                not self.recipe
+                or not self.second_review_grants
+                or not self.review_grants
+                or set(self.second_review_grants) & set(self.review_grants)
+            ):
+                raise ValueError("分级审批需要方案和两组不同的审批人")
+        elif self.second_review_grants:
+            raise ValueError("请指定复审阈值")
         if self.recipe:
             if not {"ids", "items"}.intersection(self.bindings.values()) or not all(self.bindings):
                 raise ValueError("必须绑定对象编号或明细")
@@ -94,9 +125,29 @@ class ActionPolicy(BaseModel):
             raise ValueError("业务查询角色与对象约束必须绑定已验证的计算方案")
         return self
 
-    def allows(self, grant: GrantProfile | None, *, review: bool = False) -> bool:
+    def levels(self, proof: Row) -> int:
+        if not self.recipe:
+            return 1
+        amount = number(proof["summary"]["amount"])
+        if self.second_review_above is not None and amount > self.second_review_above:
+            return 2
+        if (
+            self.auto_approve_up_to is not None
+            and 0 < amount <= self.auto_approve_up_to
+            and all(number(i["amount"]) > 0 for i in proof["items"])
+        ):
+            return 0
+        return 1
+
+    def allows(
+        self, grant: GrantProfile | None, *, review: bool = False, second: bool = False
+    ) -> bool:
         role = grant.role if grant else "admin"
-        allow = self.review_grants if review else self.submit_grants
+        allow = (
+            (self.second_review_grants if second else self.review_grants)
+            if review
+            else self.submit_grants
+        )
         return role in (self.review_roles if review else self.submit_roles) and (
             not allow or (grant is not None and grant.id in allow)
         )
@@ -116,14 +167,19 @@ async def pin_policy(
     config: Row = {"policy": policy.model_dump(mode="json")}
     if source:
         config["destination"] = sha256_json(source)
-    for review, ids in [(False, policy.submit_grants), (True, policy.review_grants)]:
+    for review, ids in [
+        (False, policy.submit_grants),
+        (True, policy.review_grants + policy.second_review_grants),
+    ]:
         for gid in ids:
             grant = await db.get(GrantProfile, gid)
             if (
                 not grant
                 or not grant.is_active
                 or grant.namespace_id != onto.namespace_id
-                or not policy.allows(grant, review=review)
+                or not policy.allows(
+                    grant, review=review, second=review and gid in policy.second_review_grants
+                )
             ):
                 raise HTTPException(422, "指定凭据的工作空间、状态或岗位与规则不符")
     if policy.recipe:
@@ -169,11 +225,19 @@ def project(policy: ActionPolicy, recipe: ExecutionRecipe, result: Row) -> tuple
     params = {name: facts[key] for name, key in policy.bindings.items()}
     proof = {
         "summary": summary,
+        "evidence": result.get("evidence", []),
         "items": items,
         "unit": step.get("unit", ""),
         "recipe": recipe.name,
         "basis": recipe.summary,
-        "fingerprint": sha256_json([rows, summary, sorted(result.get("source_ids", []))]),
+        "fingerprint": sha256_json(
+            [
+                rows,
+                summary,
+                sorted(result.get("source_ids", [])),
+                sorted(result.get("evidence", []), key=lambda x: str(x["id"])),
+            ]
+        ),
         "checks": ["对象编号唯一，明细与汇总一致", *[r.label for r in policy.conditions]],
     }
     return json.loads(json.dumps(params, default=str)), json.loads(json.dumps(proof, default=str))
@@ -190,6 +254,50 @@ def claim_keys(action: OntologyAction, proof: Row) -> list[str]:
 async def unclaimed(db: AsyncSession, keys: list[str]) -> None:
     if keys and await db.scalar(select(ActionClaim.key).where(ActionClaim.key.in_(keys)).limit(1)):
         raise ValueError("包含已提交或待核实的对象，请先核对执行记录")
+
+
+async def outcomes(
+    db: AsyncSession, action: OntologyAction, recipe: ExecutionRecipe, result: Row
+) -> Row:
+    """Intersect claims with this authorized result. Never expose other rows in a batch."""
+    from ontopulse.curation.approval import evidence
+
+    final = recipe.steps_json[-1]
+    visible = {
+        sha256_json([action.namespace_id, action.name, str(r[final["key"]])]): r
+        for r in result["details"]
+    }
+    claims = await db.execute(
+        select(ActionClaim.key, ActionRequest)
+        .join(ActionRequest, ActionClaim.request_id == ActionRequest.id)
+        .where(
+            ActionClaim.key.in_(list(visible)), ActionRequest.namespace_id == action.namespace_id
+        )
+    )
+    claimed = dict(claims.tuples().all())
+    original: dict[uuid.UUID, dict[str, Any]] = {}
+    totals: Row = {}
+    for key, r in visible.items():
+        item = r[final["key"]]
+        amount = r[final["field"]]
+        state = "outstanding"
+        if row := claimed.get(key):
+            state = "completed" if row.state == "succeeded" else "uncertain"
+            if row.id not in original:
+                original[row.id] = {
+                    str(i["id"]): i["amount"] for i in evidence(row).get("items", [])
+                }
+            amount = original[row.id].get(str(item), amount)
+        bucket = totals.setdefault(state, {"ids": [], "amount": Decimal(0)})
+        bucket["ids"].append(item)
+        bucket["amount"] += number(amount)
+    for state in ("outstanding", "completed", "uncertain"):
+        bucket = totals.setdefault(state, {"ids": [], "amount": Decimal(0)})
+        bucket["ids"].sort()
+        bucket["count"] = len(bucket["ids"])
+        amount = bucket["amount"]
+        bucket["amount"] = int(amount) if amount == amount.to_integral() else format(amount, "f")
+    return totals
 
 
 async def offers(
@@ -226,7 +334,11 @@ async def offers(
         try:
             if plan_digest(recipe) != action.policy_json.get("plan"):
                 raise ValueError("计算方案已变更，请重新评审动作定义")
+            if policy.once_per_object and result.get("details"):
+                offer["outcomes"] = await outcomes(db, action, recipe, result)
             params, proof = project(policy, recipe, result)
+            offer["required_levels"] = policy.levels(proof)
+            offer["can_resume"] = policy.once_per_object and bool(policy.receipt_field)
             await unclaimed(db, claim_keys(action, proof))
             from ontopulse.curation.approval import validate_params
 
@@ -248,5 +360,6 @@ async def offers(
             )
         except ValueError as exc:
             offer["blocked"] = str(exc)
+        offer["available"] = "token" in offer
         found.append(offer)
     return found

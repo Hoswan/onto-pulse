@@ -20,7 +20,9 @@ def payout():
     requester = grant("consumer", "售后专员")
     other = grant("consumer", "普通查询")
     finance = grant("steward", "财务复核")
-    outside = grant("steward", "其他审批人")
+    outside = grant(
+        "steward", "财务主管" if os.environ.get("ONTOPULSE_AGENT_LAB") == "1" else "其他审批人"
+    )
     destination = api(
         "/sources",
         dict(
@@ -81,6 +83,31 @@ def payout():
             "receipt_field": "receipt_id",
         },
     }
+    if os.environ.get("ONTOPULSE_AGENT_LAB") == "1":
+        from ontopulse.cli import config
+
+        action["policy"].update(
+            receipt_path="/receipts/{request_id}",
+            auto_approve_up_to=1000,
+            second_review_above=2500,
+            second_review_grants=[outside["id"]],
+        )
+        proposed = api("/actions", action)
+        release(proposed["changeset_id"], 7)
+        for role, user in [
+            ("sales", requester),
+            ("first", finance),
+            ("second", outside),
+            ("reader", other),
+        ]:
+            config.CONFIG_ROOT = R / role / ".ontopulse"
+            config.save_profile(
+                server_url=url,
+                workspace=os.environ["ONTOPULSE_WORKSPACE"],
+                grant_key=user["api_key"],
+            )
+        assert api("/action-history") == [] and not (R / "ledger.jsonl").exists()
+        return
     if os.environ.get("ONTOPULSE_BROWSER") == "1":
         subprocess.run(
             ["node", "browser.cjs"],
@@ -120,7 +147,7 @@ def payout():
             dict(
                 action_name=name,
                 decision_token=token,
-                dry_run=True,
+                submit=True,
                 params=params or {},
                 note="已复核运单",
             ),
@@ -168,7 +195,9 @@ def payout():
         return json.loads(result.stdout)
 
     lot = cli("query", "ask", "B 批召回赔多少？")
-    trial = cli("exec", name, "--decision-token", lot["actions"][0]["token"], "--dry-run")
+    preview = cli("exec", name, "--decision-token", lot["actions"][0]["token"], "--dry-run")
+    assert preview["state"] == "preview" and not api("/action-history")
+    trial = cli("exec", name, "--decision-token", lot["actions"][0]["token"], "--submit")
     assert trial["validated_params"] == {
         "total_cny": 900,
         "shipment_ids": [107],

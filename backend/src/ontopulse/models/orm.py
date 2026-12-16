@@ -17,6 +17,7 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
     func,
+    text,
 )
 from sqlalchemy.dialects.postgresql import JSONB, TSVECTOR, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -644,6 +645,7 @@ class GrantProfile(Base):
     """Namespace-scoped RBAC & SQL Firewall / Document ACL security grant profile."""
 
     __tablename__ = "grant_profiles"
+    mcp_actions: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
     row_filters: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict, server_default="{}")
     __table_args__ = (UniqueConstraint("namespace_id", "name", name="uq_grant_ns_name"),)
 
@@ -983,6 +985,12 @@ class AuditEntry(Base):
 
 class ActionRequest(Base):
     __tablename__ = "action_requests"
+    __table_args__ = (
+        Index(
+            "ix_action_resume", "created_at", postgresql_where=text("resume AND state = 'approved'")
+        ),
+    )
+    resume: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     namespace_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("namespaces.id", ondelete="CASCADE"), index=True

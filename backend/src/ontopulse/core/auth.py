@@ -99,6 +99,16 @@ class OptionalAdminTokenMiddleware(BaseHTTPMiddleware):
                                 + "、".join(names[:5])
                                 + (" 已完成" if status < 400 else " 未完成")
                             )[-6000:]
+                    if not hasattr(request.state, "action_log") and (
+                        link := re.search(
+                            r"/action-requests/([a-f0-9-]{36})/(approve|reconcile)$", path
+                        )
+                    ):
+                        request.state.action_log = {
+                            "request_id": link[1],
+                            "stage": link[2],
+                            "outcome": "blocked",
+                        }
                     db.add(
                         AuditEntry(
                             workspace=match[1]
@@ -218,7 +228,9 @@ class OptionalAdminTokenMiddleware(BaseHTTPMiddleware):
                 allowed = (
                     DAEMON.fullmatch(route)
                     if profile.role == "runtime"
-                    else READ.fullmatch(route) or CONSUME.fullmatch(route)
+                    else READ.fullmatch(route)
+                    or CONSUME.fullmatch(route)
+                    or re.fullmatch(r"GET action-requests/[a-f0-9-]+", route)
                 )
                 if profile.role == "consumer" and route in (
                     "GET action-requests",
@@ -238,7 +250,7 @@ class OptionalAdminTokenMiddleware(BaseHTTPMiddleware):
                     )
                 if profile.role == "steward":
                     allowed = allowed or re.fullmatch(
-                        r"GET (audit|action-history)|(POST|PATCH|DELETE) (changesets/[^/]+/.*|ontologies/[^/]+/versions/.*|evaluations/.*|action-requests/.*)",
+                        r"GET (audit|action-history(/[a-f0-9-]+)?)|(POST|PATCH|DELETE) (changesets/[^/]+/.*|ontologies/[^/]+/versions/.*|evaluations/.*|action-requests/.*)",
                         route,
                     )
                 if request.query_params.get("include_groundings") is not None:

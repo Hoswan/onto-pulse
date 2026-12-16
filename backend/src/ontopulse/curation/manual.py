@@ -112,6 +112,8 @@ async def apply_manual(
         raise HTTPException(422, "请检查参数结构") from exc
     if body.binding_kind not in ("api_endpoint", "mcp_tool"):
         raise HTTPException(422, "未知的动作绑定")
+    if body.policy.receipt_path and body.binding_kind != "api_endpoint":
+        raise HTTPException(422, "对账路径仅支持已登记的 REST 接口")
     binding = body.binding_spec
     if body.binding_kind == "mcp_tool" and not binding.get("tool_name"):
         raise HTTPException(422, "请指定 MCP 工具名")

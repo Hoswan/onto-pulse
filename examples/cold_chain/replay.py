@@ -163,6 +163,8 @@ def main():
     from actions import payout
 
     payout()
+    if os.environ.get("ONTOPULSE_AGENT_LAB")=="1":
+        return
     drift()
     result = save("offline-catalog", api("/retrieve/ask", dict(question=QUERY)))
     assert result["incomplete"]

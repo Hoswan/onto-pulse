@@ -8,6 +8,9 @@ import sys
 from pathlib import Path
 from typing import Any
 
+import httpx
+
+from ontopulse.cli.actions import add_commands, run_action
 from ontopulse.cli.config import (
     CliProfile,
     api_request,
@@ -127,7 +130,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_disc.add_argument("--domain", default=None, help="Filter by domain tag")
     p_show = sub_schema.add_parser(
-        "show", help="L1 inspect one business object (+ relations), metric, or action"
+        "show", help="L1 inspect one business object (+ relations), rule, metric, or action"
     )
     p_show.add_argument("name", help="Object, metric, or action name")
     p_show.add_argument("--hops", type=int, default=1, help="Relation depth (1-3)")
@@ -151,12 +154,23 @@ def build_parser() -> argparse.ArgumentParser:
         "--trace", action="store_true", help="Include step-by-step execution trace for `ask`"
     )
 
+    add_commands(sub)
     # --- 4. L2 Action & Feedback: exec ---
     p_exec = sub.add_parser(
         "exec", help="Execute a governed business action or submit experience feedback"
     )
-    p_exec.add_argument("--decision-token", help="Decision from query ask, for a governed dry run")
-    p_exec.add_argument("--request-id", help="Approved dry-run request ID")
+    p_exec.add_argument(
+        "--decision-token", help="Decision from query ask. Pass - to read from stdin"
+    )
+    p_exec.add_argument(
+        "--submit", action="store_true", help="Create a formal request (no dispatch by default)"
+    )
+    p_exec.add_argument(
+        "--resume",
+        action="store_true",
+        help="With --submit: authorize worker to execute once after approval, even if this CLI exits",
+    )
+    p_exec.add_argument("--request-id", help="Approved request ID for execution")
     p_exec.add_argument("action", help="Published action name, or `feedback`")
     p_exec.add_argument(
         "--dry-run", action="store_true", help="Preview action validation without executing"
@@ -165,9 +179,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_exec.add_argument(
         "--signal", default="positive", help="For `exec feedback`: positive|correction|negative"
     )
-    p_exec.add_argument(
-        "--note", default="", help="For `exec feedback`: correction or experience note"
-    )
+    p_exec.add_argument("--note", default="", help="Request rationale or feedback")
 
     # --- 5. Builder: source ---
     p_src = sub.add_parser(
@@ -272,7 +284,16 @@ def main(argv: list[str] | None = None) -> int:
             and raw
             and not raw[0].startswith("-")
             and name
-            not in {"--dry-run", "--once", "--trace", "--pack-only", "--key-stdin", "--failed-only"}
+            not in {
+                "--dry-run",
+                "--submit",
+                "--resume",
+                "--once",
+                "--trace",
+                "--pack-only",
+                "--key-stdin",
+                "--failed-only",
+            }
         ):
             rest.append(token + "=" + raw.pop(0))
         else:
@@ -429,7 +450,24 @@ def main(argv: list[str] | None = None) -> int:
                     k: v
                     for k, v in res.items()
                     if k
-                    in ("answer", "data", "citations", "latency_ms", "ok", "incomplete", "actions")
+                    in (
+                        "answer",
+                        "data",
+                        "details",
+                        "evidence",
+                        "scope",
+                        "resolution",
+                        "outcome",
+                        "tier",
+                        "choices",
+                        "ontology_version",
+                        "recipe",
+                        "citations",
+                        "latency_ms",
+                        "ok",
+                        "incomplete",
+                        "actions",
+                    )
                 }
             _emit(res, as_json=args.as_json, compact=args.compact, fields=args.fields)
             return 1 if res.get("incomplete") or res.get("ok") is False else 0
@@ -451,6 +489,13 @@ def main(argv: list[str] | None = None) -> int:
         )
         _emit(res, as_json=args.as_json, compact=args.compact)
         return 0 if res.get("ok") else 1
+
+    if args.cmd == "action":
+        if unknown:
+            parser.error("Unknown action argument")
+        payload = run_action(prof, ws, args)
+        _emit(payload, as_json=args.as_json, compact=args.compact, fields=args.fields)
+        return int(isinstance(payload, dict) and payload.get("ok") is False)
 
     if args.cmd == "exec":
         if args.action == "feedback":
@@ -479,8 +524,13 @@ def main(argv: list[str] | None = None) -> int:
                 "action_name": args.action,
                 "params": extra_kv,
                 "dry_run": args.dry_run,
+                "submit": args.submit,
+                "resume": args.resume,
+                "note": args.note,
                 "request_id": args.request_id,
-                "decision_token": args.decision_token,
+                "decision_token": sys.stdin.read().strip()
+                if args.decision_token == "-"
+                else args.decision_token,
             },
         )
         _emit(res, as_json=args.as_json, compact=args.compact)
@@ -544,4 +594,11 @@ def main(argv: list[str] | None = None) -> int:
 
 
 def run_cli() -> None:
-    raise SystemExit(main())
+    try:
+        raise SystemExit(main())
+    except (ValueError, RuntimeError, httpx.HTTPError) as exc:
+        msg = (
+            "连接中断，请查阅申请记录，勿自动重试" if isinstance(exc, httpx.HTTPError) else str(exc)
+        )
+        _emit({"ok": False, "error": msg}, as_json=True)
+        raise SystemExit(1) from None

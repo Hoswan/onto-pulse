@@ -21,6 +21,10 @@ type Policy = {
   submit_grants?: string[];
   review_grants?: string[];
   receipt_field?: string;
+  receipt_path?: string;
+  second_review_above?: string;
+  auto_approve_up_to?: string;
+  second_review_grants?: string[];
 };
 type Definition = {
   id: string;
@@ -132,9 +136,9 @@ export function ActionDefinitions({
   function person(type: string, role: string, prev?: string[]) {
     return (
       <label>
-        限定凭据（可选）
+        {type === "second" ? "复审凭据" : "限定凭据（可选）"}
         <select key={role} name={type} defaultValue={prev?.[0] || ""}>
-          <option value="">该岗位全部用户</option>
+          <option value="">{type === "second" ? "不启用复审" : "该岗位全部用户"}</option>
           {prev?.[0] && !grants.some((g) => g.id === prev[0]) && (
             <option value={prev[0]}>原凭据已失效，请重新选择</option>
           )}
@@ -161,7 +165,7 @@ export function ActionDefinitions({
           )}
         </div>
         <p>
-          将已验证的计算结果交给业务系统。定义发布后，符合条件的用户可以在决策台申请，另一位负责人审批后才能执行。
+          将已验证的计算结果交给业务系统。定义发布后，符合条件的用户可以在决策台申请，默认由另一位负责人审批。
         </p>
         {message && <p role="status">{message}</p>}
         {edit !== undefined && (
@@ -176,9 +180,7 @@ export function ActionDefinitions({
                 const domain = ontologies.find((o) => o.id === plan?.ontology_id);
                 if (
                   recipe &&
-                  !Object.keys(outputs).some(
-                    (k) => ["ids", "items"].includes(k) && String(d[k] || "").trim(),
-                  )
+                  !Object.keys(outputs).some((k) => ["ids", "items"].includes(k) && String(d[k] || "").trim())
                 )
                   throw Error("请映射对象编号列表或逐项编号与金额");
                 if (recipe && !domain) throw Error("请选择已发布的计算方案");
@@ -194,6 +196,15 @@ export function ActionDefinitions({
                       .split(",")
                       .map((k) => k.trim())
                       .filter(Boolean);
+                if (d.autoLimit && (!d.once || !d.receipt || !d.applicant))
+                  throw Error("自动审批需要限定申请凭据、每个对象仅执行一次和回执编号字段。");
+                if (
+                  Boolean(d.secondLimit) !== Boolean(d.second) ||
+                  (d.second && (!d.reviewer || d.reviewer === d.second))
+                )
+                  throw Error("请填写复审金额，并分别指定两位审批人。");
+                if (d.autoLimit && d.secondLimit && Number(d.autoLimit) > Number(d.secondLimit))
+                  throw Error("自动审批上限不能高于复审起点。");
                 const conditions = rules.map((r) => ({
                   ...r,
                   value: r.op === "in" ? String(r.value).split(",").map(parse) : parse(String(r.value)),
@@ -217,6 +228,10 @@ export function ActionDefinitions({
                     ttl_minutes: Number(d.ttl),
                     once_per_object: !!d.once,
                     receipt_field: d.receipt,
+                    receipt_path: d.lookup,
+                    auto_approve_up_to: d.autoLimit || null,
+                    second_review_above: d.secondLimit || null,
+                    second_review_grants: d.second ? [d.second] : [],
                     submit_roles: [submit],
                     review_roles: [review],
                     submit_grants: d.applicant ? [d.applicant] : [],
@@ -274,6 +289,14 @@ export function ActionDefinitions({
             <label>
               回执编号字段（可选）
               <input name="receipt" defaultValue={edit?.policy.receipt_field} placeholder="receipt_id" />
+            </label>
+            <label>
+              回执查询路径（可选）
+              <input
+                name="lookup"
+                defaultValue={edit?.policy.receipt_path}
+                placeholder="/receipts/{request_id}"
+              />
             </label>
             <h2>推导依据与参数</h2>
             <label className="wide">
@@ -442,6 +465,35 @@ export function ActionDefinitions({
               </select>
             </label>
             {admin && person("reviewer", review, edit?.policy.review_grants)}
+            {admin && recipe && (
+              <details className="wide">
+                <summary>按金额分级审批（可选）</summary>
+                <p>按方案的金额单位判断。留空时每笔都需一人批准。自动审批仍须符合所有业务条件。</p>
+                <div className="approval-levels">
+                  <label>
+                    自动审批上限（含）
+                    <input
+                      type="number"
+                      name="autoLimit"
+                      min="0"
+                      step="any"
+                      defaultValue={edit?.policy.auto_approve_up_to ?? ""}
+                    />
+                  </label>
+                  <label>
+                    超过此金额需复审
+                    <input
+                      type="number"
+                      name="secondLimit"
+                      min="0"
+                      step="any"
+                      defaultValue={edit?.policy.second_review_above ?? ""}
+                    />
+                  </label>
+                  {person("second", review, edit?.policy.second_review_grants)}
+                </div>
+              </details>
+            )}
             <label>
               有效期（分钟）
               <input
@@ -477,6 +529,7 @@ export function ActionDefinitions({
                 {a.policy.review_roles?.map((r) => roles[r]).join("、")}审批 · {a.policy.ttl_minutes || 30}{" "}
                 分钟内有效
               </p>
+              <Risk policy={a.policy} />
               {a.policy.conditions?.map((r, i) => (
                 <p key={i}>
                   {r.label} · {r.field} {ops[r.op]} {String(r.value)}
@@ -490,6 +543,7 @@ export function ActionDefinitions({
                     a.policy.review_roles,
                     a.policy.submit_grants,
                     a.policy.review_grants,
+                    a.policy.second_review_grants,
                   ].every((x) => !x || x.length <= 1) && (
                     <button className="btn" onClick={() => start(a)}>
                       修改规则
@@ -524,10 +578,17 @@ export function ActionDefinitions({
                           params[k] = v;
                         }
                       }
-                      const r = await workspace<{ ok: boolean; error?: string }>(ns, "exec/action", {
+                      const preview = await workspace<{ ok: boolean; error?: string }>(ns, "exec/action", {
                         action_name: a.name,
                         params,
                         dry_run: true,
+                      });
+                      if (!preview.ok) throw Error(preview.error);
+                      if (!(await approve("预演通过，确认提交审批？"))) return "已预演，未提交。";
+                      const r = await workspace<{ ok: boolean; error?: string }>(ns, "exec/action", {
+                        action_name: a.name,
+                        params,
+                        submit: true,
                       });
                       if (!r.ok) throw Error(r.error);
                       inbox();
@@ -542,7 +603,7 @@ export function ActionDefinitions({
                     </label>
                   ))}
                   <button className="btn" disabled={busy}>
-                    预演并申请审批
+                    预演
                   </button>
                 </form>
               )}
@@ -582,6 +643,7 @@ export function ActionReview({
         有效期 {policy.ttl_minutes} 分钟 ·{" "}
         {policy.once_per_object ? "每个对象限执行一次" : "允许重复申请同一对象"}
       </p>
+      <Risk policy={policy} />
       {policy.conditions?.map((rule, i) => (
         <p key={i}>
           {rule.label}（{rule.scope === "each" ? "逐条" : "合计"} · {rule.field} {ops[rule.op]}{" "}
@@ -595,5 +657,19 @@ export function ActionReview({
           </p>
         ))}
     </div>
+  );
+}
+
+function Risk({ policy: p }: { policy: Policy }) {
+  return (
+    <>
+      {p.auto_approve_up_to != null && <p>正金额不超过 {p.auto_approve_up_to} 时自动批准</p>}
+      {p.second_review_above != null && (
+        <p>
+          超过 {p.second_review_above} 需两人依次审批 · 复审凭据 {p.second_review_grants?.join("、")}
+        </p>
+      )}
+      {p.receipt_path && <p>回执查询　{p.receipt_path}</p>}
+    </>
   );
 }

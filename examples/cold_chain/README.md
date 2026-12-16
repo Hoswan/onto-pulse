@@ -38,6 +38,34 @@ npm install --prefix "$lab_tools" playwright@1.66.0
 NODE_PATH="$lab_tools/node_modules" ONTOPULSE_BROWSER=1 bash examples/cold_chain/replay.sh
 ```
 
+## 独立 Agent 只用 CLI 验证
+
+从仓库根目录启动一次全新的实验。终端会给出临时目录，发布第 7 版后显示 `CLI lab ready` 并启动 Worker。此时尚无申请和模拟收单记录。
+
+```bash
+ONTOPULSE_AGENT_LAB=1 bash examples/cold_chain/replay.sh
+```
+
+在另一个终端将 `R` 设为上面打印的目录。下面的命令只使用售后身份。实际测试时为 Agent 仅提供该角色的 CLI，禁止访问其他角色配置和实验文件。
+
+```bash
+env -i PATH="$PATH" HOME="$R/sales" backend/.venv/bin/ontopulse --help
+env -i PATH="$PATH" HOME="$R/sales" backend/.venv/bin/ontopulse --json query ask '这次冷链召回应该赔哪些运单、分别多少钱、为什么、合计多少？'
+```
+
+由测试主持人使用同样的命令格式，将 HOME 分别指向 `$R/first`、`$R/second` 做初审和复审，用 `$R/reader` 验证越权拦截。具体命令见[分级审批与对账](../../docs/decision-actions.md)。模拟财务只在收到写请求时向 `$R/ledger.jsonl` 增加记录。各轮使用独立实验库，避免重复占用相同的运单。
+
+|主持人的实验设置|预期结果|
+|---|---|
+|保持默认数据，整批申请并选择续办|初审、复审后才发送，查已赔和未赔不再签发凭证|
+|仅查询 B 批，提交并选择续办|符合低风险规则，自动批准，A 批仍未发送|
+|创建空文件 `$R/offline`|召回接口不可用，无法获得完整结论和申请凭证|
+|在批准后、手动执行前将 `$R/state.json` 中的 `waived_ids` 改为 `[103,107]`|原申请失效，重新推导得到 2,200 元，改为一级审批|
+|创建空文件 `$R/no-receipt`|财务收单后不返回回执，自动续办时按申请号回查一次|
+|同时创建 `$R/mismatch`|回查明细不匹配，冻结原申请。撤销故障后由复核人执行 `action reconcile`|
+
+结束时执行 `touch "$R/stop"`，等待第一个终端退出。角色目录包含实验密钥，勿共享。详细结果见[本轮验收](../../docs/validation-2026-12-16.md)。
+
 ## 判定标准
 
 |运单|对账依据|结果|

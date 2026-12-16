@@ -110,7 +110,7 @@ async def test_expired_revoked_and_unconfirmed_actions_do_not_retry(monkeypatch)
             async def approved(name):
                 user = await post("/grants", role="steward", name=name)
                 dry = await post(
-                    "/exec/action", action_name="submit", dry_run=True, params={"n": 1}
+                    "/exec/action", action_name="submit", submit=True, params={"n": 1}
                 )
                 uid = dry["request_id"]
                 review = await c.post(

@@ -17,6 +17,7 @@ from ontopulse.core.database import dispose_engine, get_session_factory
 from ontopulse.core.logging import configure_logging, get_logger
 from ontopulse.models.enums import JobStatus, JobType
 from ontopulse.models.orm import BackgroundJob, DataSource
+from ontopulse.worker.continuations import listen_for_approvals, resume_one
 from ontopulse.worker.queue import claim_next_job
 from ontopulse.worker.scheduler import enqueue_due_source_scans, maybe_trigger_auto_drift_mining
 
@@ -145,11 +146,17 @@ async def worker_loop() -> None:
     settings = get_settings()
     worker_id = f"{socket.gethostname()}-{os.getpid()}"
     stop_event = asyncio.Event()
+    wake = asyncio.Event()
+    listener = asyncio.create_task(listen_for_approvals(wake))
+
+    def stop():
+        stop_event.set()
+        wake.set()
 
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGINT, signal.SIGTERM):
         with contextlib.suppress(NotImplementedError):
-            loop.add_signal_handler(sig, stop_event.set)
+            loop.add_signal_handler(sig, stop)
 
     logger.info(
         "worker_started",
@@ -160,6 +167,7 @@ async def worker_loop() -> None:
     last_schedule_check = 0.0
     try:
         while not stop_event.is_set():
+            wake.clear()
             now_mono = time.monotonic()
             if now_mono - last_schedule_check >= SCHEDULER_TICK_SECONDS:
                 try:
@@ -172,6 +180,7 @@ async def worker_loop() -> None:
                 last_schedule_check = now_mono
 
             completed = await asyncio.gather(
+                resume_one(),
                 *(
                     process_one_job(f"{worker_id}-{idx}")
                     for idx in range(settings.worker_concurrency)
@@ -183,8 +192,10 @@ async def worker_loop() -> None:
                     logger.error("worker_slot_failed", error=str(outcome))
             if not any(item is True for item in completed):
                 with contextlib.suppress(TimeoutError):
-                    await asyncio.wait_for(stop_event.wait(), timeout=settings.worker_poll_interval)
+                    await asyncio.wait_for(wake.wait(), timeout=settings.worker_poll_interval)
     finally:
+        listener.cancel()
+        await asyncio.gather(listener, return_exceptions=True)
         await dispose_engine()
         logger.info("worker_stopped", worker_id=worker_id)
 

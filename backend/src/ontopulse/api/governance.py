@@ -14,6 +14,7 @@ from ontopulse.core.database import get_db_session
 from ontopulse.core.security import sha256_text
 from ontopulse.curation.action_policy import ActionPolicy
 from ontopulse.curation.manual import propose
+from ontopulse.curation.tickets import Settlement, reconcile, requests, ticket
 from ontopulse.evaluation.evaluator import auto_generate_eval_scenarios, run_evaluation_suite
 from ontopulse.evaluation.trace_miner import mine_traces_to_changeset, record_agent_trace
 from ontopulse.models.enums import LifecycleStatus, PersonaRole, RecipeTrustStatus
@@ -111,6 +112,7 @@ async def list_governed_metrics(
 
 
 class GrantProfileCreate(BaseModel):
+    mcp_actions: bool = False
     name: str = Field(..., min_length=1, max_length=128)
     role: PersonaRole = PersonaRole.CONSUMER
     table_allowlist: list[str] = Field(default_factory=list)
@@ -153,6 +155,7 @@ async def create_grant_profile(
         namespace_id=ns.id,
         name=body.name,
         role=body.role,
+        mcp_actions=body.mcp_actions,
         api_key_hash=sha256_text(plaintext_key),
         row_filters=body.row_filters,
         table_allowlist=body.table_allowlist,
@@ -166,6 +169,7 @@ async def create_grant_profile(
         "id": str(grant.id),
         "name": grant.name,
         "role": grant.role,
+        "mcp_actions": grant.mcp_actions,
         "api_key": plaintext_key,  # Returned once at creation time
         "table_allowlist": grant.table_allowlist,
         "column_denylist": grant.column_denylist,
@@ -187,6 +191,7 @@ async def list_grant_profiles(
             "id": str(g.id),
             "name": g.name,
             "role": g.role,
+            "mcp_actions": g.mcp_actions,
             "table_allowlist": g.table_allowlist,
             "column_denylist": g.column_denylist,
             "doc_acl_tags": g.doc_acl_tags,
@@ -700,134 +705,6 @@ async def delete_action(
     return await propose(session, ns, "retire_action", {"name": act.name}, onto.slug)
 
 
-async def _requests(
-    session: AsyncSession,
-    ns_id: uuid.UUID,
-    history: bool = False,
-    mine: bool = False,
-    compact: bool = False,
-) -> list[dict[str, Any]]:
-    from datetime import UTC, datetime
-
-    from ontopulse.core.auth import actor, profile_id
-    from ontopulse.core.security import decrypt_config
-    from ontopulse.curation.action_policy import policy_for
-    from ontopulse.curation.approval import current_grant, evidence
-    from ontopulse.models.orm import ActionRequest
-
-    user = actor.get()
-    grant = await session.get(GrantProfile, profile_id.get()) if profile_id.get() else None
-    if profile_id.get() and (not grant or not grant.is_active or grant.namespace_id != ns_id):
-        raise HTTPException(403, "凭据失效")
-    now = datetime.now(UTC)
-    query = (
-        select(ActionRequest)
-        .where(ActionRequest.namespace_id == ns_id)
-        .order_by(ActionRequest.created_at.desc())
-    )
-    if mine:
-        query = query.where(ActionRequest.actor == user).limit(50)
-    elif history:
-        query = query.limit(250)
-    else:
-        query = query.where(
-            ActionRequest.expires_at > now, ActionRequest.state.in_(["pending", "approved"])
-        )
-        if grant and grant.role != "steward":
-            query = query.where(ActionRequest.actor == user)
-    actions = {
-        a.name: a
-        for a in await session.scalars(
-            select(OntologyAction).where(
-                OntologyAction.namespace_id == ns_id, OntologyAction.status == "published"
-            )
-        )
-    }
-    result = []
-    for row in await session.scalars(query):
-        ctx = evidence(row)
-        action = actions.get(row.action_name)
-        own = row.actor == user and ctx.get("grant") == current_grant()
-        active = action is not None and ctx.get("action") == str(action.id)
-        reviewable = bool(
-            active
-            and action
-            and policy_for(action).allows(grant, review=True)
-            and row.actor != user
-            and (not current_grant() or ctx.get("grant") != current_grant())
-        )
-        if (
-            history
-            and grant
-            and not own
-            and (
-                grant.role not in ctx.get("review_roles", [])
-                or (ctx.get("reviewers") and current_grant() not in ctx["reviewers"])
-            )
-        ):
-            continue
-        if mine and not own:
-            continue
-        if not history and not own and not (reviewable and row.state == "pending"):
-            continue
-        state = row.state
-        if state in ("pending", "approved"):
-            if row.expires_at <= now:
-                state = "expired"
-            elif not active:
-                state = "invalidated"
-        if not history and not mine and state not in ("pending", "approved"):
-            continue
-        if compact:
-            if (reviewable and state == "pending") or (own and state == "approved"):
-                result.append({"id": str(row.id)})
-            continue
-        result.append(
-            dict(
-                id=str(row.id),
-                applicant_name=ctx.get("applicant_name"),
-                reviewer_name=ctx.get("reviewer_name"),
-                action=row.action_name,
-                label=ctx.get("label", row.action_name),
-                state=state,
-                actor=row.actor,
-                reviewer=row.reviewer,
-                expires_at=row.expires_at.isoformat(),
-                created_at=row.created_at.isoformat(),
-                history=row.history,
-                can_review=reviewable and state == "pending",
-                can_execute=own and state == "approved",
-                own=own,
-                params=decrypt_config(row.payload) if not ctx.get("recipe") and not history else {},
-                decision={
-                    k: ctx[k]
-                    for k in (
-                        "question",
-                        "scope",
-                        "version",
-                        "basis",
-                        "recipe",
-                        "unit",
-                        "summary",
-                        "checks",
-                        "items",
-                        "fingerprint",
-                        "sources",
-                        "action",
-                        "policy",
-                        "issued",
-                        "destination",
-                        "impact",
-                        "target_name",
-                        "steps",
-                    )
-                    if k in ctx
-                },
-            )
-        )
-    return result
-
-
 @router.get("/action-requests")
 async def requests_for_review(
     slug: str,
@@ -837,8 +714,8 @@ async def requests_for_review(
 ) -> list[dict[str, Any]] | dict[str, int]:
     ns = await get_namespace_or_404(session, slug)
     if count:
-        return {"count": len(await _requests(session, ns.id, compact=True))}
-    return await _requests(session, ns.id, mine=mine)
+        return {"count": len(await requests(session, ns.id, compact=True))}
+    return await requests(session, ns.id, mine=mine)
 
 
 @router.get("/action-history")
@@ -846,7 +723,38 @@ async def action_history(
     slug: str, session: AsyncSession = Depends(get_db_session)
 ) -> list[dict[str, Any]]:
     ns = await get_namespace_or_404(session, slug)
-    return await _requests(session, ns.id, history=True)
+    return await requests(session, ns.id, history=True)
+
+
+@router.get("/action-requests/{uid}")
+async def one_request(
+    slug: str, uid: uuid.UUID, session: AsyncSession = Depends(get_db_session)
+) -> dict[str, Any]:
+    ns = await get_namespace_or_404(session, slug)
+    return await ticket(session, ns, uid)
+
+
+@router.get("/action-history/{uid}")
+async def audit_request(
+    slug: str, uid: uuid.UUID, session: AsyncSession = Depends(get_db_session)
+) -> dict[str, Any]:
+    ns = await get_namespace_or_404(session, slug)
+    return await ticket(session, ns, uid, audit=True)
+
+
+@router.post("/action-requests/{uid}/reconcile")
+async def settle_request(
+    request: Request,
+    slug: str,
+    uid: uuid.UUID,
+    body: Settlement,
+    session: AsyncSession = Depends(get_db_session),
+) -> dict[str, Any]:
+    ns = await get_namespace_or_404(session, slug)
+    request.state.action_log = {"stage": "reconcile", "outcome": "blocked", "request_id": str(uid)}
+    result = await reconcile(session, ns, uid, body)
+    request.state.action_log["outcome"] = result["state"]
+    return result
 
 
 class ReviewNote(BaseModel):
@@ -867,7 +775,7 @@ async def approve_request(
     ns = await get_namespace_or_404(session, slug)
     request.state.action_log = {"stage": "review", "outcome": "blocked", "request_id": str(uid)}
     result = await review(session, ns.id, uid, approve, body.note if body else "")
-    request.state.action_log["outcome"] = result["state"]
+    request.state.action_log["outcome"] = result.get("event", result["state"])
     return result
 
 

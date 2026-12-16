@@ -22,12 +22,12 @@ from ontopulse.core.config import get_settings
 from ontopulse.core.database import get_session_factory
 from ontopulse.core.security import sha256_text
 from ontopulse.evaluation.trace_miner import record_agent_trace
+from ontopulse.mcp_server.actions import REQUEST_SPEC, Execute, action_tool
 from ontopulse.models.orm import GrantProfile, Namespace
 from ontopulse.retrieval.engine import agentic_retrieve, search_ontology, traverse_ontology
 from ontopulse.retrieval.federated_sql import execute_federated_sql
 from ontopulse.retrieval.resolver import (
     discover_catalog,
-    execute_ontology_action,
     query_ontology_object,
     resolve_intent,
     show_schema_entity,
@@ -185,19 +185,10 @@ PROGRESSIVE_MCP_TOOL_SPECS: list[dict[str, Any]] = [
     },
     {
         "name": "onto_exec_action",
-        "description": "[L2 Action] Execute a governed business action registered in the ontology (supports dry_run=true preview).",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "action_name": {"type": "string"},
-                "params": {"type": "object", "default": {}},
-                "request_id": {"type": "string"},
-                "decision_token": {"type": "string"},
-                "dry_run": {"type": "boolean", "default": False},
-            },
-            "required": ["action_name"],
-        },
+        "description": "Use exactly one of dry_run (pure preview), submit (formal request), request_id (execute after approval). Optional resume delegates execution to the worker upon approval.",
+        "inputSchema": Execute.model_json_schema(),
     },
+    REQUEST_SPEC,
     {
         "name": "onto_report_trace",
         "description": "[L2 Feedback] Report a verified experience or correction note into onto-pulse's governed learning loop.",
@@ -286,18 +277,8 @@ async def dispatch_mcp_tool(
             limit=int(arguments.get("limit", 20)),
             grant=grant,
         )
-    if tool_name == "onto_exec_action" and grant is not None:
-        raise PermissionError("Action requires an administrator")
-    if tool_name == "onto_exec_action":
-        return await execute_ontology_action(
-            session,
-            ns.id,
-            action_name=str(arguments["action_name"]),
-            params=arguments.get("params") or {},
-            request_id=arguments.get("request_id"),
-            decision_token=arguments.get("decision_token"),
-            dry_run=bool(arguments.get("dry_run", False)),
-        )
+    if tool_name in ("onto_exec_action", "onto_action_request"):
+        return await action_tool(session, ns, grant, tool_name, arguments)
     if tool_name == "onto_search":
         res = await search_ontology(
             session,
@@ -392,7 +373,7 @@ def create_mcp_server() -> MCPServer:
         if get_settings().admin_token and not key:
             raise PermissionError("请通过环境提供工作空间密钥")
         factory = get_session_factory()
-        from ontopulse.core.auth import objects
+        from ontopulse.core.auth import actor, objects, profile_id
         from ontopulse.models.orm import AuditEntry
 
         async with factory() as session:
@@ -402,13 +383,19 @@ def create_mcp_server() -> MCPServer:
                 ns, grant = await _resolve_ns_and_grant(
                     session, args["namespace_slug"], args.get("grant_api_key")
                 )
-                result = await dispatch_mcp_tool(session, tool_name, args)
+                a = actor.set("grant:" + str(grant.id) if grant else "local")
+                g = profile_id.set(grant.id if grant else None)
+                try:
+                    result = await dispatch_mcp_tool(session, tool_name, args)
+                finally:
+                    actor.reset(a)
+                    profile_id.reset(g)
                 session.add(
                     AuditEntry(
                         workspace=ns.slug,
                         actor="grant:" + str(grant.id) if grant else "local",
                         operation="stdio " + tool_name,
-                        detail={"objects": names},
+                        detail={"objects": names, **session.info.get("action_log", {})},
                         status=200 if result.get("ok", True) else 422,
                     )
                 )
@@ -416,6 +403,54 @@ def create_mcp_server() -> MCPServer:
                 return json.dumps(result, ensure_ascii=False, default=str)
             finally:
                 objects.reset(token)
+
+    @mcp.tool()
+    async def onto_exec_action(
+        namespace_slug: str,
+        action_name: str,
+        params: dict[str, Any] | None = None,
+        decision_token: str | None = None,
+        request_id: str | None = None,
+        dry_run: bool = False,
+        submit: bool = False,
+        resume: bool = False,
+        note: str = "",
+    ) -> str:
+        """Use one of dry_run (preview), submit (formal), or request_id (execution). Optional resume authorizes execution on approval."""
+        return await _run_with_session(
+            "onto_exec_action",
+            dict(
+                namespace_slug=namespace_slug,
+                action_name=action_name,
+                params=params or {},
+                decision_token=decision_token,
+                request_id=request_id,
+                dry_run=dry_run,
+                submit=submit,
+                resume=resume,
+                note=note,
+            ),
+        )
+
+    @mcp.tool()
+    async def onto_action_request(
+        namespace_slug: str,
+        operation: str,
+        request_id: str | None = None,
+        note: str = "",
+        receipt: str = "",
+    ) -> str:
+        """List inbox or mine, check status, approve, reject, audit, or reconcile by request_id."""
+        return await _run_with_session(
+            "onto_action_request",
+            dict(
+                namespace_slug=namespace_slug,
+                operation=operation,
+                request_id=request_id,
+                note=note,
+                receipt=receipt,
+            ),
+        )
 
     @mcp.tool()
     async def onto_catalog(namespace_slug: str, domain_tag: str | None = None) -> str:

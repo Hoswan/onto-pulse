@@ -30,8 +30,11 @@ Use the local `ontopulse` (alias `opulse`) CLI as the single governed source of 
    - Governed KPI: `ontopulse query metric <MetricName> --compact`
    - Natural-language fallback: `ontopulse query ask "<question>" --compact`
 4. **Execute governed business actions safely**:
-   - For a result-bound action, use the matching token from `query ask` only after the user requests submission. Never supply object IDs or amounts yourself. Run `ontopulse exec <ActionName> --decision-token <token> --dry-run`. For standalone actions, use `--<param> <value>` in place of the token.
-   - A dry run creates a pending request. Wait for separate approval in 我的待办. Only the requester may execute, after explicit confirmation: `ontopulse exec <ActionName> --request-id <id>`. If the outcome is uncertain, check the target system and never retry automatically.
+   - Only act on a complete verified result, using the exact requested scope. Check evidence, details, available, blocked and outcomes. A successful query alone is not authorization. Never split a blocked request or invent IDs or amounts.
+   - Use the action token via stdin: `ontopulse exec <name> --decision-token - --dry-run` validates without creating a request. With permission to apply, replace --dry-run with --submit --note "<rationale>". Add --resume only when authorized to execute automatically after approval.
+   - Keep request_id. Use `ontopulse action status <id>` and `ontopulse action wait <id> --timeout 300`. After timeout reconnect with the same id. Without resume, only the requester may execute after approval and confirmation via `ontopulse exec <name> --request-id <id>`.
+   - Independent reviewers use `ontopulse action inbox` and `ontopulse action approve|reject <id> --note "<reason>"`. Never impersonate a reviewer or share credentials. A first approval may leave the request pending.
+   - Never resend when dispatching or uncertain. Independent reviewers can reconcile via `ontopulse action reconcile <id>` and inspect `ontopulse action audit <id>`. Manual confirmation requires externally verified evidence. Only report success after checking state and receipt.
 5. **Feed the organization's experience memory**:
    - When you solve a novel question or receive a human correction, record it:
      `ontopulse exec feedback --question "<question>" --signal positive|correction --note "<takeaway>"`

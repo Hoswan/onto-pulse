@@ -57,10 +57,12 @@ def parse(text: str, given: Row | None = None) -> tuple[str, Row]:
         params[k] = v
         return ""
 
+    # Remove a scope marker only together with an actual, bindable lot.
     text = re.sub(
-        r"(?<![a-zA-Z0-9_-])([a-zA-Z0-9_-]+)\s*批(?:次)?", lambda m: record("lot", m[1]), text
+        r"(?:仅限|只看|仅看|限于|仅|只)?\s*(?:批次[：:= ]*([a-zA-Z0-9_-]+)|(?<![a-zA-Z0-9_-])([a-zA-Z0-9_-]+)\s*批(?:次)?)(?:的)?",
+        lambda m: record("lot", m[1] or m[2]),
+        text,
     )
-    text = re.sub(r"批次[：:= ]*([a-zA-Z0-9_-]+)", lambda m: record("lot", m[1]), text)
     text = re.sub(
         r"(\d{4}-\d\d-\d\d)\s*(?:到|至|~)\s*(\d{4}-\d\d-\d\d)",
         lambda m: record("period", m[1] + "/" + m[2]),
@@ -172,6 +174,33 @@ def metric_match(
         return clarify("请核对指标范围。" + str(exc))
 
 
+def outcome_intent(text: str) -> tuple[str, str]:
+    """Project execution facts over a matched recipe, never issue a new action token."""
+    quantity = r"(?:(?:还)?(?:有|剩)(?:下)?(?:多少(?:钱|元|票|单)?|哪些运单))?"
+    # The action can precede or follow the state, or be implicit in a recall question.
+    # Replace just the display request. The complete business scope must still match.
+    if "赔" in text or "召回" in text:
+        payout = r"(?:应?赔(?:付|偿|款)?(?:金额)?)"
+        for state, bucket in (
+            (r"待核实|待核对|待对账", "uncertain"),
+            (r"尚未发送|未发送|还没发送", "outstanding"),
+        ):
+            phrase = rf"{quantity}(?:{payout})?(?:{state})(?:的?{payout})?"
+            routed, count = re.subn(phrase, "应赔", text, count=1)
+            if count:
+                return routed, bucket
+    for phrase, bucket in (
+        (r"(?:已经|已)赔(?:付|偿)?(?:了)?", "completed"),
+        (
+            quantity + r"(?:还需(?:要)?|尚需|待|尚未|还要|还没(?:有)?|没(?:有)?|未)赔(?:付|偿)?",
+            "outstanding",
+        ),
+    ):
+        if re.search(phrase, text):
+            return re.sub(phrase, "应赔", text, count=1), bucket
+    return text, ""
+
+
 def plan_match(rec: Any, question: str, params: Row | None) -> tuple[int, Row]:
     patterns = [rec.name, *rec.question_patterns]
     if canonical(question) in {canonical(x) for x in patterns}:
@@ -184,8 +213,15 @@ def plan_match(rec: Any, question: str, params: Row | None) -> tuple[int, Row]:
     # Compare complete intent tokens, never route on a shared substring alone.
     def tokens(t: str) -> str:
         t = phrasing(t)
-        t = re.sub("(?:需要赔付|需要赔|要赔付|要赔|赔偿|赔付|应赔|赔款)", "赔", t)
-        return re.sub("(?:哪些运单|运单名单|总金额|总额|金额|多少钱|多少|的)+$", "", t)
+        t = re.sub(r"^(?:这次|本次|此次)", "", t)
+        t = re.sub(r"(?:应该|需要|应当|要|应)?赔(?:偿|付|款)?", "赔", t)
+        # Only remove explicit display requests. Keep negations, unbound filters and numerals.
+        t = re.sub(r"[？?，,。、；;！!]", "", t)
+        return re.sub(
+            r"(?:哪些运单|哪些单子|运单名单|运单明细|明细|名单|逐票|分别|每票|合计|总共|总金额|总额|金额|多少钱|多少|为什么|依据是什么|原因|的)+$",
+            "",
+            t,
+        )
 
     if q and tokens(q) and any(tokens(q) == tokens(p) for p in patterns):
         return 1, args

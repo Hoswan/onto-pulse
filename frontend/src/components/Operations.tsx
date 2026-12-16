@@ -160,6 +160,7 @@ export function PlatformAccess({ ns }: { ns: string }) {
                   column_denylist: [],
                   doc_acl_tags: [],
                   auto_deny_pii: true,
+                  mcp_actions: Boolean(d.actions),
                 });
                 setKey(String(res.api_key));
                 return "请妥善保存密钥。离开页面后不再显示。";
@@ -178,6 +179,7 @@ export function PlatformAccess({ ns }: { ns: string }) {
                 <option value="data_engineer">数据建模</option>
               </select>
             </label>
+            <label>允许通过 MCP 处理业务动作（仍受岗位限制）<input name="actions" type="checkbox"/></label>
             {role === "consumer" && (
               <>
                 {" "}

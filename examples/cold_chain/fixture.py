@@ -85,7 +85,24 @@ class Service(BaseHTTPRequestHandler):
 
     def do_GET(self):
         url = urlsplit(self.path)
-        if url.path == "/openapi.json":
+        if url.path.startswith("/finance/receipts/"):
+            uid = url.path.rsplit("/", 1)[1]
+            ledger = R / "ledger.jsonl"
+            lines = ledger.read_text().splitlines() if ledger.exists() else []
+            record = next((x for x in map(json.loads, lines) if x["request"] == uid), None)
+            if not record:
+                self.send_error(404)
+                return
+            self.reply(
+                {
+                    "ok": True,
+                    "request_id": uid,
+                    "params": record["body"] if not (R / "mismatch").exists() else {},
+                    "status": "confirmed",
+                    "receipt_id": "FIN-" + uid,
+                }
+            )
+        elif url.path == "/openapi.json":
             schema = {"type": "array", "items": {"$ref": "#/components/schemas/Recall"}}
             op = {
                 "operationId": "listRecalls",
@@ -127,7 +144,11 @@ class Service(BaseHTTPRequestHandler):
                 return
             with (R / "ledger.jsonl").open("a") as ledger:
                 ledger.write(json.dumps({"request": uid, "body": req}) + "\n")
-            self.reply({"ok": True, "receipt_id": "FIN-" + uid})
+            self.reply(
+                {"ok": True}
+                if (R / "no-receipt").exists()
+                else {"ok": True, "receipt_id": "FIN-" + uid}
+            )
             return
         tool = {
             "name": "get_waivers",

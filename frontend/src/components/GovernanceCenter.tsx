@@ -286,7 +286,7 @@ export function GovernanceCenter({
     },
     claude: {
       title: "Claude Code MCP 一行命令接入",
-      hint: "在终端执行即可挂载当前工作空间（已预绑定工作空间，内置 7 个渐进式披露工具）",
+      hint: "在终端执行即可挂载当前工作空间（已预绑定工作空间，按授权展示可用工具）",
       code: hasRealKey
         ? `claude mcp add --transport http onto-pulse-${namespaceSlug} \\\n  "${scopedMcpUrl}" \\\n  --header "X-Grant-Key: ${latestApiKey}"`
         : `claude mcp add --transport http onto-pulse-${namespaceSlug} \\\n  "${scopedMcpUrl}"`,

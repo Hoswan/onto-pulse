@@ -7,7 +7,7 @@ from typing import Any
 import jsonschema
 from cryptography.fernet import InvalidToken
 from fastapi import HTTPException
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -33,13 +33,13 @@ from ontopulse.models.orm import (
 Row = dict[str, Any]
 
 
-def event(row: ActionRequest, state: str, note: str = "") -> None:
+def event(row: ActionRequest, state: str, note: str = "", *, identity: str | None = None) -> None:
     row.state = state
     row.history = [
         *(row.history or []),
         {
             "at": datetime.now(UTC).isoformat(),
-            "actor": actor.get(),
+            "actor": identity or actor.get(),
             "state": state,
             "note": note[:500],
         },
@@ -190,8 +190,20 @@ async def verify(
     )
 
 
+async def wake_on_approval(db: AsyncSession, row: ActionRequest) -> None:
+    if row.state == "approved" and row.resume:
+        await db.execute(text("SELECT pg_notify('ontopulse_approval', '')"))
+
+
 async def submit(
-    db: AsyncSession, action: OntologyAction, params: Row, token: str | None, note: str
+    db: AsyncSession,
+    action: OntologyAction,
+    params: Row,
+    token: str | None,
+    note: str,
+    *,
+    preview: bool = False,
+    resume: bool = False,
 ) -> tuple[ActionRequest, Row]:
     now = datetime.now(UTC)
     policy = policy_for(action)
@@ -220,15 +232,25 @@ async def submit(
         label=action.display_name,
         action_name=action.name,
         reviewers=[str(g) for g in policy.review_grants],
+        second_reviewers=[str(g) for g in policy.second_review_grants],
+        approvals=[],
+        receipt_path=policy.receipt_path,
+        receipt_field=policy.receipt_field,
+        destination_digest=action.policy_json.get("destination"),
         review_roles=policy.review_roles,
         destination=str(action.data_source_id),
         impact=action.description,
     )
 
     params, digest = await verify(db, action, ctx, params)
+    ctx["levels"] = policy.levels(ctx)
+    ctx["resume"] = resume
+    if resume and (not policy.recipe or not policy.once_per_object or not policy.receipt_field):
+        raise ValueError("自动续办需要受控方案、防重和回执")
     uid = uuid.uuid4()
     row = ActionRequest(
         id=uid,
+        resume=resume,
         namespace_id=action.namespace_id,
         action_name=action.name,
         actor=actor.get(),
@@ -237,9 +259,16 @@ async def submit(
         evidence=encrypt_config(ctx),
         expires_at=now + timedelta(minutes=policy.ttl_minutes),
     )
+    if preview:
+        row.state = "preview"
+        return row, params
     event(row, "pending", note)
+    if ctx["levels"] == 0:
+        row.reviewer = "policy:" + str(action.id)
+        event(row, "approved", "符合已发布的低风险自动审批规则", identity=row.reviewer)
     db.add(row)
     await db.flush()
+    await wake_on_approval(db, row)
     return row, params
 
 
@@ -262,6 +291,32 @@ async def recheck(db: AsyncSession, action: OntologyAction, row: ActionRequest, 
     return params
 
 
+def already_reviewed(ctx: Row) -> bool:
+    return any(
+        r["actor"] == actor.get() or (current_grant() and r["grant"] == current_grant())
+        for r in ctx.get("approvals", [])
+    )
+
+
+async def validate_reviewers(
+    db: AsyncSession, action: OntologyAction, row: ActionRequest, ctx: Row
+) -> None:
+    policy = policy_for(action)
+    if ctx.get("levels") == 0:
+        if row.reviewer != "policy:" + str(action.id) or policy.levels(ctx) != 0:
+            raise ValueError("自动审批条件已变化")
+        return
+    chain = ctx.get("approvals")
+    if chain is None:
+        chain = [{"actor": row.reviewer, "grant": ctx.get("review_grant")}]
+    if row.state == "approved" and len(chain) != ctx.get("levels", 1):
+        raise ValueError("尚未完成全部审批")
+    for index, item in enumerate(chain):
+        reviewer = await participant(db, action.namespace_id, item["actor"], item["grant"])
+        if not policy.allows(reviewer, review=True, second=index > 0):
+            raise ValueError("审批人权限已失效")
+
+
 async def review(
     db: AsyncSession, ns: uuid.UUID, uid: uuid.UUID, approve: bool, note: str = ""
 ) -> Row:
@@ -274,10 +329,17 @@ async def review(
         raise HTTPException(409, str(exc)) from exc
     if row.actor == actor.get() or (ctx["grant"] and ctx["grant"] == current_grant()):
         raise HTTPException(403, "需要另一位负责人审批")
-    if not policy_for(action).allows(reviewer, review=True) or ctx["action"] != str(action.id):
+    chain = ctx.setdefault("approvals", [])
+    if (
+        already_reviewed(ctx)
+        or not policy_for(action).allows(reviewer, review=True, second=bool(chain))
+        or ctx["action"] != str(action.id)
+        or ctx["policy"] != sha256_json(action.policy_json)
+    ):
         raise HTTPException(403, "当前岗位不符合该动作的审批条件")
     if approve:
         try:
+            await validate_reviewers(db, action, row, ctx)
             await recheck(db, action, row, ctx)
         except ValueError as exc:
             event(row, "invalidated", str(exc))
@@ -285,9 +347,24 @@ async def review(
     row.reviewer = actor.get()
     ctx["review_grant"] = current_grant()
     ctx["reviewer_name"] = reviewer.name if reviewer else "管理员"
+    if approve:
+        chain.append(dict(actor=actor.get(), grant=current_grant(), name=ctx["reviewer_name"]))
     row.evidence = encrypt_config(ctx)
-    event(row, "approved" if approve else "rejected", note)
-    return {"ok": True, "state": row.state}
+    if approve and len(chain) < ctx.get("levels", 1):
+        event(row, "first_approved", note)
+        row.state = "pending"
+    else:
+        event(row, "approved" if approve else "rejected", note)
+    await wake_on_approval(db, row)
+    return {
+        "ok": True,
+        "state": row.state,
+        "event": row.history[-1]["state"],
+        "request_id": str(uid),
+        "completed_levels": len(chain),
+        "required_levels": ctx.get("levels", 1),
+        "resume": row.resume,
+    }
 
 
 async def reserve(
@@ -306,9 +383,7 @@ async def reserve(
     if params and sha256_json(params) != sha256_json(decrypt_config(row.payload)):
         raise ValueError("执行参数与已批准内容不符")
     try:
-        reviewer = await participant(db, action.namespace_id, row.reviewer, ctx["review_grant"])
-        if not policy_for(action).allows(reviewer, review=True):
-            raise ValueError("审批人权限已失效")
+        await validate_reviewers(db, action, row, ctx)
         validated = await recheck(db, action, row, ctx)
         keys = claim_keys(action, ctx)
         if keys:

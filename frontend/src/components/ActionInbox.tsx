@@ -5,7 +5,11 @@ import { approve, askText } from "./dialog";
 import { ResultTable } from "./ResultTable";
 import "./actions.css";
 
+type Balance = { amount: number | string; count: number };
 export type Offer = {
+  outcomes?: { completed: Balance; uncertain: Balance; outstanding: Balance };
+  required_levels?: number;
+  can_resume?: boolean;
   label: string;
   name: string;
   description: string;
@@ -16,7 +20,15 @@ export type Offer = {
   once_per_object: boolean;
 };
 type Row = Record<string, unknown>;
-type Response = { ok: boolean; error?: string; summary?: string; request_id: string; receipt?: string };
+type Response = {
+  ok: boolean;
+  state?: string;
+  resume?: boolean;
+  error?: string;
+  summary?: string;
+  request_id: string;
+  receipt?: string;
+};
 export type Ticket = {
   id: string;
   action: string;
@@ -27,6 +39,12 @@ export type Ticket = {
   applicant_name?: string;
   reviewer_name?: string;
   can_review: boolean;
+  resume: boolean;
+  can_reconcile: boolean;
+  lookup_available: boolean;
+  required_levels: number;
+  completed_levels: number;
+  approvals: { actor: string; name: string }[];
   can_execute: boolean;
   own: boolean;
   expires_at: string;
@@ -54,6 +72,10 @@ export type Ticket = {
 };
 const states: Record<string, string> = {
   pending: "待审批",
+  first_approved: "初审通过",
+  manual_check: "人工核实",
+  matched: "回执匹配",
+  not_executed: "已确认未执行",
   approved: "待执行",
   rejected: "已拒绝",
   expired: "已过期",
@@ -81,21 +103,43 @@ export function DecisionAction({
   summary: string;
   inbox: () => void;
 }) {
+  const [resume, setResume] = useState(false);
   const [open, setOpen] = useState(false),
     [busy, setBusy] = useState(false);
   const [submitted, setSubmitted] = useState(""),
     [error, setError] = useState("");
   if (offer.blocked)
     return (
-      <p className="action-hint">
-        {offer.label}暂不可用。{offer.blocked}
-      </p>
+      <div className="action-hint">
+        {offer.outcomes && (
+          <dl className="action-balances">
+            {(
+              [
+                ["已确认", offer.outcomes.completed],
+                ["待核实", offer.outcomes.uncertain],
+                ["尚未发送", offer.outcomes.outstanding],
+              ] as const
+            ).map(([label, v]) => (
+              <div key={label}>
+                <dt>
+                  {label} · {v.count} 项
+                </dt>
+                <dd>{Number(v.amount).toLocaleString("zh-CN", { maximumFractionDigits: 20 })}</dd>
+              </div>
+            ))}
+          </dl>
+        )}
+        <p>{offer.blocked}</p>
+        <button className="btn" onClick={inbox}>
+          查看处理记录
+        </button>
+      </div>
     );
   if (submitted)
     return (
       <div className="action-sent" role="status">
         <Check size={16} />
-        已提交审批 · {submitted.slice(0, 8)}
+        {offer.required_levels === 0 ? "已自动批准" : "已提交审批"} · {submitted.slice(0, 8)}
         <button className="btn" onClick={inbox}>
           查看我的待办
           <ChevronRight size={14} />
@@ -120,7 +164,8 @@ export function DecisionAction({
           const r = await workspace<Response>(ns, "exec/action", {
             action_name: offer.name,
             decision_token: offer.token,
-            dry_run: true,
+            submit: true,
+            resume,
             note,
           });
           if (!r.ok) throw Error(r.error || "无法申请");
@@ -137,8 +182,13 @@ export function DecisionAction({
       </h3>
       {offer.description && <p>{offer.description}</p>}
       <p>
-        申请包含本次查询的全部结果，表格筛选不改变提交范围。需由另一位负责人审批，申请后 {offer.ttl_minutes}{" "}
-        分钟内由你确认执行。
+        申请包含全部查询结果，表格筛选不改变范围。
+        {offer.required_levels === 0
+          ? "符合自动审批规则。"
+          : offer.required_levels === 2
+            ? "需两位负责人依次批准。"
+            : "需另一位负责人批准。"}
+        有效期 {offer.ttl_minutes} 分钟。
       </p>
       <ul>
         {offer.checks?.map((c, i) => (
@@ -159,9 +209,21 @@ export function DecisionAction({
         <input name="note" maxLength={500} />
       </label>
       {error && <p role="alert">{error}</p>}
+      {offer.can_resume && (
+        <label className="action-resume">
+          <input type="checkbox" checked={resume} onChange={(e) => setResume(e.target.checked)} />
+          授权系统在批准后自动复核并执行一次，无需我再次确认
+        </label>
+      )}
       <div className="action-buttons">
         <button className="btn btn-primary" disabled={busy}>
-          {busy ? "正在复核…" : "提交审批"}
+          {busy
+            ? "正在复核…"
+            : resume
+              ? "提交并授权执行"
+              : offer.required_levels === 0
+                ? "提交申请"
+                : "提交审批"}
         </button>
         <button type="button" className="btn" disabled={busy} onClick={() => setOpen(false)}>
           取消
@@ -182,18 +244,28 @@ function TicketRecord({
 }) {
   const d = t.decision;
   const last = t.history.at(-1);
-  const active = process && (t.can_review || t.can_execute);
+  const active = process && (t.can_review || t.can_execute || t.can_reconcile);
   return (
     <article className="ticket" data-state={t.state}>
       <div className="desk-line">
         <h3>{t.label}</h3>
-        <span className="ticket-state">{states[t.state] || t.state}</span>
+        <span className="ticket-state">
+          {t.state === "approved" && t.resume
+            ? "已批准，等待自动执行"
+            : t.state === "pending" && t.required_levels === 2
+              ? t.completed_levels
+                ? "待复审"
+                : "待初审"
+              : states[t.state] || t.state}
+        </span>
       </div>
       {d.summary && <strong className="ticket-total">{total(d)}</strong>}
       <p className="ticket-meta" title={t.actor}>
         {t.own ? "我" : t.applicant_name || t.actor}申请 · {stamp(t.created_at)}
         {["pending", "approved"].includes(t.state) && ` · 有效至 ${stamp(t.expires_at)}`}
       </p>
+      {t.resume && t.state === "pending" && <p>申请人已授权，审批完成后将自动执行。</p>}
+      {t.can_reconcile && <p>请按申请编号核对目标账本。确认之前请勿再次发送。</p>}
       {d.question && <p>{d.question}</p>}
       {active && d.impact && <p>{d.impact}</p>}
       {d.scope && Object.keys(d.scope).length > 0 && (
@@ -246,7 +318,10 @@ function TicketRecord({
               ] || states[e.state]}{" "}
               ·{" "}
               <span title={e.actor}>
-                {e.actor === t.actor ? t.applicant_name || t.actor : t.reviewer_name || e.actor}
+                {e.actor === t.actor
+                  ? t.applicant_name || t.actor
+                  : t.approvals?.find((a) => a.actor === e.actor)?.name ||
+                    (e.actor.startsWith("policy:") ? "自动审批" : e.actor)}
               </span>{" "}
               {e.note}
             </li>
@@ -271,6 +346,18 @@ function TicketRecord({
               </button>
               <button className="btn" disabled={busy} onClick={() => process(t, "reject")}>
                 拒绝
+              </button>
+            </>
+          )}
+          {t.can_reconcile && (
+            <>
+              {t.lookup_available && (
+                <button className="btn btn-primary" disabled={busy} onClick={() => process(t, "lookup")}>
+                  查询并核对回执
+                </button>
+              )}
+              <button className="btn" disabled={busy} onClick={() => process(t, "manual")}>
+                补录已核实回执
               </button>
             </>
           )}
@@ -319,7 +406,7 @@ export function ActionInbox({
           workspace<Ticket[]>(ns, "action-requests?mine=true"),
         ]);
         if (turn !== generation.current) return;
-        const tasks = pending.filter((t) => t.can_review || t.can_execute);
+        const tasks = pending.filter((t) => t.can_review || t.can_execute || t.can_reconcile);
         setQueue(tasks);
         onCount?.(tasks.length);
         setRecords(mine.filter((t) => !tasks.some((item) => item.id === t.id)));
@@ -342,28 +429,47 @@ export function ActionInbox({
   async function process(t: Ticket, op: string) {
     const execute = op === "execute",
       pass = op === "approve";
-    const note = op === "reject" ? await askText("请填写拒绝原因") : "";
+    const check = op === "manual" || op === "lookup";
+    const receipt = op === "manual" ? await askText("请输入已在目标账本核实的回执编号") : "";
+    if (receipt === null || (op === "manual" && !receipt.trim())) return;
+    const note =
+      op === "reject"
+        ? await askText("请填写拒绝原因")
+        : op === "manual"
+          ? await askText("填写对账依据，核销后将标记成功")
+          : "";
     if (note === null) return;
     if (
+      !check &&
       op !== "reject" &&
       !(await approve(
-        `${execute ? "将提交到业务系统，可能产生不可撤销的变更。确认执行" : "批准后需由申请人执行。确认批准"}“${t.label}”${total(t.decision)}？`,
+        `${execute ? "将提交到业务系统，可能产生不可撤销的变更。确认执行" : t.required_levels === 2 && !t.completed_levels ? "通过后交给复审人。确认初审通过" : t.resume ? "批准后将自动执行。确认批准" : "批准后需由申请人执行。确认批准"}“${t.label}”${total(t.decision)}？`,
       ))
     )
       return;
     setBusy(true);
     try {
-      const r = execute
-        ? await workspace<Response>(ns, "exec/action", { action_name: t.action, request_id: t.id })
-        : await workspace<Response>(ns, `action-requests/${t.id}/approve?approve=${pass}`, { note });
+      const r = check
+        ? await workspace<Response>(ns, `action-requests/${t.id}/reconcile`, { note, receipt })
+        : execute
+          ? await workspace<Response>(ns, "exec/action", { action_name: t.action, request_id: t.id })
+          : await workspace<Response>(ns, `action-requests/${t.id}/approve?approve=${pass}`, { note });
       setMessage(
         !r.ok
           ? r.error || r.summary || "处理失败"
-          : execute
-            ? `执行成功${r.receipt ? " · 回执 " + r.receipt : ""}`
-            : pass
-              ? "已批准，等待申请人执行。"
-              : "已拒绝。",
+          : check
+            ? r.state === "not_executed"
+              ? "已核实未执行，可重新申请。"
+              : "已核销 · " + r.receipt
+            : execute
+              ? `执行成功${r.receipt ? " · 回执 " + r.receipt : ""}`
+              : pass
+                ? r.state === "pending"
+                  ? "已通过初审，等待复审。"
+                  : r.resume
+                    ? "已批准，等待自动执行。"
+                    : "已批准，等待申请人执行。"
+                : "已拒绝。",
       );
     } catch (err) {
       setMessage(String(err));

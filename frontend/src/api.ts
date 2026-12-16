@@ -232,6 +232,7 @@ export const api = {
       doc_acl_tags: string[];
       row_filters?: Record<string, Record<string, string[]>>;
       auto_deny_pii?: boolean;
+      mcp_actions?:boolean;
     },
   ) =>
     req<Record<string, unknown>>(`/namespaces/${slug}/grants`, {

@@ -99,6 +99,54 @@ def aggregate(step: Row, outputs: dict[str, Any]) -> list[Row]:
     ]
 
 
+def explain_rows(steps: list[Row], outputs: dict[str, Any]) -> list[Row]:
+    """Explain only the final visible rows. Never expose a joined list or raw event stream."""
+    final = steps[-1]
+    if final.get("kind") != "summarize":
+        return []
+    indexed = {s.get("id", f"s{i + 1}"): s for i, s in enumerate(steps)}
+    rows = outputs[final["input"]]
+    facts: list[Row] = [{"id": row[final["key"]], "checks": []} for row in rows]
+    step = indexed[final["input"]]
+    while step.get("kind") in ("semi_join", "anti_join"):
+        right = indexed[step["right"]]
+        sums = {}
+        key = step["key"]
+        if right.get("kind") == "group_sum" and right["key"] == step["right_key"]:
+            sums = {item[right["key"]]: item[right["field"]] for item in outputs[step["right"]]}
+        for row, fact in zip(rows, facts, strict=True):
+            label = right.get("class_name") or step["right"]
+            check = {
+                "source": label,
+                "field": key,
+                "value": row[key],
+                "test": "included" if step["kind"] == "semi_join" else "excluded_from_list",
+            }
+            if row[key] in sums:
+                check.update(
+                    total=format(sums[row[key]], "f"),
+                    measure=right["field"],
+                    minimum=right.get("min"),
+                    source=indexed[right["input"]].get("class_name", label),
+                )
+            fact["checks"].insert(0, check)
+        step = indexed[step["input"]]
+    if step.get("kind", "object_query") == "object_query":
+        for row, fact in zip(rows, facts, strict=True):
+            # Only substantiate filters using values already present in the visible projection.
+            for field in step.get("filters", {}):
+                if field in row:
+                    fact["checks"].append(
+                        dict(
+                            source=step["class_name"],
+                            field=field,
+                            value=row[field],
+                            test="filter_passed",
+                        )
+                    )
+    return facts if facts and facts[0]["checks"] else []
+
+
 def validate_graph(steps: list[Row]) -> None:
     if not 1 <= len(steps) <= 24:
         raise ValueError("查询需要 1 到 24 步")
@@ -226,8 +274,10 @@ async def answer_plan(
     params: Row | None = None,
     domain: Any = None,
 ) -> Row | None:
+    from ontopulse.retrieval.intent import outcome_intent
     from ontopulse.retrieval.resolver import execute_recipe
 
+    routing_question, bucket = outcome_intent(question)
     t = time.monotonic()
     recipes = await session.scalars(
         select(ExecutionRecipe).where(
@@ -237,7 +287,7 @@ async def answer_plan(
     )
     try:
         options = [
-            (*plan_match(r, question, params), r)
+            (*plan_match(r, routing_question, params), r)
             for r in recipes
             if not domain or r.ontology_id == domain
         ]
@@ -245,6 +295,30 @@ async def answer_plan(
         return clarify(str(exc))
     best = max((v[0] for v in options), default=0)
     if not best:
+        from ontopulse.retrieval.intent import parse, phrasing
+
+        try:
+            remaining, conditions = parse(question, params)
+        except ValueError as exc:
+            return clarify(str(exc))
+        # Do not silently downgrade a scoped decision to unrelated object retrieval.
+        candidates = [
+            r.name
+            for _, _, r in options
+            if any(
+                len(phrasing(p)) >= 3 and phrasing(p) in phrasing(remaining)
+                for p in r.question_patterns
+            )
+        ]
+        if (
+            bucket
+            or candidates
+            and (
+                conditions
+                or re.search("不含|排除|只看|仅|昨天|上月|去年|今天|上周|未签收|以外", remaining)
+            )
+        ):
+            return clarify("无法确认全部条件，请核对查询范围", candidates)
         return None
     matches = [v for v in options if v[0] == best]
     if len(matches) > 1:
@@ -270,6 +344,7 @@ async def answer_plan(
             await enqueue(session, namespace_id, "计算未完成", rec.name)
     await session.flush()
     rows = result.get("data", [])
+    unit = ""
     summary = f"共 {len(rows)} 条记录"
     if rows and isinstance(rows[0], dict) and set(rows[0]) == {"ids", "count", "amount"}:
         row = rows[0]
@@ -290,11 +365,28 @@ async def answer_plan(
         else None
     )
     actions = await offers(session, rec, result, question, params or {}, grant, version)
+    if bucket and ok:
+        factual = [a["outcomes"][bucket] for a in actions if "outcomes" in a]
+        if len(factual) != 1:
+            return clarify("当前范围未找到唯一可查的动作记录，请指定计算方案或核对授权")
+        rows = factual
+        result["details"] = []
+        actions = []
+        label = {"completed": "已确认执行", "outstanding": "尚未发送", "uncertain": "待核实"}[
+            bucket
+        ]
+        summary = f"当前匹配范围内{label} {rows[0]['count']} 项，合计 {rows[0]['amount']}{unit}。"
+    for offer in actions:
+        if (balance := offer.get("outcomes")) and (
+            balance["completed"]["count"] or balance["uncertain"]["count"]
+        ):
+            summary += f"。{offer['label']}已确认 {balance['completed']['amount']}{unit}，待核实 {balance['uncertain']['amount']}{unit}，尚未发送 {balance['outstanding']['amount']}{unit}。"
     return {
         "ok": ok,
         "incomplete": not ok,
         "tier": "tier2_recipe",
         "resolution": "recipe_hit",
+        **({"outcome": bucket} if bucket else {}),
         "ontology_version": version,
         **({"actions": actions} if actions else {}),
         "fast_path": True,
@@ -308,6 +400,7 @@ async def answer_plan(
         "answer": summary if ok else "暂不能给出完整结论。" + result.get("error", "依赖不可用"),
         "data": rows,
         "details": result.get("details", []),
+        "evidence": result.get("evidence", []) if not bucket else [],
         "scope": params or {},
         "watermarks": result.get("watermarks", []),
         "source_ids": result.get("source_ids", []),

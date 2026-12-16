@@ -4,7 +4,7 @@ import json
 from typing import Any
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StrictBool
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -174,7 +174,9 @@ class ActionExecRequest(BaseModel):
     request_id: str | None = None
     action_name: str = Field(..., min_length=1)
     params: dict[str, Any] = Field(default_factory=dict)
-    dry_run: bool = False
+    dry_run: StrictBool = False
+    submit: StrictBool = False
+    resume: StrictBool = False
 
 
 @router.post("/api/v1/namespaces/{slug}/exec/action")
@@ -195,12 +197,14 @@ async def api_exec_action(
         action_name=body.action_name,
         params=body.params,
         dry_run=body.dry_run,
+        submit_request=body.submit,
+        resume=body.resume,
         request_id=body.request_id,
         decision_token=body.decision_token,
         note=body.note,
     )
     request.state.action_log = {
-        "stage": "submit" if body.dry_run else "execute",
+        "stage": "preview" if body.dry_run else "submit" if body.submit else "execute",
         "outcome": result.get("state") or ("pending" if result["ok"] else "blocked"),
         "request_id": result.get("request_id") or (body.request_id or "")[:36],
     }
@@ -293,6 +297,7 @@ async def _handle_mcp_jsonrpc(
     req: JsonRpcRequest,
     session: AsyncSession,
     *,
+    request: Request,
     bound_namespace_slug: str | None = None,
     bound_grant_key: str | None = None,
 ) -> dict[str, Any]:
@@ -314,7 +319,15 @@ async def _handle_mcp_jsonrpc(
     if req.method == "tools/list":
         tools = PROGRESSIVE_MCP_TOOL_SPECS if bound_namespace_slug else MCP_TOOL_SPECS
         if bound_grant_key:
-            tools = [t for t in tools if t["name"] != "onto_exec_action"]
+            from ontopulse.core.auth import profile_id
+
+            current = (
+                await session.get(GrantProfile, profile_id.get()) if profile_id.get() else None
+            )
+            if not current or not current.mcp_actions:
+                tools = [
+                    t for t in tools if t["name"] not in ("onto_exec_action", "onto_action_request")
+                ]
         return {"jsonrpc": "2.0", "id": req.id, "result": {"tools": tools}}
     if req.method == "tools/call":
         tool_name = str(req.params.get("name", ""))
@@ -356,10 +369,27 @@ async def _handle_mcp_jsonrpc(
                     "structuredContent": data,
                 },
             }
+        except HTTPException as exc:
+            return {
+                "jsonrpc": "2.0",
+                "id": req.id,
+                "error": {
+                    "code": -32003 if exc.status_code == 403 else -32602,
+                    "message": exc.detail,
+                },
+            }
         except PermissionError as exc:
             return {"jsonrpc": "2.0", "id": req.id, "error": {"code": -32003, "message": str(exc)}}
-        except Exception as exc:
-            return {"jsonrpc": "2.0", "id": req.id, "error": {"code": -32602, "message": str(exc)}}
+        except Exception:
+            await session.rollback()
+            return {
+                "jsonrpc": "2.0",
+                "id": req.id,
+                "error": {"code": -32602, "message": "无法执行工具，请检查参数与授权"},
+            }
+        finally:
+            if log := session.info.get("action_log"):
+                request.state.action_log = log
 
     return {
         "jsonrpc": "2.0",
@@ -381,6 +411,7 @@ async def mcp_jsonrpc_endpoint(
     return await _handle_mcp_jsonrpc(
         req,
         session,
+        request=request,
         bound_namespace_slug=getattr(request.state, "grant_slug", None),
         bound_grant_key=header_key,
     )
@@ -388,6 +419,7 @@ async def mcp_jsonrpc_endpoint(
 
 @router.post("/api/v1/namespaces/{slug}/mcp")
 async def scoped_mcp_jsonrpc_endpoint(
+    request: Request,
     slug: str,
     req: JsonRpcRequest,
     x_grant_key: str | None = Header(default=None),
@@ -398,5 +430,5 @@ async def scoped_mcp_jsonrpc_endpoint(
     await get_namespace_or_404(session, slug)
     header_key = _extract_grant_header(x_grant_key, authorization)
     return await _handle_mcp_jsonrpc(
-        req, session, bound_namespace_slug=slug, bound_grant_key=header_key
+        req, session, request=request, bound_namespace_slug=slug, bound_grant_key=header_key
     )

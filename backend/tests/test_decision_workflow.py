@@ -261,7 +261,10 @@ async def test_dynamic_release_keyset_sessions_and_action_approval(tmp_path, mon
             ).status_code == 403
             await publish(act["changeset_id"])
             request = dict(action_name="notify", params={"amount": 1})
-            trial = await post("/exec/action", **request, dry_run=True)
+            preview = await post("/exec/action", **request, dry_run=True)
+            assert preview["state"] == "preview" and "request_id" not in preview
+            assert not (await c.get(root + "/action-requests?mine=true")).json()
+            trial = await post("/exec/action", **request, submit=True)
             uid = trial["request_id"]
             assert not (await post("/exec/action", **request, request_id=uid))["ok"]
             assert (await c.post(root + f"/action-requests/{uid}/approve")).status_code == 403

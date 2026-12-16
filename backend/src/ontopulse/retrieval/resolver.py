@@ -321,7 +321,8 @@ async def show_schema_entity(
             "rules": [
                 {"name": r.name, "type": r.rule_type, "description": r.description}
                 for r in rules
-                if cls.name.lower() in (r.description or "").lower()
+                if r.target_class_id == cls.id
+                or cls.name.lower() in (r.description or "").lower()
                 or cls.name.lower() in (r.name or "").lower()
             ],
             "actions": [
@@ -384,6 +385,23 @@ async def show_schema_entity(
             out["sql_expression"] = metric.sql_expression
         return out
 
+    rule = await session.scalar(
+        select(BusinessRule).where(
+            BusinessRule.namespace_id == namespace_id,
+            BusinessRule.name == name,
+            BusinessRule.status == "published",
+        )
+    )
+    if rule:
+        return {
+            "found": True,
+            "kind": "rule",
+            "name": rule.name,
+            "type": rule.rule_type,
+            "description": rule.description,
+            "human_pinned": rule.human_pinned,
+        }
+
     # 3. Try Published OntologyAction
     action = await session.scalar(
         select(OntologyAction).where(
@@ -410,7 +428,7 @@ async def show_schema_entity(
     return {
         "found": False,
         "name": name,
-        "message": f"未找到名为「{name}」的已发布业务对象、指标或动作",
+        "message": f"未找到名为「{name}」的已发布业务对象、规则、指标或动作",
     }
 
 
@@ -777,6 +795,8 @@ async def execute_ontology_action(
     action_name: str,
     params: dict[str, Any] | None = None,
     dry_run: bool = False,
+    submit_request: bool = False,
+    resume: bool = False,
     request_id: str | None = None,
     decision_token: str | None = None,
     note: str = "",
@@ -787,20 +807,41 @@ async def execute_ontology_action(
 
     try:
         action = await current_action(session, namespace_id, action_name)
-        if dry_run:
-            if request_id:
-                raise ValueError("预演时不能指定已有申请编号")
-            row, validated = await submit(session, action, dict(params or {}), decision_token, note)
+        if sum(map(bool, (dry_run, submit_request, request_id))) != 1 or (
+            resume and not submit_request
+        ):
+            raise ValueError("请选择预演、正式申请或执行其中一项。自动续办需在申请时指定")
+        if dry_run or submit_request:
+            row, validated = await submit(
+                session,
+                action,
+                dict(params or {}),
+                decision_token,
+                note,
+                preview=dry_run,
+                resume=resume,
+            )
+            ctx = decrypt_config(row.evidence) if row.evidence else {}
             return {
                 "ok": True,
-                "dry_run": True,
-                "request_id": str(row.id),
+                "dry_run": dry_run,
+                "state": row.state,
+                "required_levels": ctx["levels"],
+                "resume": resume,
+                "checks": ctx.get("checks", []),
+                **({} if dry_run else {"request_id": str(row.id)}),
                 "action_name": action.name,
                 "display_name": action.display_name,
                 "validated_params": validated,
                 "expires_at": row.expires_at.isoformat(),
-                "requires_confirmation": True,
-                "summary": "已核对参数，等待另一位负责人审批",
+                "requires_confirmation": bool(ctx["levels"]),
+                "summary": "预演通过，尚未创建申请"
+                if dry_run
+                else (
+                    "已按低风险规则自动批准"
+                    if not ctx["levels"]
+                    else f"已提交，需 {ctx['levels']} 级独立审批"
+                ),
             }
         if not request_id or decision_token:
             raise ValueError("需要已审批的申请编号")
@@ -811,7 +852,12 @@ async def execute_ontology_action(
             raise ValueError("动作来源已失效")
         row, validated = await reserve(session, action, uuid.UUID(request_id), dict(params or {}))
     except ValueError as exc:
-        return {"ok": False, "error": str(exc)}
+        return {
+            "ok": False,
+            "state": "blocked",
+            "error": str(exc),
+            **({"request_id": request_id} if request_id else {}),
+        }
 
     receipt = ""
     try:
@@ -827,6 +873,21 @@ async def execute_ontology_action(
         )
     except Exception:
         confirmed = False
+    if not confirmed and row.resume:
+        # A single read-only check can recover a lost acknowledgement. Never resend.
+        from ontopulse.curation.approval import evidence
+        from ontopulse.curation.tickets import lookup
+
+        ctx = evidence(row)
+        if ctx.get("receipt_path"):
+            try:
+                reference, _ = await lookup(session, row, ctx)
+            except Exception:
+                reference = ""
+            if reference:
+                receipt = reference
+                confirmed = True
+                event(row, "matched", "自动核对申请号、提交参数与回执", identity="worker")
     event(
         row,
         "succeeded" if confirmed else "uncertain",
@@ -923,7 +984,13 @@ async def execute_recipe(
 ) -> dict[str, Any]:
     from decimal import InvalidOperation
 
-    from ontopulse.retrieval.plans import MAX_ROWS, OPERATORS, aggregate, validate_graph
+    from ontopulse.retrieval.plans import (
+        MAX_ROWS,
+        OPERATORS,
+        aggregate,
+        explain_rows,
+        validate_graph,
+    )
 
     outputs: dict[str, Any] = {}
     summaries: list[dict[str, Any]] = []
@@ -1046,6 +1113,7 @@ async def execute_recipe(
             "ok": True,
             "watermarks": times,
             "source_ids": sorted(sources),
+            "evidence": explain_rows(steps, outputs),
             "details": outputs[steps[-1]["input"]] if steps[-1].get("kind") == "summarize" else [],
             "recipe_name": recipe.name,
             "steps_executed": summaries,

@@ -88,6 +88,8 @@
             "fields": [
               "id",
               "lot",
+              "status",
+              "is_deleted",
               "loss_cny"
             ],
             "filters": {

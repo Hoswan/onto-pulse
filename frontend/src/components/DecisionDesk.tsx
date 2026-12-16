@@ -33,6 +33,10 @@ interface Props {
 }
 type Answer = {
   actions?: Offer[];
+  evidence?: {
+    id: unknown;
+    checks: { total?: string; measure?: string; minimum?: number; source: string }[];
+  }[];
   has_more?: boolean;
   unit?: string;
   scope?: Record<string, unknown>;
@@ -80,7 +84,18 @@ function evidenceFor(answer: Answer, row: Record<string, unknown>) {
     const entry = stepMap.get(id);
     return entry?.class_name || (entry?.input ? source(entry.input) : id);
   };
-  const refs: string[] = [];
+  const rowId = steps.at(-1)?.key;
+  const refs = (answer.evidence?.find((f) => rowId && f.id === row[rowId])?.checks || [])
+    .filter((c) => c.total != null)
+    .map(
+      (c) =>
+        c.source +
+        " · " +
+        c.measure +
+        " 累计 " +
+        c.total +
+        (c.minimum != null ? "，最低要求 " + c.minimum : ""),
+    );
   let node = steps.at(-1);
   while (node) {
     if (
