@@ -34,6 +34,7 @@ _SCOPES = {
     "ontology_relations": "ontology_id=:oid",
     "business_rules": "ontology_id=:oid",
     "governed_metrics": "ontology_id=:oid",
+    "ontology_query_operators": "ontology_id=:oid",
     "ontology_actions": "ontology_id=:oid",
     "execution_recipes": "ontology_id=:oid",
 }
@@ -77,6 +78,7 @@ async def restore(session: AsyncSession, onto: Ontology, version: int) -> None:
     if not rev or version >= onto.version:
         raise HTTPException(409, "目标版本不可用")
     payload = dict(rev.payload)
+    payload.setdefault("ontology_query_operators", [])
     payload.setdefault("ontology_actions", [])
     for action in payload["ontology_actions"]:
         action.setdefault("policy_json", {})

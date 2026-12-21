@@ -129,13 +129,38 @@ async def api_schema_show(
     name: str,
     hops: int = 1,
     include_groundings: bool = False,
+    kind: str = "auto",
     session: AsyncSession = Depends(get_db_session),
 ) -> dict[str, Any]:
-    """L1 progressive inspection: show one published class (with relations & query contract), metric, or action."""
+    """L1/L2 progressive inspection: show one published object (with relations, operators, actions), operator, metric, or action."""
     ns = await get_namespace_or_404(session, slug)
     return await show_schema_entity(
-        session, ns.id, name=name, hops=hops, include_groundings=include_groundings
+        session, ns.id, name=name, hops=hops, include_groundings=include_groundings, kind=kind
     )
+
+
+@router.get("/api/v1/namespaces/{slug}/schema/operator/{operator_ref:path}")
+async def api_schema_operator(
+    slug: str,
+    operator_ref: str,
+    session: AsyncSession = Depends(get_db_session),
+) -> dict[str, Any]:
+    """L2 progressive inspection: show full input contract & probe health of a read-only Query Operator."""
+    from ontopulse.retrieval.query_operators import describe_query_operator
+
+    ns = await get_namespace_or_404(session, slug)
+    return await describe_query_operator(session, ns.id, operator_ref)
+
+
+@router.get("/api/v1/namespaces/{slug}/schema/action/{name}")
+async def api_schema_action(
+    slug: str,
+    name: str,
+    session: AsyncSession = Depends(get_db_session),
+) -> dict[str, Any]:
+    """L2 progressive inspection: show full parameter schema, risk level, and guardrails of a write Action."""
+    ns = await get_namespace_or_404(session, slug)
+    return await show_schema_entity(session, ns.id, name=name, kind="action")
 
 
 class ResolveRequest(BaseModel):
@@ -241,6 +266,70 @@ async def api_query_relation(
         target_filters=body.target_filters,
         target_fields=body.target_fields,
         limit=body.limit,
+        grant=grant,
+    )
+
+
+class OperatorQueryRequest(BaseModel):
+    operator: str = Field(..., min_length=1)
+    params: dict[str, Any] = Field(default_factory=dict)
+    fields: list[str] | None = None
+    limit: int = Field(default=50, ge=1, le=200)
+    offset: int = Field(default=0, ge=0, le=10000000)
+
+
+@router.post("/api/v1/namespaces/{slug}/query/operator")
+async def api_query_operator(
+    slug: str,
+    body: OperatorQueryRequest,
+    x_grant_key: str | None = Header(default=None),
+    authorization: str | None = Header(default=None),
+    session: AsyncSession = Depends(get_db_session),
+) -> dict[str, Any]:
+    """Execute a published read-only Query Operator (logs, code search, metrics time-series, MCP read tools)."""
+    from ontopulse.retrieval.query_operators import execute_query_operator
+
+    ns = await get_namespace_or_404(session, slug)
+    grant = await _resolve_optional_grant(
+        session, ns.id, _extract_grant_header(x_grant_key, authorization)
+    )
+    return await execute_query_operator(
+        session,
+        ns.id,
+        operator_ref=body.operator,
+        params=body.params,
+        fields=body.fields,
+        limit=body.limit,
+        offset=body.offset,
+        grant=grant,
+    )
+
+
+class MetricQueryRequest(BaseModel):
+    metric: str = Field(..., min_length=1)
+    params: dict[str, Any] = Field(default_factory=dict)
+
+
+@router.post("/api/v1/namespaces/{slug}/query/metric")
+async def api_query_metric(
+    slug: str,
+    body: MetricQueryRequest,
+    x_grant_key: str | None = Header(default=None),
+    authorization: str | None = Header(default=None),
+    session: AsyncSession = Depends(get_db_session),
+) -> dict[str, Any]:
+    """Execute a published first-class GovernedMetric directly by name or synonym."""
+    from ontopulse.retrieval.query_operators import execute_governed_metric
+
+    ns = await get_namespace_or_404(session, slug)
+    grant = await _resolve_optional_grant(
+        session, ns.id, _extract_grant_header(x_grant_key, authorization)
+    )
+    return await execute_governed_metric(
+        session,
+        ns.id,
+        metric_name=body.metric,
+        params=body.params,
         grant=grant,
     )
 
@@ -397,8 +486,53 @@ async def _handle_mcp_jsonrpc(
                     else "onto-pulse",
                     "version": "0.1.0",
                 },
-                "capabilities": {"tools": {}},
+                "capabilities": {"tools": {}, "resources": {}},
+                "instructions": (
+                    "Follow progressive disclosure: start with `onto_resolve` (L0 fast-path), "
+                    "then `onto_schema_discover` -> `onto_schema_show` (to inspect object properties, "
+                    "relations, read-only operators, and write actions), then read via `onto_query_object` / "
+                    "`onto_query_relation` / `onto_query_operator` / `onto_query_metric`. Only use "
+                    "`onto_exec_action` for controlled state-changing writes (always preview with dry_run first)."
+                ),
             },
+        }
+    if req.method == "resources/list":
+        return {
+            "jsonrpc": "2.0",
+            "id": req.id,
+            "result": {
+                "resources": [
+                    {
+                        "uri": "ontopulse://skill/consume",
+                        "name": "onto-consume",
+                        "description": "Progressive-disclosure consumer skill for onto-pulse",
+                        "mimeType": "text/markdown",
+                    }
+                ]
+            },
+        }
+    if req.method == "resources/read":
+        uri = str(req.params.get("uri") or "")
+        if uri == "ontopulse://skill/consume":
+            from ontopulse.cli.skills import SKILLS_CATALOG
+
+            return {
+                "jsonrpc": "2.0",
+                "id": req.id,
+                "result": {
+                    "contents": [
+                        {
+                            "uri": uri,
+                            "mimeType": "text/markdown",
+                            "text": SKILLS_CATALOG["onto-consume"]["content"],
+                        }
+                    ]
+                },
+            }
+        return {
+            "jsonrpc": "2.0",
+            "id": req.id,
+            "error": {"code": -32602, "message": f"Unknown resource URI: {uri}"},
         }
     if req.method == "tools/list":
         tools = PROGRESSIVE_MCP_TOOL_SPECS if bound_namespace_slug else MCP_TOOL_SPECS
@@ -416,7 +550,8 @@ async def _handle_mcp_jsonrpc(
     if req.method == "tools/call":
         tool_name = str(req.params.get("name", ""))
         arguments = dict(req.params.get("arguments") or {})
-        if bound_grant_key and tool_name not in {t["name"] for t in PROGRESSIVE_MCP_TOOL_SPECS}:
+        allowed_progressive = {t["name"] for t in PROGRESSIVE_MCP_TOOL_SPECS} | {"onto_catalog"}
+        if bound_grant_key and tool_name not in allowed_progressive:
             return {
                 "jsonrpc": "2.0",
                 "id": req.id,

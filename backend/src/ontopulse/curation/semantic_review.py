@@ -21,7 +21,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from ontopulse.models.enums import LifecycleStatus, OntologyKind
-from ontopulse.models.orm import Ontology, OntologyClass, OntologyRelation, OntologyView
+from ontopulse.models.orm import (
+    Ontology,
+    OntologyClass,
+    OntologyQueryOperator,
+    OntologyRelation,
+    OntologyView,
+)
 
 _TECH_NOISE_RE = re.compile(r"^(?:tmp|temp|bak|backup|stg|staging|t_|tb_|tbl_|ods_|dwd_)", re.IGNORECASE)
 _JOIN_PAIR_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\s*=\s*[A-Za-z_][A-Za-z0-9_]*")
@@ -34,7 +40,7 @@ async def run_semantic_review(
     ontology_id: uuid.UUID | None = None,
     include_builtin: bool = False,
 ) -> dict[str, Any]:
-    """Run all 6 lightweight semantic readability checks over published classes, relations, and views."""
+    """Run lightweight semantic readability checks over published objects, relations, query operators, and views."""
     now = datetime.now(UTC)
     cls_stmt = (
         select(OntologyClass)
@@ -53,15 +59,26 @@ async def run_semantic_review(
             OntologyRelation.status == LifecycleStatus.PUBLISHED,
         )
     )
+    op_stmt = (
+        select(OntologyQueryOperator)
+        .join(Ontology, Ontology.id == OntologyQueryOperator.ontology_id)
+        .where(
+            OntologyQueryOperator.namespace_id == namespace_id,
+            OntologyQueryOperator.status == LifecycleStatus.PUBLISHED,
+        )
+    )
     if ontology_id is not None:
         cls_stmt = cls_stmt.where(OntologyClass.ontology_id == ontology_id)
         rel_stmt = rel_stmt.where(OntologyRelation.ontology_id == ontology_id)
+        op_stmt = op_stmt.where(OntologyQueryOperator.ontology_id == ontology_id)
     elif not include_builtin:
         cls_stmt = cls_stmt.where(Ontology.kind != OntologyKind.BUILTIN)
         rel_stmt = rel_stmt.where(Ontology.kind != OntologyKind.BUILTIN)
+        op_stmt = op_stmt.where(Ontology.kind != OntologyKind.BUILTIN)
 
     classes = list((await session.scalars(cls_stmt)).all())
     relations = list((await session.scalars(rel_stmt)).all())
+    operators = list((await session.scalars(op_stmt)).all())
     views = list(
         (
             await session.scalars(
@@ -73,6 +90,7 @@ async def run_semantic_review(
     active_classes = [c for c in classes if not (c.retire_at and c.retire_at <= now)]
     active_class_names = {c.name for c in active_classes}
     active_class_ids = {c.id: c for c in active_classes}
+    active_ops = [op for op in operators if not (op.retire_at and op.retire_at <= now)]
     findings: list[dict[str, Any]] = []
 
     for c in active_classes:
@@ -98,7 +116,7 @@ async def run_semantic_review(
                     "message": f"对象 `{c.name}` 缺少有信息量的业务定义描述，Agent 检索易产生歧义。",
                 }
             )
-        # Rule 3: Observation contract completeness
+        # Rule 3: Legacy observation contract completeness (for backward compatibility)
         if (c.entity_kind or "entity") == "observation":
             qc = dict(c.query_contract_json or {})
             if not qc.get("required_inputs") and not qc.get("required_input_groups"):
@@ -108,10 +126,10 @@ async def run_semantic_review(
                         "severity": "error",
                         "target_kind": "class",
                         "target": c.name,
-                        "message": f"动态观测对象 `{c.name}` 未声明 `query_contract_json` 必填输入或输入组，线上易触发无界查询或 400 报错。",
+                        "message": f"对象 `{c.name}` 声明为观测模式但缺少 `query_contract_json` 必填输入，建议补充输入契约或迁移为只读查询算子（query operator）。",
                     }
                 )
-        # Rule 4: Entity identifier hygiene
+        # Rule 4: Object identifier hygiene
         elif not c.identifier_field:
             prop_names = {p.name.lower() for p in c.properties}
             if not any(n == "id" or n.endswith("_id") for n in prop_names):
@@ -121,7 +139,7 @@ async def run_semantic_review(
                         "severity": "warning",
                         "target_kind": "class",
                         "target": c.name,
-                        "message": f"实体对象 `{c.name}` 未声明 `identifier_field` 且属性中无明确主键，建议补充以支撑实例级图遍历。",
+                        "message": f"业务对象 `{c.name}` 未声明 `identifier_field` 且属性中无明确主键，建议补充以支撑实例级图遍历。",
                     }
                 )
 
@@ -154,7 +172,47 @@ async def run_semantic_review(
                 }
             )
 
-    # Rule 6: View consistency
+    # Rule 6: Read-only Query Operator contract & binding completeness
+    for op in active_ops:
+        spec = dict(op.binding_spec_json or {})
+        bk = (op.binding_kind or "rest_api").lower()
+        has_binding = (
+            (bk == "rest_api" and bool(spec.get("path")))
+            or (bk == "mcp_tool" and bool(spec.get("tool_name") or op.name))
+            or (bk == "sql" and bool(spec.get("sql_template")))
+        )
+        if not has_binding:
+            findings.append(
+                {
+                    "rule": "operator_contract",
+                    "severity": "error",
+                    "target_kind": "operator",
+                    "target": op.name,
+                    "message": f"只读查询算子 `{op.name}` 缺少可执行绑定配置（binding_spec_json）。",
+                }
+            )
+        if op.bound_class_id is not None and op.bound_class_id not in active_class_ids:
+            findings.append(
+                {
+                    "rule": "retirement_cascade",
+                    "severity": "error",
+                    "target_kind": "operator",
+                    "target": op.name,
+                    "message": f"只读查询算子 `{op.name}` 挂载的对象已退场或不存在，请同步设置 `retire_at` 或重新绑定。",
+                }
+            )
+        if not (op.input_schema_json or {}).get("properties") and not (op.query_contract_json or {}):
+            findings.append(
+                {
+                    "rule": "operator_contract",
+                    "severity": "warning",
+                    "target_kind": "operator",
+                    "target": op.name,
+                    "message": f"只读查询算子 `{op.name}` 未声明入参 Schema 或查询契约，建议补充以便 Agent 首次准确调用。",
+                }
+            )
+
+    # Rule 7: View consistency
     for v in views:
         cnames = list(v.class_names or [])
         if not cnames:
@@ -182,7 +240,7 @@ async def run_semantic_review(
 
     errors = [f for f in findings if f["severity"] == "error"]
     warnings = [f for f in findings if f["severity"] == "warning"]
-    total_checked = len(active_classes) + len(relations) + len(views)
+    total_checked = len(active_classes) + len(relations) + len(active_ops) + len(views)
     score = round(
         max(0.0, 1.0 - (len(errors) * 0.2 + len(warnings) * 0.05) / max(1, total_checked)), 3
     )
@@ -192,6 +250,7 @@ async def run_semantic_review(
         "checked": {
             "classes": len(active_classes),
             "relations": len(relations),
+            "operators": len(active_ops),
             "views": len(views),
         },
         "error_count": len(errors),

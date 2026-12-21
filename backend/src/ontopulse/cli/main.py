@@ -20,7 +20,7 @@ from ontopulse.cli.config import (
     save_profile,
 )
 from ontopulse.cli.daemon import detect_local_agent_clis, run_daemon_loop
-from ontopulse.cli.skills import install_skills
+from ontopulse.cli.skills import install_skills, sync_installed_agent_skills
 
 
 def _parse_dynamic_kv(unknown: list[str]) -> dict[str, Any]:
@@ -122,101 +122,178 @@ def build_parser() -> argparse.ArgumentParser:
         "--pack-only", action="store_true", help="Return Context Pack without executing fast-path"
     )
 
-    # --- 2. L0/L1: schema ---
-    p_schema = sub.add_parser("schema", help="Read-only business schema (views / discover / show)")
+    # --- 2. L0/L1/L2: schema ---
+    p_schema = sub.add_parser(
+        "schema",
+        help="Read-only business schema (views / discover / show / operator / action)",
+    )
     sub_schema = p_schema.add_subparsers(dest="schema_cmd", required=True)
     sub_schema.add_parser("views", help="List semantic Views (subspaces for large ontologies)")
     p_disc = sub_schema.add_parser(
-        "discover", help="L0 compact catalog of published objects, metrics, and actions"
+        "discover", help="L1 compact catalog of published objects, operators, metrics, and actions"
     )
     p_disc.add_argument("--domain", default=None, help="Filter by domain tag")
     p_disc.add_argument("--view", default=None, help="Filter by semantic View slug")
     p_show = sub_schema.add_parser(
-        "show", help="L1 inspect one business object (+ relations), rule, metric, or action"
+        "show",
+        help="L2 inspect one object (+ relations, operators, actions), operator, metric, or action",
     )
-    p_show.add_argument("name", help="Object, metric, or action name")
+    p_show.add_argument("name", help="Object, operator, metric, or action name")
+    p_show.add_argument(
+        "--kind",
+        default="auto",
+        choices=["auto", "object", "operator", "action", "metric"],
+        help="Explicit target kind",
+    )
     p_show.add_argument("--hops", type=int, default=1, help="Relation depth (1-3)")
+    p_sop = sub_schema.add_parser(
+        "operator",
+        help="L2 inspect full input contract & health of a read-only Query Operator",
+    )
+    p_sop.add_argument("operator_ref", help="Operator name or <Object>.<operator>")
+    p_sact = sub_schema.add_parser(
+        "action",
+        help="L2 inspect full parameter schema, risk level, and guardrails of a write Action",
+    )
+    p_sact.add_argument("action_name", help="Action name")
 
-    # --- 3. L2 Read: query ---
+    # --- 3. L2 Read-Only Data Access: query (object / relation / operator / metric / ask) ---
     p_query = sub.add_parser(
         "query",
-        help=(
-            'Read-only queries: `query <Class> --attr[:op] val`, `query <Class> --describe`, '
-            '`query relation <SourceClass> <RelationName> --id <v1,v2>`, `query metric <Name>`, or `query ask "..."`'
-        ),
+        help="Read-only data access: `query object`, `query relation`, `query operator`, `query metric`, `query ask`",
     )
-    p_query.add_argument("target", help="Business class name, `relation`, `metric`, or `ask`")
-    p_query.add_argument(
-        "arg", nargs="?", default=None, help="Metric name, question, or SourceClass for `relation`"
+    sub_query = p_query.add_subparsers(dest="query_cmd", required=True)
+
+    p_qobj = sub_query.add_parser(
+        "object",
+        help="Query a published business object: `query object <Object> --attr[:op] val`",
     )
-    p_query.add_argument(
-        "arg2", nargs="?", default=None, help="RelationName for `query relation <SourceClass> <RelationName>`"
-    )
-    p_query.add_argument(
+    p_qobj.add_argument("class_name", help="Published business object name or alias")
+    p_qobj.add_argument(
         "--describe",
         action="store_true",
-        help="Show query contract (entity_kind, required_inputs, operators, executable relations) without querying",
+        help="Show query contract, properties, executable relations, and bound operators without querying",
     )
-    p_query.add_argument(
+    p_qobj.add_argument("--offset", type=int, default=0)
+    p_qobj.add_argument("--cursor", help="Resume after next_cursor")
+    p_qobj.add_argument(
+        "--rollup", type=json.loads, help="JSON keys and sums for database aggregation"
+    )
+    p_qobj.add_argument("--limit", type=int, default=20, help="Maximum rows to return")
+
+    p_qrel = sub_query.add_parser(
+        "relation",
+        help="Traverse instance-level relations: `query relation <Object> <Relation> --id <v1,v2>`",
+    )
+    p_qrel.add_argument("source_class", help="Starting business object name")
+    p_qrel.add_argument("relation_name", help="Published relation name or alias")
+    p_qrel.add_argument(
         "--id",
         dest="source_ids",
         default=None,
-        help="Comma-separated source IDs for `query relation`",
+        help="Comma-separated source IDs",
     )
-    p_query.add_argument(
+    p_qrel.add_argument(
         "--direction",
         default="auto",
         choices=["auto", "outgoing", "incoming"],
-        help="Traversal direction for `query relation`",
+        help="Traversal direction",
     )
-    p_query.add_argument(
+    p_qrel.add_argument(
         "--source-filter",
         action="append",
         default=[],
-        help="Source filter `field[:op]=value` for `query relation` (repeatable)",
+        help="Source filter `field[:op]=value` (repeatable)",
     )
-    p_query.add_argument(
+    p_qrel.add_argument(
         "--target-filter",
         action="append",
         default=[],
-        help="Target filter `field[:op]=value` for `query relation` (repeatable)",
+        help="Target filter `field[:op]=value` (repeatable)",
     )
-    p_query.add_argument("--offset", type=int, default=0)
-    p_query.add_argument("--cursor", help="Resume after next_cursor")
-    p_query.add_argument(
-        "--rollup", type=json.loads, help="JSON keys and sums for database aggregation"
+    p_qrel.add_argument("--limit", type=int, default=50, help="Maximum rows to return")
+
+    p_qop = sub_query.add_parser(
+        "operator",
+        help="Invoke a read-only Query Operator (logs, code search, monitoring metrics): `query operator <Obj.op | op> --param val`",
     )
-    p_query.add_argument("--limit", type=int, default=20, help="Maximum rows to return")
-    p_query.add_argument(
-        "--trace", action="store_true", help="Include step-by-step execution trace for `ask`"
+    p_qop.add_argument("operator_ref", help="Qualified `<Object>.<operator>` or operator name/alias")
+    p_qop.add_argument(
+        "--describe",
+        action="store_true",
+        help="Show operator input schema, query contract, and example command without executing",
+    )
+    p_qop.add_argument("--offset", type=int, default=0)
+    p_qop.add_argument("--limit", type=int, default=50, help="Maximum rows to return")
+
+    p_qmet = sub_query.add_parser(
+        "metric",
+        help="Execute a published first-class GovernedMetric directly: `query metric <MetricName>`",
+    )
+    p_qmet.add_argument("metric_name", help="Governed metric name or synonym")
+    p_qmet.add_argument("--trace", action="store_true", help="Include execution details")
+
+    p_qask = sub_query.add_parser(
+        "ask",
+        help='Natural-language read query fallback: `query ask "<question>"`',
+    )
+    p_qask.add_argument("question", help="Natural-language question")
+    p_qask.add_argument(
+        "--trace", action="store_true", help="Include step-by-step execution trace"
     )
 
     add_commands(sub)
-    # --- 4. L2 Action & Feedback: exec ---
+    # --- 4. L3 Controlled Write Actions & Feedback: exec ---
     p_exec = sub.add_parser(
-        "exec", help="Execute a governed business action or submit experience feedback"
+        "exec",
+        help="Controlled write actions: `exec plan`, `exec run`, `exec status`, `exec reconcile`, `exec feedback`",
     )
-    p_exec.add_argument(
-        "--decision-token", help="Decision from query ask. Pass - to read from stdin"
+    sub_exec = p_exec.add_subparsers(dest="exec_cmd", required=True)
+
+    p_eplan = sub_exec.add_parser(
+        "plan",
+        help="Dry-run preview & guardrail check without creating a write request",
     )
-    p_exec.add_argument(
-        "--submit", action="store_true", help="Create a formal request (no dispatch by default)"
+    p_eplan.add_argument("action", help="Published action name")
+    p_eplan.add_argument("--decision-token", help="Decision token (pass - to read from stdin)")
+    p_eplan.add_argument("--dry-run", action="store_true", help="Compatibility flag (always dry-run)")
+    p_eplan.add_argument("--note", default="", help="Optional rationale note")
+
+    p_erun_act = sub_exec.add_parser(
+        "run",
+        help="Submit or execute a governed write action (0-risk runs immediately; 1/2-risk enters approval)",
     )
-    p_exec.add_argument(
+    p_erun_act.add_argument("action", help="Published action name")
+    p_erun_act.add_argument("--decision-token", help="Decision token (pass - to read from stdin)")
+    p_erun_act.add_argument("--submit", action="store_true", help="Explicitly submit formal request")
+    p_erun_act.add_argument(
         "--resume",
+        "--wait",
+        dest="resume",
         action="store_true",
-        help="With --submit: authorize worker to execute once after approval, even if this CLI exits",
+        help="Authorize worker to execute automatically once approved",
     )
-    p_exec.add_argument("--request-id", help="Approved request ID for execution")
-    p_exec.add_argument("action", help="Published action name, or `feedback`")
-    p_exec.add_argument(
-        "--dry-run", action="store_true", help="Preview action validation without executing"
+    p_erun_act.add_argument("--request-id", help="Execute an already-approved request ID")
+    p_erun_act.add_argument("--note", default="", help="Request rationale")
+
+    p_estat = sub_exec.add_parser("status", help="Inspect approval & execution status of a request")
+    p_estat.add_argument("request_id", help="Action request ID")
+
+    p_erec = sub_exec.add_parser(
+        "reconcile",
+        help="Reconcile an uncertain external execution outcome (independent reviewer)",
     )
-    p_exec.add_argument("--question", default="", help="For `exec feedback`: question text")
-    p_exec.add_argument(
-        "--signal", default="positive", help="For `exec feedback`: positive|correction|negative"
+    p_erec.add_argument("request_id", help="Action request ID")
+    p_erec.add_argument("--outcome", choices=["confirmed", "not_sent"], required=False, default=None)
+    p_erec.add_argument("--receipt", default="", help="External receipt/reference ID")
+    p_erec.add_argument("--note", default="", help="Reconciliation rationale")
+
+    p_efb = sub_exec.add_parser("feedback", help="Record an experience signal or correction")
+    p_efb.add_argument("--question", required=True, help="Question text")
+    p_efb.add_argument(
+        "--signal", default="positive", help="Signal: positive|correction|negative"
     )
-    p_exec.add_argument("--note", default="", help="Request rationale or feedback")
+    p_efb.add_argument("--note", default="", help="Takeaway or correction note")
 
     # --- 5. Builder: source ---
     p_src = sub.add_parser(
@@ -233,8 +310,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_ssample.add_argument("source_id")
     p_ssample.add_argument("probe_action", help="e.g. sample_rows / distinct_values / call_get")
     p_sprobe = sub_src.add_parser(
-        "probe-capabilities",
-        help="Automatically probe real field x operator capabilities and persist to query_contract",
+        "probe",
+        aliases=["probe-capabilities"],
+        help="Automatically probe real field x operator, relation, and query operator capabilities",
     )
     p_sprobe.add_argument("source_id")
     p_sprobe.add_argument("--class-name", default=None, help="Limit probe to one published class")
@@ -265,7 +343,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_egrade.add_argument("--file", required=True, help="Path to trace & rubric JSON file")
     sub_eval.add_parser(
-        "semantic-review", help="Run 6-rule semantic readability & View consistency audit"
+        "semantic-review", help="Run semantic readability & View consistency audit"
     )
 
     # --- 8. Builder: experience ---
@@ -279,7 +357,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     # --- 9. Ops: setup / skill / daemon ---
     p_setup = sub.add_parser(
-        "setup", help="Save server URL, workspace slug, and optional grant key"
+        "setup",
+        help="Save server URL, workspace slug, optional grant key, and auto-sync local agent skills",
     )
     p_setup.add_argument("--url", default="http://localhost:8000", help="onto-pulse API server URL")
     p_setup.add_argument(
@@ -290,6 +369,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--key-stdin",
         action="store_true",
         help="Read grant key from stdin (keeps shell history clean)",
+    )
+    p_setup.add_argument(
+        "--no-skills",
+        action="store_true",
+        help="Skip automatic syncing of SKILL.md files into detected local coding agents",
     )
 
     p_skill = sub.add_parser(
@@ -340,10 +424,12 @@ def main(argv: list[str] | None = None) -> int:
                 "--dry-run",
                 "--submit",
                 "--resume",
+                "--wait",
                 "--once",
                 "--trace",
                 "--pack-only",
                 "--key-stdin",
+                "--no-skills",
                 "--failed-only",
                 "--describe",
             }
@@ -351,6 +437,27 @@ def main(argv: list[str] | None = None) -> int:
             rest.append(token + "=" + raw.pop(0))
         else:
             rest.append(token)
+
+    # Compatibility shim: allow shorthand `query <Object> ...` -> `query object <Object> ...`
+    # and legacy `exec <Action> --dry-run|--submit` -> `exec plan|run <Action> ...`
+    cmd_idx = next((i for i, t in enumerate(rest) if not t.startswith("-")), None)
+    if cmd_idx is not None:
+        top_cmd = rest[cmd_idx]
+        next_idx = next((i for i in range(cmd_idx + 1, len(rest)) if not rest[i].startswith("-")), None)
+        if (
+            top_cmd == "query"
+            and next_idx is not None
+            and rest[next_idx] not in {"object", "relation", "operator", "metric", "ask"}
+        ):
+            rest.insert(cmd_idx + 1, "object")
+        elif (
+            top_cmd == "exec"
+            and next_idx is not None
+            and rest[next_idx] not in {"plan", "run", "status", "reconcile", "feedback"}
+        ):
+            is_dry = any(t == "--dry-run" for t in rest[cmd_idx + 1 :])
+            rest.insert(cmd_idx + 1, "plan" if is_dry else "run")
+
     args, unknown = parser.parse_known_args(global_args + rest)
     extra_kv = _parse_dynamic_kv(unknown)
 
@@ -397,6 +504,9 @@ def main(argv: list[str] | None = None) -> int:
             grant_key=key_val,
             profile=args.profile,
         )
+        skill_sync: dict[str, list[str]] = {"detected_agents": [], "synced": [], "unchanged": []}
+        if not args.no_skills:
+            skill_sync = sync_installed_agent_skills()
         _emit(
             {
                 "ok": True,
@@ -405,6 +515,7 @@ def main(argv: list[str] | None = None) -> int:
                 "server_url": args.url.rstrip("/"),
                 "workspace": args.setup_workspace,
                 "has_grant_key": bool(key_val),
+                "skills_auto_sync": skill_sync,
             },
             as_json=args.as_json,
             compact=args.compact,
@@ -491,17 +602,21 @@ def main(argv: list[str] | None = None) -> int:
                 prof,
                 "GET",
                 f"/namespaces/{ws}/schema/show/{args.name}",
-                params={"hops": args.hops},
+                params={"hops": args.hops, "kind": args.kind},
             )
             _emit(res, as_json=args.as_json, compact=args.compact, fields=args.fields)
             return 0
+        if args.schema_cmd == "operator":
+            res = api_request(prof, "GET", f"/namespaces/{ws}/schema/operator/{args.operator_ref}")
+            _emit(res, as_json=args.as_json, compact=args.compact, fields=args.fields)
+            return 0 if res.get("found", True) else 1
+        if args.schema_cmd == "action":
+            res = api_request(prof, "GET", f"/namespaces/{ws}/schema/action/{args.action_name}")
+            _emit(res, as_json=args.as_json, compact=args.compact, fields=args.fields)
+            return 0 if res.get("found", True) else 1
 
     if args.cmd == "query":
-        if args.target == "relation":
-            if not args.arg or not args.arg2:
-                raise SystemExit(
-                    "Usage: ontopulse query relation <SourceClass> <RelationName> --id <v1,v2> [--direction auto|outgoing|incoming]"
-                )
+        if args.query_cmd == "relation":
             src_ids: list[Any] | None = None
             if args.source_ids:
                 src_ids = []
@@ -523,8 +638,8 @@ def main(argv: list[str] | None = None) -> int:
                 "POST",
                 f"/namespaces/{ws}/query/relation",
                 json_body={
-                    "source_class": args.arg,
-                    "relation_name": args.arg2,
+                    "source_class": args.source_class,
+                    "relation_name": args.relation_name,
                     "source_ids": src_ids,
                     "source_filters": src_filters or None,
                     "direction": args.direction,
@@ -535,41 +650,46 @@ def main(argv: list[str] | None = None) -> int:
             )
             _emit(res, as_json=args.as_json, compact=args.compact)
             return 0 if res.get("ok") else 1
-        if args.target == "metric":
-            if not args.arg:
-                raise SystemExit("Usage: ontopulse query metric <MetricName>")
+
+        if args.query_cmd == "operator":
+            if args.describe:
+                res = api_request(
+                    prof, "GET", f"/namespaces/{ws}/schema/operator/{args.operator_ref}"
+                )
+                _emit(res, as_json=args.as_json, compact=args.compact, fields=args.fields)
+                return 0 if res.get("found", True) else 1
+            f_list = [f.strip() for f in args.fields.split(",") if f.strip()] if args.fields else None
             res = api_request(
                 prof,
                 "POST",
-                f"/namespaces/{ws}/retrieve/ask",
-                json_body={"question": f"查询指标 {args.arg}", "params": extra_kv},
+                f"/namespaces/{ws}/query/operator",
+                json_body={
+                    "operator": args.operator_ref,
+                    "params": extra_kv,
+                    "fields": f_list,
+                    "offset": args.offset,
+                    "limit": args.limit,
+                },
             )
-            if not args.trace:
-                res = {
-                    k: v
-                    for k, v in res.items()
-                    if k
-                    in (
-                        "metric_name",
-                        "answer",
-                        "data",
-                        "latency_ms",
-                        "scope",
-                        "ok",
-                        "incomplete",
-                        "has_more",
-                    )
-                }
+            _emit(res, as_json=args.as_json, compact=args.compact)
+            return 0 if res.get("ok") else 1
+
+        if args.query_cmd == "metric":
+            res = api_request(
+                prof,
+                "POST",
+                f"/namespaces/{ws}/query/metric",
+                json_body={"metric": args.metric_name, "params": extra_kv},
+            )
             _emit(res, as_json=args.as_json, compact=args.compact, fields=args.fields)
-            return 1 if res.get("incomplete") or res.get("ok") is False else 0
-        if args.target == "ask":
-            if not args.arg:
-                raise SystemExit('Usage: ontopulse query ask "<question>"')
+            return 0 if res.get("ok") else 1
+
+        if args.query_cmd == "ask":
             res = api_request(
                 prof,
                 "POST",
                 f"/namespaces/{ws}/retrieve/ask",
-                json_body={"question": args.arg, "params": extra_kv},
+                json_body={"question": args.question, "params": extra_kv},
             )
             if not args.trace:
                 res = {
@@ -597,81 +717,76 @@ def main(argv: list[str] | None = None) -> int:
                 }
             _emit(res, as_json=args.as_json, compact=args.compact, fields=args.fields)
             return 1 if res.get("incomplete") or res.get("ok") is False else 0
-        if args.describe:
-            spec = api_request(
+
+        if args.query_cmd == "object":
+            if args.describe:
+                spec = api_request(
+                    prof,
+                    "GET",
+                    f"/namespaces/{ws}/schema/show/{args.class_name}",
+                    params={"hops": 1},
+                )
+                qc = spec.get("query_contract") or {}
+                req_flags = " ".join(f"--{r} <val>" for r in (qc.get("required_inputs") or []))
+                if not req_flags and (qc.get("required_input_groups") or []):
+                    first_grp = qc["required_input_groups"][0]
+                    if isinstance(first_grp, dict) and first_grp.get("fields"):
+                        req_flags = f"--{first_grp['fields'][0]} <val>"
+                describe_out = {
+                    "object": spec.get("name", args.class_name),
+                    "identifier_field": spec.get("identifier_field", ""),
+                    "description": spec.get("description", ""),
+                    "query_contract": qc,
+                    "supported_operators": [
+                        "eq",
+                        "ne",
+                        "in",
+                        "contains",
+                        "starts_with",
+                        "like",
+                        "gt",
+                        "gte",
+                        "lt",
+                        "lte",
+                        "is_null",
+                    ],
+                    "properties": [
+                        {
+                            "name": p.get("name"),
+                            "type": p.get("type"),
+                            "required": p.get("required", False),
+                            "description": p.get("description", ""),
+                        }
+                        for p in (spec.get("properties") or [])
+                    ],
+                    "executable_relations": [
+                        r for r in (spec.get("relations") or []) if r.get("executable")
+                    ],
+                    "query_operators": spec.get("operators") or [],
+                    "actions": spec.get("actions") or [],
+                    "example_command": f"ontopulse query object {spec.get('name', args.class_name)} {req_flags} --limit 20 --compact".strip(),
+                }
+                _emit(describe_out, as_json=args.as_json, compact=args.compact, fields=args.fields)
+                return 0
+            if isinstance(extra_kv.get("id"), str) and "," in extra_kv["id"]:
+                extra_kv["id"] = [p.strip() for p in extra_kv["id"].split(",") if p.strip()]
+            f_list = [f.strip() for f in args.fields.split(",") if f.strip()] if args.fields else None
+            res = api_request(
                 prof,
-                "GET",
-                f"/namespaces/{ws}/schema/show/{args.target}",
-                params={"hops": 1},
+                "POST",
+                f"/namespaces/{ws}/query/object",
+                json_body={
+                    "class_name": args.class_name,
+                    "filters": extra_kv,
+                    "fields": f_list,
+                    "offset": args.offset,
+                    "cursor": args.cursor,
+                    "rollup": args.rollup,
+                    "limit": args.limit,
+                },
             )
-            qc = spec.get("query_contract") or {}
-            req_flags = " ".join(f"--{r} <val>" for r in (qc.get("required_inputs") or []))
-            if not req_flags and (qc.get("required_input_groups") or []):
-                first_grp = qc["required_input_groups"][0]
-                if isinstance(first_grp, dict) and first_grp.get("fields"):
-                    req_flags = f"--{first_grp['fields'][0]} <val>"
-            describe_out = {
-                "class_name": spec.get("name", args.target),
-                "entity_kind": spec.get("entity_kind", "entity"),
-                "identifier_field": spec.get("identifier_field", ""),
-                "description": spec.get("description", ""),
-                "query_contract": qc,
-                "supported_operators": [
-                    "eq",
-                    "ne",
-                    "in",
-                    "contains",
-                    "starts_with",
-                    "like",
-                    "gt",
-                    "gte",
-                    "lt",
-                    "lte",
-                    "is_null",
-                ],
-                "properties": [
-                    {
-                        "name": p.get("name"),
-                        "type": p.get("type"),
-                        "required": p.get("required", False),
-                        "description": p.get("description", ""),
-                    }
-                    for p in (spec.get("properties") or [])
-                ],
-                "executable_relations": [
-                    r for r in (spec.get("relations") or []) if r.get("executable")
-                ],
-                "example_command": f"ontopulse query {spec.get('name', args.target)} {req_flags} --limit 20 --compact".strip(),
-            }
-            _emit(describe_out, as_json=args.as_json, compact=args.compact, fields=args.fields)
-            return 0
-        # Default: protocol-transparent object query `ontopulse query <ClassName> --attr[:op] val`
-        if args.source_ids is not None and "id" not in extra_kv:
-            raw_id = args.source_ids
-            if "," in raw_id:
-                extra_kv["id"] = [p.strip() for p in raw_id.split(",") if p.strip()]
-            else:
-                try:
-                    extra_kv["id"] = int(raw_id)
-                except ValueError:
-                    extra_kv["id"] = raw_id
-        f_list = [f.strip() for f in args.fields.split(",") if f.strip()] if args.fields else None
-        res = api_request(
-            prof,
-            "POST",
-            f"/namespaces/{ws}/query/object",
-            json_body={
-                "class_name": args.target,
-                "filters": extra_kv,
-                "fields": f_list,
-                "offset": args.offset,
-                "cursor": args.cursor,
-                "rollup": args.rollup,
-                "limit": args.limit,
-            },
-        )
-        _emit(res, as_json=args.as_json, compact=args.compact)
-        return 0 if res.get("ok") else 1
+            _emit(res, as_json=args.as_json, compact=args.compact)
+            return 0 if res.get("ok") else 1
 
     if args.cmd == "action":
         if unknown:
@@ -681,11 +796,7 @@ def main(argv: list[str] | None = None) -> int:
         return int(isinstance(payload, dict) and payload.get("ok") is False)
 
     if args.cmd == "exec":
-        if args.action == "feedback":
-            if not args.question:
-                raise SystemExit(
-                    'Usage: ontopulse exec feedback --question "..." --signal positive|correction --note "..."'
-                )
+        if args.exec_cmd == "feedback":
             res = api_request(
                 prof,
                 "POST",
@@ -699,25 +810,65 @@ def main(argv: list[str] | None = None) -> int:
             )
             _emit(res, as_json=args.as_json, compact=args.compact)
             return 0
-        res = api_request(
-            prof,
-            "POST",
-            f"/namespaces/{ws}/exec/action",
-            json_body={
-                "action_name": args.action,
-                "params": extra_kv,
-                "dry_run": args.dry_run,
-                "submit": args.submit,
-                "resume": args.resume,
-                "note": args.note,
-                "request_id": args.request_id,
-                "decision_token": sys.stdin.read().strip()
-                if args.decision_token == "-"
-                else args.decision_token,
-            },
-        )
-        _emit(res, as_json=args.as_json, compact=args.compact)
-        return 0 if res.get("ok") else 1
+        if args.exec_cmd == "status":
+            res = api_request(prof, "GET", f"/namespaces/{ws}/action-requests/{args.request_id}")
+            _emit(res, as_json=args.as_json, compact=args.compact, fields=args.fields)
+            return 0
+        if args.exec_cmd == "reconcile":
+            rec_body: dict[str, Any] = {"note": args.note}
+            if args.outcome:
+                rec_body["outcome"] = args.outcome
+            if args.receipt:
+                rec_body["receipt"] = args.receipt
+            res = api_request(
+                prof,
+                "POST",
+                f"/namespaces/{ws}/action-requests/{args.request_id}/reconcile",
+                json_body=rec_body,
+            )
+            _emit(res, as_json=args.as_json, compact=args.compact)
+            return 0 if res.get("ok", True) else 1
+        if args.exec_cmd == "plan":
+            res = api_request(
+                prof,
+                "POST",
+                f"/namespaces/{ws}/exec/action",
+                json_body={
+                    "action_name": args.action,
+                    "params": extra_kv,
+                    "dry_run": True,
+                    "submit": False,
+                    "resume": False,
+                    "note": args.note,
+                    "request_id": None,
+                    "decision_token": sys.stdin.read().strip()
+                    if args.decision_token == "-"
+                    else args.decision_token,
+                },
+            )
+            _emit(res, as_json=args.as_json, compact=args.compact)
+            return 0 if res.get("ok") else 1
+        if args.exec_cmd == "run":
+            should_submit = bool(args.submit or not args.request_id)
+            res = api_request(
+                prof,
+                "POST",
+                f"/namespaces/{ws}/exec/action",
+                json_body={
+                    "action_name": args.action,
+                    "params": extra_kv,
+                    "dry_run": False,
+                    "submit": should_submit,
+                    "resume": args.resume,
+                    "note": args.note,
+                    "request_id": args.request_id,
+                    "decision_token": sys.stdin.read().strip()
+                    if args.decision_token == "-"
+                    else args.decision_token,
+                },
+            )
+            _emit(res, as_json=args.as_json, compact=args.compact)
+            return 0 if res.get("ok") else 1
 
     if args.cmd == "source":
         if args.src_cmd == "list":
@@ -729,7 +880,7 @@ def main(argv: list[str] | None = None) -> int:
             res = api_request(
                 prof, "GET", f"/namespaces/{ws}/sources/{args.source_id}/assets", params=params
             )
-        elif args.src_cmd == "probe-capabilities":
+        elif args.src_cmd in ("probe", "probe-capabilities"):
             res = api_request(
                 prof,
                 "POST",

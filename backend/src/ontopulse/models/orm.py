@@ -271,6 +271,9 @@ class Ontology(Base):
     rules: Mapped[list["BusinessRule"]] = relationship(
         back_populates="ontology", cascade="all, delete-orphan"
     )
+    query_operators: Mapped[list["OntologyQueryOperator"]] = relationship(
+        back_populates="ontology", cascade="all, delete-orphan"
+    )
 
 
 class OntologyClass(Base):
@@ -510,6 +513,83 @@ class GovernedMetric(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
+
+
+class OntologyQueryOperator(Base):
+    """Read-only query operator attached to an OntologyClass (or global domain level).
+
+    Models operational & analytical read capabilities (log search, code search,
+    time-series metrics, read-only MCP/HTTP endpoints) without polluting the core
+    business object graph with artificial "Observation" classes.
+    """
+
+    __tablename__ = "ontology_query_operators"
+    __table_args__ = (
+        UniqueConstraint("ontology_id", "name", name="uq_query_op_onto_name"),
+        Index("ix_query_ops_ns_status", "namespace_id", "status"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    namespace_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("namespaces.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    ontology_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("ontologies.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    bound_class_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("ontology_classes.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    data_source_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("data_sources.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    iri: Mapped[str] = mapped_column(String(512), default="", server_default="", nullable=False)
+    name: Mapped[str] = mapped_column(String(128), nullable=False)
+    display_name: Mapped[str] = mapped_column(String(256), default="", server_default="", nullable=False)
+    description: Mapped[str] = mapped_column(Text, default="", server_default="", nullable=False)
+    domain_tag: Mapped[str] = mapped_column(String(64), default="general", server_default="general", nullable=False)
+    # Binding protocol: rest_api | mcp_tool | sql
+    binding_kind: Mapped[str] = mapped_column(String(32), default="rest_api", server_default="rest_api", nullable=False)
+    # e.g. {"method":"POST","path":"/logs/search","param_map":{},"body_template":{},"items_path":"items"}
+    binding_spec_json: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, default=dict, server_default="{}", nullable=False
+    )
+    # Typed JSON Schema of operator input parameters
+    input_schema_json: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, default=dict, server_default="{}", nullable=False
+    )
+    # Query contract & probe telemetry: required_inputs, required_input_groups, probe_sample_filters, capabilities
+    query_contract_json: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, default=dict, server_default="{}", nullable=False
+    )
+    aliases: Mapped[list[str]] = mapped_column(
+        JSONB, default=list, server_default="[]", nullable=False
+    )
+    retire_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    human_pinned: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default="false", nullable=False
+    )
+    status: Mapped[str] = mapped_column(
+        String(32), default=LifecycleStatus.PUBLISHED, server_default="published", nullable=False
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
+    )
+
+    ontology: Mapped["Ontology"] = relationship(back_populates="query_operators")
 
 
 # ---------------------------------------------------------------------------

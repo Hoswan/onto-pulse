@@ -243,6 +243,16 @@ export interface LivingClassNode {
     unit: string;
     live_value: unknown;
   }>;
+  operators?: Array<{
+    id: string;
+    name: string;
+    qualified_name: string;
+    display_name: string;
+    description: string;
+    binding_kind: string;
+    required_inputs: string[];
+    capability_status: string | null;
+  }>;
 }
 
 export interface LivingMetricNode {

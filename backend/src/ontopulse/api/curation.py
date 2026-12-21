@@ -353,7 +353,7 @@ async def publish_changeset_endpoint(
 
 
 class ExternalProposalItem(BaseModel):
-    entity_kind: str = Field(..., pattern=r"^(class|relation|rule|metric|conflict|recipe)$")
+    entity_kind: str = Field(..., pattern=r"^(class|relation|rule|metric|conflict|recipe|operator)$")
     operation: str = "upsert"
     domain_tag: str = "general"
     triage_bucket: str = TriageBucket.P1_CORE
@@ -500,6 +500,10 @@ async def submit_external_proposal(
             steps = p.get("steps") or p.get("steps_json")
             if not isinstance(steps, list) or not steps:
                 validation_errors.append(f"{prefix}: 计算方案缺少非空 `steps` 步骤列表")
+        elif it.entity_kind == "operator":
+            bk = str(p.get("binding_kind") or "rest_api").lower()
+            if bk not in ("rest_api", "mcp_tool", "sql"):
+                validation_errors.append(f"{prefix}: `binding_kind` 仅支持 rest_api / mcp_tool / sql")
     if validation_errors:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,

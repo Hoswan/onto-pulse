@@ -179,10 +179,12 @@ async def test_retrieval_trace_routing_and_eval_auto_generation(tmp_path: Path) 
             tool_names = {t["name"] for t in tools}
             assert {
                 "onto_resolve",
-                "onto_catalog",
+                "onto_schema_discover",
                 "onto_schema_show",
                 "onto_query_object",
                 "onto_query_relation",
+                "onto_query_operator",
+                "onto_query_metric",
                 "onto_retrieve",
                 "onto_report_trace",
             } == tool_names

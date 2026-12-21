@@ -178,6 +178,12 @@ function LivingClassFlowNode({ data }: NodeProps<Node<LivingClassFlowData>>) {
         <span>{node.row_count !== null ? `${node.row_count.toLocaleString("zh-CN")} 行` : "联邦实体"}</span>
         <span>·</span>
         <span>{node.dependent_metrics.length} 指标</span>
+        {(node.operators?.length ?? 0) > 0 && (
+          <>
+            <span>·</span>
+            <span>{node.operators?.length} 算子</span>
+          </>
+        )}
         <span>·</span>
         <span>引用 {node.usage_hits}</span>
       </div>
@@ -936,6 +942,48 @@ export function LivingGraphView({
                   </div>
                 )}
               </div>
+
+              {(selectedClass.operators?.length ?? 0) > 0 && (
+                <div className="inspector-section">
+                  <div className="inspector-sec-label">
+                    只读查询算子（{selectedClass.operators?.length}）
+                  </div>
+                  <div style={{ display: "grid", gap: 6 }}>
+                    {selectedClass.operators?.map((op) => (
+                      <div
+                        key={op.id}
+                        className="inspector-anchor-row"
+                        style={{ flexDirection: "column", alignItems: "flex-start", gap: 4 }}
+                      >
+                        <div
+                          style={{
+                            display: "flex",
+                            alignItems: "center",
+                            gap: 6,
+                            width: "100%",
+                            justifyContent: "space-between",
+                          }}
+                        >
+                          <span className="mono" style={{ fontWeight: 500, fontSize: 12.5 }}>
+                            {op.qualified_name}
+                          </span>
+                          <span className="tag">{op.binding_kind}</span>
+                        </div>
+                        {op.description && (
+                          <div style={{ fontSize: 12, color: "var(--ink-secondary)" }}>
+                            {op.description}
+                          </div>
+                        )}
+                        {op.required_inputs.length > 0 && (
+                          <div className="mono" style={{ fontSize: 11, color: "var(--ink-muted)" }}>
+                            必填参数：{op.required_inputs.join(", ")}
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
 
               {/* Attributes */}
               <div className="inspector-section">

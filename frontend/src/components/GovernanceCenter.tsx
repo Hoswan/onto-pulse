@@ -315,7 +315,7 @@ export function GovernanceCenter({
     cli: {
       title: "CLI + Portable Skill 接入（Claude Code / Codex / Antigravity / OpenCode 推荐）",
       hint: "一次安装即赋予本机 Agent 业务指标快路径、动态观测查询与实例级多跳图遍历能力，屏蔽底层存储与接口差异",
-      code: `# 1. 绑定当前工作空间与访问凭证\n${cliSetupCommand}\n\n# 2. 安装便携式 Skill（支持 claude / codex / antigravity / cursor / all）\nontopulse skill install --target all\n\n# 3. 消费侧核心命令（零 SQL / 零物理表 / 零接口协议泄露）\nontopulse resolve "统计当前核心业务指标" --compact\nontopulse schema views && ontopulse schema discover --view <view_slug>\nontopulse query <业务对象名> --describe\nontopulse query <业务对象名> --latency_ms:gt 5000 --message:contains timeout --limit 20\nontopulse query relation <源对象> <关系名> --id <实例ID> --limit 50\nontopulse exec <业务动作名> --dry-run`,
+      code: `# 1. 绑定当前工作空间与访问凭证（自动探测并同步本机 Agent Skill）\n${cliSetupCommand}\n\n# 2. 消费侧核心命令（统一对象 + 关系 + 只读查询算子 + 受控写动作）\nontopulse resolve "统计当前核心业务指标" --compact\nontopulse schema views && ontopulse schema discover --view <view_slug>\nontopulse schema show <业务对象名>\nontopulse query object <业务对象名> --id <实例ID> --limit 20\nontopulse query relation <源对象> <关系名> --id <实例ID> --limit 50\nontopulse query operator <对象.算子名> --app_name <应用名> --keyword timeout\nontopulse query metric <指标名>\nontopulse exec plan <业务动作名>`,
     },
     claude: {
       title: "Claude Code MCP 一行命令接入",

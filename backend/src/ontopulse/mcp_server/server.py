@@ -114,7 +114,7 @@ MCP_TOOL_SPECS: list[dict[str, Any]] = [
 PROGRESSIVE_MCP_TOOL_SPECS: list[dict[str, Any]] = [
     {
         "name": "onto_resolve",
-        "description": "[Fast-Path First] Resolve a business intent in 1 step: hits governed metrics or verified multi-protocol experiences directly; on miss returns a compact closed Context Pack without multi-turn exploration.",
+        "description": "[L0 Fast-Path] Resolve a business intent in 1 step: hits governed metrics or verified multi-protocol recipes directly; on miss returns a compact starter Context Pack without multi-turn exploration.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -130,8 +130,8 @@ PROGRESSIVE_MCP_TOOL_SPECS: list[dict[str, Any]] = [
         },
     },
     {
-        "name": "onto_catalog",
-        "description": "[L0 Discovery] Compact overview of published business objects (Entity & Observation), views, governed metrics, and actions.",
+        "name": "onto_schema_discover",
+        "description": "[L1 Discovery] Compact catalog of published business objects, semantic views, read-only query operators, governed metrics, and write actions.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -143,11 +143,16 @@ PROGRESSIVE_MCP_TOOL_SPECS: list[dict[str, Any]] = [
     },
     {
         "name": "onto_schema_show",
-        "description": "[L1 Inspect] Inspect one business object (including entity_kind, query_contract, properties, rules, and executable relations), governed metric, or action.",
+        "description": "[L2 Inspect] Inspect one business object (properties, query_contract, executable relations, bound read-only operators, write actions), a read-only operator (`Object.op`), a metric, or a write action.",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "name": {"type": "string"},
+                "kind": {
+                    "type": "string",
+                    "enum": ["auto", "object", "operator", "action", "metric"],
+                    "default": "auto",
+                },
                 "hops": {"type": "integer", "default": 1},
             },
             "required": ["name"],
@@ -155,7 +160,7 @@ PROGRESSIVE_MCP_TOOL_SPECS: list[dict[str, Any]] = [
     },
     {
         "name": "onto_query_object",
-        "description": "[L2 Read] Query a published Entity or Observation object using structured filters (eq/ne/in/contains/starts_with/like/gt/gte/lt/lte/is_null). Underlying DB/REST(GET&POST)/MCP routing and PII redaction are handled transparently.",
+        "description": "[L2 Read Object] Query a published business object using structured filters (eq/ne/in/contains/starts_with/like/gt/gte/lt/lte/is_null). Underlying DB/REST/MCP routing and PII redaction are handled transparently.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -172,7 +177,7 @@ PROGRESSIVE_MCP_TOOL_SPECS: list[dict[str, Any]] = [
     },
     {
         "name": "onto_query_relation",
-        "description": "[L2 Graph Hop] Traverse instances along a published OntologyRelation (foreign_key or resolver bridge) from source_ids or source_filters to related target instances.",
+        "description": "[L2 Graph Hop] Traverse instances along a published OntologyRelation (foreign_key, bridge resolver, or adjacent API) from source_ids or source_filters to related target instances.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -189,8 +194,38 @@ PROGRESSIVE_MCP_TOOL_SPECS: list[dict[str, Any]] = [
         },
     },
     {
+        "name": "onto_query_operator",
+        "description": "[L2 Read Operator] Execute a published read-only Query Operator (logs, code search, monitoring metrics, MCP read tools) with typed params and structured error taxonomy. Always read-only, no approval required.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "operator": {
+                    "type": "string",
+                    "description": "Qualified `<Object>.<operator>` or unqualified operator name / alias",
+                },
+                "params": {"type": "object", "default": {}},
+                "fields": {"type": "array", "items": {"type": "string"}},
+                "limit": {"type": "integer", "default": 50, "maximum": 200},
+                "offset": {"type": "integer", "minimum": 0, "default": 0},
+            },
+            "required": ["operator"],
+        },
+    },
+    {
+        "name": "onto_query_metric",
+        "description": "[L2 Read Metric] Execute a published first-class GovernedMetric directly by name or synonym.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "metric": {"type": "string"},
+                "params": {"type": "object", "default": {}},
+            },
+            "required": ["metric"],
+        },
+    },
+    {
         "name": "onto_retrieve",
-        "description": "[L2 Read] Ask a natural-language question routed across governed metrics, ontology queries, and documents. Use detail='summary' (default) to save tokens or 'full' for execution trace.",
+        "description": "[L2 Read Fallback] Ask a natural-language question routed across governed metrics, ontology queries, and documents. Use detail='summary' (default) to save tokens or 'full' for execution trace.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -204,13 +239,13 @@ PROGRESSIVE_MCP_TOOL_SPECS: list[dict[str, Any]] = [
     },
     {
         "name": "onto_exec_action",
-        "description": "Use exactly one of dry_run (pure preview), submit (formal request), request_id (execute after approval). Optional resume delegates execution to the worker upon approval.",
+        "description": "[L3 Controlled Write] Execute a governed write action. Use exactly one of dry_run (preview/plan), submit (formal request), or request_id (execute after approval). Optional resume delegates execution to worker upon approval.",
         "inputSchema": Execute.model_json_schema(),
     },
     REQUEST_SPEC,
     {
         "name": "onto_report_trace",
-        "description": "[L2 Feedback] Report a verified experience or correction note into onto-pulse's governed learning loop.",
+        "description": "[Feedback] Report a verified experience or correction note into onto-pulse's governed learning loop.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -255,6 +290,7 @@ async def dispatch_mcp_tool(
     arguments: dict[str, Any],
 ) -> dict[str, Any]:
     """Execute one of the onto-pulse MCP tools inside a transactional AsyncSession."""
+    from ontopulse.retrieval.query_operators import execute_governed_metric, execute_query_operator
     from ontopulse.retrieval.resolver import traverse_relation_instances
 
     ns_slug = str(arguments.get("namespace_slug", ""))
@@ -271,7 +307,7 @@ async def dispatch_mcp_tool(
             params=arguments.get("params") or {},
             grant=grant,
         )
-    if tool_name == "onto_catalog":
+    if tool_name in ("onto_schema_discover", "onto_catalog"):
         return await discover_catalog(
             session,
             ns.id,
@@ -285,6 +321,7 @@ async def dispatch_mcp_tool(
             name=str(arguments["name"]),
             hops=int(arguments.get("hops", 1)),
             include_groundings=False,
+            kind=str(arguments.get("kind", "auto")),
         )
     if tool_name == "onto_query_object":
         return await query_ontology_object(
@@ -311,6 +348,25 @@ async def dispatch_mcp_tool(
             target_filters=arguments.get("target_filters"),
             target_fields=arguments.get("target_fields"),
             limit=int(arguments.get("limit", 50)),
+            grant=grant,
+        )
+    if tool_name == "onto_query_operator":
+        return await execute_query_operator(
+            session,
+            ns.id,
+            operator_ref=str(arguments["operator"]),
+            params=arguments.get("params") or {},
+            fields=arguments.get("fields"),
+            limit=int(arguments.get("limit", 50)),
+            offset=int(arguments.get("offset", 0)),
+            grant=grant,
+        )
+    if tool_name == "onto_query_metric":
+        return await execute_governed_metric(
+            session,
+            ns.id,
+            metric_name=str(arguments["metric"]),
+            params=arguments.get("params") or {},
             grant=grant,
         )
     if tool_name in ("onto_exec_action", "onto_action_request"):
@@ -544,6 +600,80 @@ def create_mcp_server() -> MCPServer:
                 "cursor": cursor,
                 "rollup": rollup,
             },
+        )
+
+    @mcp.tool()
+    async def onto_schema_discover(
+        namespace_slug: str,
+        domain_tag: str | None = None,
+        view: str | None = None,
+    ) -> str:
+        """L1 compact discovery of published objects, views, read-only query operators, metrics, and actions."""
+        return await _run_with_session(
+            "onto_schema_discover",
+            {"namespace_slug": namespace_slug, "domain_tag": domain_tag, "view": view},
+        )
+
+    @mcp.tool()
+    async def onto_query_relation(
+        namespace_slug: str,
+        source_class: str,
+        relation_name: str,
+        source_ids: list[Any] | None = None,
+        source_filters: dict[str, Any] | None = None,
+        direction: str = "auto",
+        target_filters: dict[str, Any] | None = None,
+        target_fields: list[str] | None = None,
+        limit: int = 50,
+    ) -> str:
+        """Traverse instances along a published OntologyRelation (foreign_key, bridge resolver, or adjacent API)."""
+        return await _run_with_session(
+            "onto_query_relation",
+            {
+                "namespace_slug": namespace_slug,
+                "source_class": source_class,
+                "relation_name": relation_name,
+                "source_ids": source_ids,
+                "source_filters": source_filters,
+                "direction": direction,
+                "target_filters": target_filters,
+                "target_fields": target_fields,
+                "limit": limit,
+            },
+        )
+
+    @mcp.tool()
+    async def onto_query_operator(
+        namespace_slug: str,
+        operator: str,
+        params: dict[str, Any] | None = None,
+        fields: list[str] | None = None,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> str:
+        """Execute a published read-only Query Operator (logs, code search, monitoring metrics, MCP read tools)."""
+        return await _run_with_session(
+            "onto_query_operator",
+            {
+                "namespace_slug": namespace_slug,
+                "operator": operator,
+                "params": params or {},
+                "fields": fields,
+                "limit": limit,
+                "offset": offset,
+            },
+        )
+
+    @mcp.tool()
+    async def onto_query_metric(
+        namespace_slug: str,
+        metric: str,
+        params: dict[str, Any] | None = None,
+    ) -> str:
+        """Execute a published first-class GovernedMetric directly by name or synonym."""
+        return await _run_with_session(
+            "onto_query_metric",
+            {"namespace_slug": namespace_slug, "metric": metric, "params": params or {}},
         )
 
     @mcp.tool()

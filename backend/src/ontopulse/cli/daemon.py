@@ -418,6 +418,16 @@ def run_daemon_loop(
     heartbeat_interval: float = 15.0,
     once: bool = False,
 ) -> None:
+    from ontopulse.cli.skills import sync_installed_agent_skills
+
+    with contextlib.suppress(Exception):
+        sync_res = sync_installed_agent_skills()
+        if sync_res["synced"]:
+            print(
+                f"[onto-pulse daemon] Auto-synced {len(sync_res['synced'])} SKILL.md file(s) "
+                f"for {', '.join(sync_res['detected_agents'])}."
+            )
+
     registered = register_detected_runtimes(prof)
     if not registered:
         raise RuntimeError(

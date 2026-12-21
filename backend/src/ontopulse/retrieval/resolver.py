@@ -166,6 +166,51 @@ async def discover_catalog(
         ).all()
     )
     now = datetime.now(UTC)
+    # Load published read-only Query Operators (filtering out retired ones)
+    from ontopulse.models.orm import OntologyQueryOperator
+    from ontopulse.retrieval.query_operators import (
+        _build_operator_example,
+        operator_qualified_name,
+    )
+
+    all_ops = list(
+        (
+            await session.scalars(
+                select(OntologyQueryOperator)
+                .where(
+                    OntologyQueryOperator.namespace_id == namespace_id,
+                    OntologyQueryOperator.status == LifecycleStatus.PUBLISHED,
+                )
+                .order_by(OntologyQueryOperator.name.asc())
+            )
+        ).all()
+    )
+    cls_by_id_all = {c.id: c for c in classes}
+    active_ops = [op for op in all_ops if not (op.retire_at and op.retire_at <= now)]
+    op_count_by_cls: dict[uuid.UUID, int] = {}
+    operators_out: list[dict[str, Any]] = []
+    visible_cls_ids = {c.id for c in classes if not (c.retire_at and c.retire_at <= now)}
+    for op in active_ops:
+        if op.bound_class_id is not None:
+            op_count_by_cls[op.bound_class_id] = op_count_by_cls.get(op.bound_class_id, 0) + 1
+            if active_view is not None and op.bound_class_id not in visible_cls_ids:
+                continue
+        bound_cls = cls_by_id_all.get(op.bound_class_id) if op.bound_class_id else None
+        op_qc = dict(op.query_contract_json or {})
+        operators_out.append(
+            {
+                "name": op.name,
+                "qualified_name": operator_qualified_name(op, bound_cls),
+                "display_name": op.display_name or op.name,
+                "bound_object": bound_cls.name if bound_cls else None,
+                "binding_kind": op.binding_kind,
+                "summary": (op.description or "")[:120],
+                "required_inputs": list(op_qc.get("required_inputs") or []),
+                "has_input_groups": bool(op_qc.get("required_input_groups")),
+                "example_command": _build_operator_example(op, bound_cls),
+            }
+        )
+
     for c in classes:
         if c.retire_at and c.retire_at <= now:
             continue
@@ -187,6 +232,7 @@ async def discover_catalog(
             "has_required_inputs": bool(
                 contract.get("required_inputs") or contract.get("required_input_groups")
             ),
+            "operator_count": op_count_by_cls.get(c.id, 0),
         }
         if c.aliases:
             obj_entry["aliases"] = list(c.aliases)
@@ -258,6 +304,7 @@ async def discover_catalog(
         ],
         "domains": sorted(domains),
         "objects": objects_out,
+        "operators": operators_out,
         "metrics": [
             {
                 "name": m.name,
@@ -284,7 +331,7 @@ async def discover_catalog(
 
 
 # ---------------------------------------------------------------------------
-# L1: Unified Show (Class + Direct Relations, Metric, or Action)
+# L1: Unified Show (Object + Relations + Operators + Actions, Operator, Metric, or Action)
 # ---------------------------------------------------------------------------
 
 
@@ -294,9 +341,49 @@ async def show_schema_entity(
     name: str,
     hops: int = 1,
     include_groundings: bool = False,
+    kind: str = "auto",
 ) -> dict[str, Any]:
-    """L1 progressive inspection: show a Class (with properties, query contract, rules & relations), Metric, or Action."""
+    """L1/L2 progressive inspection: show Object (with properties, relations, operators, actions), Operator, Metric, or Action."""
+    from ontopulse.models.orm import OntologyQueryOperator
+    from ontopulse.retrieval.query_operators import (
+        _build_operator_example,
+        describe_query_operator,
+        operator_qualified_name,
+    )
+
+    kind_low = (kind or "auto").strip().lower()
     target_low = name.strip().lower()
+
+    if kind_low == "operator" or (kind_low == "auto" and "." in name):
+        op_desc = await describe_query_operator(session, namespace_id, name)
+        if op_desc.get("found") or kind_low == "operator":
+            return op_desc
+
+    if kind_low == "action":
+        action = await session.scalar(
+            select(OntologyAction).where(
+                OntologyAction.namespace_id == namespace_id,
+                OntologyAction.status == LifecycleStatus.PUBLISHED,
+                OntologyAction.name == name,
+            )
+        )
+        if action is None:
+            return {"found": False, "kind": "action", "name": name, "message": f"未找到已发布业务动作：{name}"}
+        return {
+            "found": True,
+            "kind": "action",
+            "name": action.name,
+            "display_name": action.display_name or action.name,
+            "description": action.description,
+            "input_schema": action.input_schema_json,
+            "requires_confirmation": True,
+            "risk_level": action.policy_json.get("risk_level", 1),
+            "decision_recipe": action.policy_json.get("policy", {}).get("recipe"),
+            "submission_checks": [
+                c["label"] for c in action.policy_json.get("policy", {}).get("conditions", [])
+            ],
+            "example_command": f"ontopulse exec plan {action.name}",
+        }
 
     # 1. Try Published OntologyClass
     classes = list(
@@ -355,6 +442,21 @@ async def show_schema_entity(
                 )
             ).all()
         )
+        cls_ops = [
+            op
+            for op in (
+                await session.scalars(
+                    select(OntologyQueryOperator)
+                    .where(
+                        OntologyQueryOperator.namespace_id == namespace_id,
+                        OntologyQueryOperator.bound_class_id == cls.id,
+                        OntologyQueryOperator.status == LifecycleStatus.PUBLISHED,
+                    )
+                    .order_by(OntologyQueryOperator.name.asc())
+                )
+            ).all()
+            if not (op.retire_at and op.retire_at <= now)
+        ]
         pub_rels = list(
             (
                 await session.scalars(
@@ -446,6 +548,19 @@ async def show_schema_entity(
                     ),
                 }
                 for e in trav.get("edges", [])
+            ],
+            "operators": [
+                {
+                    "name": op.name,
+                    "qualified_name": operator_qualified_name(op, cls),
+                    "display_name": op.display_name or op.name,
+                    "description": op.description,
+                    "binding_kind": op.binding_kind,
+                    "required_inputs": list((op.query_contract_json or {}).get("required_inputs") or []),
+                    "has_input_groups": bool((op.query_contract_json or {}).get("required_input_groups")),
+                    "example_command": _build_operator_example(op, cls),
+                }
+                for op in cls_ops
             ],
             "rules": [
                 {"name": r.name, "type": r.rule_type, "description": r.description}
@@ -548,16 +663,23 @@ async def show_schema_entity(
             "description": action.description,
             "input_schema": action.input_schema_json,
             "requires_confirmation": True,
+            "risk_level": action.policy_json.get("risk_level", 1),
             "decision_recipe": action.policy_json.get("policy", {}).get("recipe"),
             "submission_checks": [
                 c["label"] for c in action.policy_json.get("policy", {}).get("conditions", [])
             ],
+            "example_command": f"ontopulse exec plan {action.name}",
         }
+
+    # 4. Try Published Read-Only Query Operator (unqualified name or alias)
+    op_fallback = await describe_query_operator(session, namespace_id, name)
+    if op_fallback.get("found"):
+        return op_fallback
 
     return {
         "found": False,
         "name": name,
-        "message": f"未找到名为「{name}」的已发布业务对象、规则、指标或动作",
+        "message": f"未找到名为「{name}」的已发布业务对象、查询算子、规则、指标或动作",
     }
 
 

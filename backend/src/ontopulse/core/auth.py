@@ -28,12 +28,14 @@ def record_object(name: str) -> None:
         names.append(name)
 
 
-READ = re.compile(r"GET (schema/views|schema/discover|schema/show/[^/]+|semantic-review)")
+READ = re.compile(
+    r"GET (schema/(views|discover|show/[^/]+|operator/[^/]+|action/[^/]+)|operators|semantic-review)"
+)
 CONSUME = re.compile(
-    r"POST (retrieve/(search|traverse|ask|sql)|resolve|query/(object|relation)|mcp|traces)"
+    r"POST (retrieve/(search|traverse|ask|sql)|resolve|query/(object|relation|operator|metric)|mcp|traces)"
 )
 TASK = re.compile(
-    r"GET (ontologies|sources|sources/[a-f0-9-]+/assets|changesets|evaluations/scenarios|semantic-review)|POST (changesets/propose|evaluations/runs|evaluations/traces/grade|query/relation)"
+    r"GET (ontologies|sources|sources/[a-f0-9-]+/assets|changesets|evaluations/scenarios|operators|semantic-review)|POST (changesets/propose|evaluations/runs|evaluations/traces/grade|query/(relation|operator|metric))"
 )
 DAEMON = re.compile(
     r"GET runtimes|POST (runtimes/register|runtimes/[a-f0-9-]+/heartbeat|tasks/claim)"

@@ -30,6 +30,7 @@ from ontopulse.models.orm import (
     OntologyAction,
     OntologyClass,
     OntologyProperty,
+    OntologyQueryOperator,
     OntologyRelation,
     PhysicalAsset,
 )
@@ -225,6 +226,7 @@ async def _apply_changeset(
     relations_published = 0
     rules_published = 0
     metrics_published = 0
+    operators_published = 0
     groundings_published = 0
 
     # Pass 1: Upsert Classes, Properties & GroundingLinks
@@ -565,6 +567,87 @@ async def _apply_changeset(
             it.entity_id = metric.id
             metrics_published += 1
 
+        elif it.entity_kind == "operator":
+            op_name = str(p["name"]).strip()
+            bound_name = str(p.get("bound_class_name") or p.get("bound_object") or "").strip()
+            bound_cls = class_by_name.get(bound_name) if bound_name else None
+            prior_op = await session.scalar(
+                select(OntologyQueryOperator).where(
+                    OntologyQueryOperator.ontology_id == onto.id,
+                    OntologyQueryOperator.name == op_name,
+                )
+            )
+            if prior_op and prior_op.human_pinned and not pinned:
+                continue
+            ds_id_raw = p.get("data_source_id")
+            ds_uuid: uuid.UUID | None = None
+            if ds_id_raw:
+                try:
+                    ds_uuid = uuid.UUID(str(ds_id_raw))
+                except ValueError:
+                    ds_uuid = None
+            op_binding_kind = str(p.get("binding_kind") or "rest_api").lower()
+            op_binding_spec = dict(p.get("binding_spec") or p.get("binding_spec_json") or {})
+            op_input_schema = dict(p.get("input_schema") or p.get("input_schema_json") or {})
+            op_qc = dict(p.get("query_contract") or p.get("query_contract_json") or {})
+            op_aliases = [str(a).strip() for a in (p.get("aliases") or []) if str(a).strip()]
+            op_has_retire = "retire_at" in p
+            op_retire_at = _parse_retire_at(p.get("retire_at")) if op_has_retire else None
+
+            if prior_op is None:
+                op_row = OntologyQueryOperator(
+                    namespace_id=cs.namespace_id,
+                    ontology_id=onto.id,
+                    bound_class_id=bound_cls.id if bound_cls else None,
+                    data_source_id=ds_uuid,
+                    iri=str(p.get("iri") or f"{onto.base_iri}op/{op_name}"),
+                    name=op_name,
+                    display_name=str(
+                        p.get("display_name")
+                        or (f"{bound_cls.name}.{op_name}" if bound_cls else op_name)
+                    ),
+                    description=str(p.get("description") or ""),
+                    domain_tag=str(p.get("domain_tag") or it.domain_tag or "general"),
+                    binding_kind=op_binding_kind,
+                    binding_spec_json=op_binding_spec,
+                    input_schema_json=op_input_schema,
+                    query_contract_json=op_qc,
+                    aliases=op_aliases,
+                    retire_at=op_retire_at,
+                    human_pinned=pinned,
+                    status=LifecycleStatus.PUBLISHED,
+                )
+                session.add(op_row)
+            else:
+                op_row = prior_op
+                if bound_cls is not None:
+                    op_row.bound_class_id = bound_cls.id
+                if ds_uuid is not None:
+                    op_row.data_source_id = ds_uuid
+                if p.get("display_name"):
+                    op_row.display_name = str(p["display_name"])
+                if "description" in p:
+                    op_row.description = str(p.get("description") or "")
+                if p.get("domain_tag"):
+                    op_row.domain_tag = str(p["domain_tag"])
+                if p.get("binding_kind"):
+                    op_row.binding_kind = op_binding_kind
+                if op_binding_spec:
+                    op_row.binding_spec_json = op_binding_spec
+                if op_input_schema:
+                    op_row.input_schema_json = op_input_schema
+                if op_qc:
+                    op_row.query_contract_json = op_qc
+                if "aliases" in p:
+                    op_row.aliases = op_aliases
+                if op_has_retire:
+                    op_row.retire_at = op_retire_at
+                op_row.human_pinned = pinned or bool(op_row.human_pinned)
+                op_row.status = LifecycleStatus.PUBLISHED
+            await session.flush()
+            it.entity_id = op_row.id
+            operators_published += 1
+
     await session.flush()
     samples = []
     for it in actionable:
@@ -621,6 +704,7 @@ async def _apply_changeset(
         "relations_published": relations_published,
         "rules_published": rules_published,
         "metrics_published": metrics_published,
+        "operators_published": operators_published,
         "groundings_published": groundings_published,
         "safe_metadata_only": safe_metadata_only,
         "w3c_valid": w3c_report.validation.valid,

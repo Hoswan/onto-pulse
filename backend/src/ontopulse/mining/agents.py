@@ -1002,6 +1002,84 @@ async def run_multi_agent_synthesis(
         meta = dict(ep.metadata_json or {})
         method = str(meta.get("method", "GET")).upper()
         path_str = str(meta.get("path", ""))
+        # Declarative endpoints explicitly modeled as read-only query operators (e.g. search_logs,
+        # query_metrics, search_code) attach to a core Object rather than creating an artificial class.
+        is_query_operator = (
+            str(meta.get("kind") or "").lower() == "operator"
+            or bool(meta.get("bound_class"))
+            or str(meta.get("entity_kind") or "").lower() == "operator"
+        )
+        if is_query_operator:
+            op_name = str(ep.name or f"{method.lower()}_{path_str.strip('/').replace('/', '_')}")
+            bound_raw = str(meta.get("bound_class") or "").strip()
+            bound_cls_name = (
+                table_to_class.get(bound_raw.lower()) or _camel_class_name(bound_raw)
+                if bound_raw
+                else None
+            )
+            op_binding_spec: dict[str, Any] = {
+                "method": method,
+                "path": path_str,
+                "base_url": meta.get("base_url", ""),
+                "parameters": meta.get("parameters") or [],
+            }
+            if meta.get("param_map"):
+                op_binding_spec["param_map"] = dict(meta["param_map"])
+            if meta.get("body_template") is not None:
+                op_binding_spec["body_template"] = meta["body_template"]
+            if meta.get("items_path"):
+                op_binding_spec["items_path"] = str(meta["items_path"])
+            if meta.get("response_fields"):
+                op_binding_spec["response_fields"] = list(meta["response_fields"])
+            op_input_schema = dict(meta.get("input_schema") or {})
+            if not op_input_schema and meta.get("parameters"):
+                op_input_schema = {
+                    "type": "object",
+                    "properties": {
+                        str(prm["name"]): {"type": str(prm.get("type") or "string")}
+                        for prm in (meta.get("parameters") or [])
+                        if isinstance(prm, dict) and prm.get("name")
+                    },
+                }
+            op_domain = _infer_domain(op_name, f"{bound_cls_name or ''} {path_str} {ep.description}")
+            bundle.proposals.append(
+                MinedProposal(
+                    operation="create",
+                    entity_kind="operator",
+                    domain_tag=op_domain,
+                    triage_bucket=TriageBucket.P1_CORE,
+                    payload={
+                        "iri": f"{base_iri}op/{op_name}",
+                        "name": op_name,
+                        "display_name": f"{bound_cls_name}.{op_name}" if bound_cls_name else op_name,
+                        "bound_class_name": bound_cls_name,
+                        "data_source_id": str(ep.data_source_id),
+                        "description": ep.description or f"只读查询算子：{method} {path_str}",
+                        "domain_tag": op_domain,
+                        "binding_kind": "rest_api",
+                        "binding_spec_json": op_binding_spec,
+                        "input_schema_json": op_input_schema,
+                        "query_contract_json": dict(meta.get("query_contract") or {}),
+                    },
+                    dossier=DecisionDossier(
+                        rationale=(
+                            f"从只读 REST 接口 `{method} {path_str}` 归纳出只读查询算子 `{op_name}`"
+                            + (f"（挂载于对象 `{bound_cls_name}`）" if bound_cls_name else "（领域级算子）")
+                            + "，运行时通过 `query operator` 免审批直连执行。"
+                        ),
+                        confidence=0.9,
+                        evidences=[
+                            EvidenceAnchor(
+                                type="code_ast",
+                                ref=ep.source_anchor,
+                                summary=f"只读查询算子端点 `{method} {path_str}`",
+                            )
+                        ],
+                    ),
+                )
+            )
+            continue
+
         # Derive clean entity name from response_schema_ref, declarative name, or last static path segment
         schema_ref = str(meta.get("response_schema_ref", ""))
         raw_ent = schema_ref.rsplit("/", 1)[-1] if "/" in schema_ref else ""
@@ -1219,16 +1297,13 @@ async def run_multi_agent_synthesis(
             svc_hay = f"{svc.name} {svc.description} {svc.metadata_json}".lower()
             if not any(tok in svc_hay for tok in key_tokens if len(tok) >= 3):
                 continue
-            # Inspect matching code chunks in the same file / parent
-            matched_chunk = next(
-                (
-                    c
-                    for c in code_chunks
-                    if c.asset_id == svc.parent_id or svc.name.split(".")[-1] in c.content
-                ),
-                None,
-            )
-            code_body = matched_chunk.content if matched_chunk is not None else svc_hay
+            # Inspect all matching code chunks in the same file / parent (order-independent)
+            matched_chunks = [
+                c
+                for c in code_chunks
+                if c.asset_id == svc.parent_id or svc.name.split(".")[-1] in c.content
+            ]
+            code_body = "\n".join(c.content for c in matched_chunks) if matched_chunks else svc_hay
             offending = [ev for ev in excluded_vals if ev in code_body.upper()]
             if offending:
                 ckey = f"{sec['title']}::{svc.name}"

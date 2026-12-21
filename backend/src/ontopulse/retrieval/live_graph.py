@@ -238,6 +238,42 @@ async def build_living_graph(
     metric_nodes: list[dict[str, Any]] = []
     lineage_edges: list[dict[str, Any]] = []
     dependent_metrics_by_class: dict[uuid.UUID, list[dict[str, Any]]] = {}
+    from ontopulse.models.orm import OntologyQueryOperator
+
+    published_ops = list(
+        (
+            await session.scalars(
+                select(OntologyQueryOperator)
+                .where(
+                    OntologyQueryOperator.namespace_id == namespace_id,
+                    OntologyQueryOperator.status == LifecycleStatus.PUBLISHED,
+                )
+                .order_by(OntologyQueryOperator.name.asc())
+            )
+        ).all()
+    )
+    now_ops = datetime.now(UTC)
+    operators_by_class: dict[uuid.UUID, list[dict[str, Any]]] = {}
+    for op in published_ops:
+        if op.retire_at and op.retire_at <= now_ops:
+            continue
+        if op.bound_class_id is None:
+            continue
+        bound_cls_obj = class_by_id.get(op.bound_class_id)
+        qc = dict(op.query_contract_json or {})
+        cap_st = (qc.get("capabilities") or {}).get("status") if isinstance(qc.get("capabilities"), dict) else None
+        operators_by_class.setdefault(op.bound_class_id, []).append(
+            {
+                "id": str(op.id),
+                "name": op.name,
+                "qualified_name": f"{bound_cls_obj.name}.{op.name}" if bound_cls_obj else op.name,
+                "display_name": op.display_name or op.name,
+                "description": op.description,
+                "binding_kind": op.binding_kind,
+                "required_inputs": list(qc.get("required_inputs") or []),
+                "capability_status": cap_st,
+            }
+        )
 
     for m in metrics:
         m_tables = _extract_tables_from_sql(m.sql_expression)
@@ -492,6 +528,7 @@ async def build_living_graph(
                 "correction_count": cls_corrections,
                 "last_used_at": cls_last_used,
                 "dependent_metrics": dependent_metrics_by_class.get(cls.id, []),
+                "operators": operators_by_class.get(cls.id, []),
             }
         )
 

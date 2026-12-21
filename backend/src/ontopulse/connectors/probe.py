@@ -57,57 +57,42 @@ async def probe_source_capabilities(
             )
         ).all()
     )
-    if not asset_ids:
-        return {
-            "ok": True,
-            "data_source_id": str(data_source_id),
-            "probed_at": now.isoformat(),
-            "classes_probed": 0,
-            "healthy_count": 0,
-            "results": [],
-        }
-
-    class_ids = list(
-        (
-            await session.scalars(
-                select(GroundingLink.target_id).where(
-                    GroundingLink.namespace_id == namespace_id,
-                    GroundingLink.target_kind == GroundingTargetKind.CLASS,
-                    GroundingLink.asset_id.in_(asset_ids),
-                    GroundingLink.status == LifecycleStatus.PUBLISHED,
-                    GroundingLink.link_type.in_(
-                        [
-                            GroundingLinkType.R2RML_TABLE,
-                            GroundingLinkType.API_ENDPOINT,
-                            GroundingLinkType.MCP_TOOL,
-                        ]
-                    ),
+    class_ids: list[uuid.UUID] = []
+    if asset_ids:
+        class_ids = list(
+            (
+                await session.scalars(
+                    select(GroundingLink.target_id).where(
+                        GroundingLink.namespace_id == namespace_id,
+                        GroundingLink.target_kind == GroundingTargetKind.CLASS,
+                        GroundingLink.asset_id.in_(asset_ids),
+                        GroundingLink.status == LifecycleStatus.PUBLISHED,
+                        GroundingLink.link_type.in_(
+                            [
+                                GroundingLinkType.R2RML_TABLE,
+                                GroundingLinkType.API_ENDPOINT,
+                                GroundingLinkType.MCP_TOOL,
+                            ]
+                        ),
+                    )
                 )
-            )
-        ).all()
-    )
-    if not class_ids:
-        return {
-            "ok": True,
-            "data_source_id": str(data_source_id),
-            "probed_at": now.isoformat(),
-            "classes_probed": 0,
-            "healthy_count": 0,
-            "results": [],
-        }
+            ).all()
+        )
 
-    classes = list(
-        (
-            await session.scalars(
-                select(OntologyClass)
-                .where(
-                    OntologyClass.id.in_(class_ids),
-                    OntologyClass.status == LifecycleStatus.PUBLISHED,
+    classes: list[OntologyClass] = []
+    if class_ids:
+        classes = list(
+            (
+                await session.scalars(
+                    select(OntologyClass)
+                    .where(
+                        OntologyClass.id.in_(class_ids),
+                        OntologyClass.status == LifecycleStatus.PUBLISHED,
+                    )
+                    .options(selectinload(OntologyClass.properties))
                 )
-                .options(selectinload(OntologyClass.properties))
-            )
-        ).all()
-    )
+            ).all()
+        )
     if class_name:
         target_low = class_name.strip().lower()
         classes = [c for c in classes if c.name.lower() == target_low]
@@ -298,12 +283,64 @@ async def probe_source_capabilities(
             }
         )
 
+    # 4. Also probe published read-only Query Operators bound to this DataSource
+    from ontopulse.models.orm import OntologyQueryOperator
+    from ontopulse.retrieval.query_operators import execute_query_operator
+
+    ops = list(
+        (
+            await session.scalars(
+                select(OntologyQueryOperator).where(
+                    OntologyQueryOperator.namespace_id == namespace_id,
+                    OntologyQueryOperator.data_source_id == data_source_id,
+                    OntologyQueryOperator.status == LifecycleStatus.PUBLISHED,
+                )
+            )
+        ).all()
+    )
+    operator_results: list[dict[str, Any]] = []
+    for op in ops:
+        if op.retire_at and op.retire_at <= now:
+            continue
+        op_contract = dict(op.query_contract_json or {})
+        raw_op_sample = op_contract.get("probe_sample_filters") or op_contract.get("sample_params")
+        op_sample = (
+            {str(k): _resolve_sample_value(v, now) for k, v in raw_op_sample.items()}
+            if isinstance(raw_op_sample, dict)
+            else {}
+        )
+        op_res = await execute_query_operator(
+            session, namespace_id, op.name, params=op_sample, limit=3
+        )
+        op_status_val = (
+            "healthy"
+            if op_res.get("ok")
+            else (
+                "needs_sample"
+                if op_res.get("error_code") == "MISSING_REQUIRED_INPUT"
+                else "degraded"
+            )
+        )
+        op_cap = {
+            "probed_at": now.isoformat(),
+            "status": op_status_val,
+            "row_count_sampled": int(op_res.get("row_count") or 0),
+            "latency_ms": int(op_res.get("latency_ms") or 0),
+            "error_code": op_res.get("error_code"),
+        }
+        op_contract["capabilities"] = op_cap
+        op.query_contract_json = op_contract
+        operator_results.append({"operator": op.name, "binding_kind": op.binding_kind, **op_cap})
+
     await session.flush()
     return {
         "ok": True,
         "data_source_id": str(data_source_id),
         "probed_at": now.isoformat(),
         "classes_probed": len(results),
-        "healthy_count": sum(1 for r in results if r["status"] == "healthy"),
+        "operators_probed": len(operator_results),
+        "healthy_count": sum(1 for r in results if r["status"] == "healthy")
+        + sum(1 for r in operator_results if r["status"] == "healthy"),
         "results": results,
+        "operator_results": operator_results,
     }
