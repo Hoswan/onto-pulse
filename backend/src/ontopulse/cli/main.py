@@ -248,7 +248,9 @@ def build_parser() -> argparse.ArgumentParser:
     sub_skill = p_skill.add_subparsers(dest="skill_cmd", required=True)
     p_sinst = sub_skill.add_parser("install", help="Install onto-pulse skills")
     p_sinst.add_argument(
-        "--target", default="claude", choices=["claude", "codex", "cursor", "antigravity", "all"]
+        "--target",
+        default="claude",
+        choices=["claude", "codex", "cursor", "antigravity", "opencode", "all"],
     )
     p_sinst.add_argument("--mode", default="all", choices=["consume", "build", "all"])
 

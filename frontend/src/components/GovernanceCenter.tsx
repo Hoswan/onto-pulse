@@ -1917,12 +1917,21 @@ export function GovernanceCenter({
                                   onClick={async () => {
                                     setBusy(true);
                                     try {
+                                      const primaryDomain =
+                                        ontologies.find(
+                                          (o) => o.kind === "induced" && o.status === "published"
+                                        ) || ontologies.find((o) => o.kind === "induced");
+                                      const slugHint = primaryDomain
+                                        ? `目标 ontology_slug 为 ${primaryDomain.slug}。`
+                                        : "";
                                       const task = await api.createAgentTask(namespaceSlug, {
                                         task_type: "mine_ontology",
                                         runtime_id: rt.id,
                                         title: "多源本体与指标挖掘",
-                                        prompt:
-                                          "扫描当前工作空间已接入数据源，提炼业务对象、关系、敏感字段与指标口径并提交提案至「变更评审」。",
+                                        prompt: `${slugHint}扫描当前工作空间已接入数据源，提炼业务对象、关系、敏感字段与指标口径并提交提案至「变更评审」。`,
+                                        context: primaryDomain
+                                          ? { ontology_slug: primaryDomain.slug }
+                                          : {},
                                       });
                                       setSelectedTaskId(task.id);
                                       await loadGovernance();
@@ -1941,12 +1950,21 @@ export function GovernanceCenter({
                                   onClick={async () => {
                                     setBusy(true);
                                     try {
+                                      const primaryDomain =
+                                        ontologies.find(
+                                          (o) => o.kind === "induced" && o.status === "published"
+                                        ) || ontologies.find((o) => o.kind === "induced");
+                                      const slugHint = primaryDomain
+                                        ? `目标 ontology_slug 为 ${primaryDomain.slug}。`
+                                        : "";
                                       const task = await api.createAgentTask(namespaceSlug, {
                                         task_type: "eval_diagnose",
                                         runtime_id: rt.id,
                                         title: "回归评测诊断与修复",
-                                        prompt:
-                                          "执行回归评测并针对失败场景生成最小修复提案。",
+                                        prompt: `${slugHint}执行回归评测并针对失败场景生成最小修复提案。`,
+                                        context: primaryDomain
+                                          ? { ontology_slug: primaryDomain.slug }
+                                          : {},
                                       });
                                       setSelectedTaskId(task.id);
                                       await loadGovernance();
@@ -2067,11 +2085,18 @@ export function GovernanceCenter({
                       onClick={async () => {
                         setBusy(true);
                         try {
+                          const primaryDomain =
+                            ontologies.find(
+                              (o) => o.kind === "induced" && o.status === "published"
+                            ) || ontologies.find((o) => o.kind === "induced");
+                          const slugHint = primaryDomain
+                            ? `目标 ontology_slug 为 ${primaryDomain.slug}。`
+                            : "";
                           const task = await api.createAgentTask(namespaceSlug, {
                             task_type: "mine_ontology",
                             title: "多源本体与指标挖掘",
-                            prompt:
-                              "扫描工作空间数据源，挖掘业务对象、关系、敏感字段与指标口径并提交提案。",
+                            prompt: `${slugHint}扫描工作空间数据源，挖掘业务对象、关系、敏感字段与指标口径并提交提案。`,
+                            context: primaryDomain ? { ontology_slug: primaryDomain.slug } : {},
                           });
                           setSelectedTaskId(task.id);
                           await loadGovernance();
@@ -2089,11 +2114,18 @@ export function GovernanceCenter({
                       onClick={async () => {
                         setBusy(true);
                         try {
+                          const primaryDomain =
+                            ontologies.find(
+                              (o) => o.kind === "induced" && o.status === "published"
+                            ) || ontologies.find((o) => o.kind === "induced");
+                          const slugHint = primaryDomain
+                            ? `目标 ontology_slug 为 ${primaryDomain.slug}。`
+                            : "";
                           const task = await api.createAgentTask(namespaceSlug, {
                             task_type: "eval_diagnose",
                             title: "回归评测诊断与修复",
-                            prompt:
-                              "运行回归评测并针对失败场景输出最小修复提案。",
+                            prompt: `${slugHint}运行回归评测并针对失败场景输出最小修复提案。`,
+                            context: primaryDomain ? { ontology_slug: primaryDomain.slug } : {},
                           });
                           setSelectedTaskId(task.id);
                           await loadGovernance();

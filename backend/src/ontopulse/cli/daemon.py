@@ -114,9 +114,56 @@ def build_task_prompt(task: dict[str, Any]) -> str:
     )
 
 
+BASE_ENV_ALLOWLIST: tuple[str, ...] = (
+    "PATH",
+    "HOME",
+    "USER",
+    "LANG",
+    "LC_ALL",
+    "TMPDIR",
+    "SYSTEMROOT",
+    "HTTP_PROXY",
+    "HTTPS_PROXY",
+    "NO_PROXY",
+    "http_proxy",
+    "https_proxy",
+    "no_proxy",
+    "SSL_CERT_FILE",
+    "REQUESTS_CA_BUNDLE",
+)
+
+PROVIDER_ENV_ALLOWLIST: dict[str, tuple[str, ...]] = {
+    "claude": (
+        "ANTHROPIC_API_KEY",
+        "ANTHROPIC_BASE_URL",
+        "ANTHROPIC_AUTH_TOKEN",
+        "CLAUDE_CODE_USE_BEDROCK",
+        "CLAUDE_CODE_USE_VERTEX",
+        "CLAUDE_CONFIG_DIR",
+    ),
+    "codex": ("CODEX_HOME", "OPENAI_API_KEY", "OPENAI_BASE_URL"),
+    "antigravity": ("GEMINI_API_KEY", "GOOGLE_API_KEY"),
+    "cursor": ("CURSOR_API_KEY",),
+    "opencode": ("OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY", "OPENCODE_CONFIG"),
+    "custom": (),
+}
+
+_RESULT_KEYS = frozenset({"changeset_id", "eval_run_id", "summary", "no_changes"})
+
+
 def build_provider_argv(cli: DetectedCli, prompt: str) -> list[str]:
     if cli.provider == "claude":
-        return [cli.executable_path, "-p", prompt, "--output-format", "text"]
+        return [
+            cli.executable_path,
+            "-p",
+            prompt,
+            "--output-format",
+            "text",
+            "--permission-mode",
+            "acceptEdits",
+            "--allowedTools",
+            "Bash,Read,Write,Edit,Glob,Grep",
+        ]
     if cli.provider == "codex":
         return [
             cli.executable_path,
@@ -145,11 +192,33 @@ def build_provider_argv(cli: DetectedCli, prompt: str) -> list[str]:
     return [*shlex.split(cli.command), prompt]
 
 
-def _task_result(output: str) -> dict[str, Any]:
-    try:
-        obj = json.loads(output.strip().splitlines()[-1])
-    except (ValueError, IndexError):
-        return {}
+def _build_child_env(
+    cli: DetectedCli,
+    prof: CliProfile,
+    *,
+    task_id: str,
+    task_token: str,
+    source_env: dict[str, str] | None = None,
+) -> dict[str, str]:
+    """Construct minimal, provider-scoped subprocess environment without leaking unrelated secrets."""
+    env_src = source_env if source_env is not None else dict(os.environ)
+    allowed: set[str] = set(BASE_ENV_ALLOWLIST) | set(PROVIDER_ENV_ALLOWLIST.get(cli.provider, ()))
+    extra = env_src.get("ONTOPULSE_RUNTIME_ENV_PASSTHROUGH", "")
+    for raw_name in extra.split(","):
+        name = raw_name.strip()
+        if name and not name.startswith("ONTOPULSE_"):
+            allowed.add(name)
+    child_env = {k: env_src[k] for k in allowed if k in env_src}
+    child_env.update(
+        ONTOPULSE_SERVER_URL=prof.server_url,
+        ONTOPULSE_WORKSPACE=prof.workspace,
+        ONTOPULSE_TASK_TOKEN=task_token,
+        ONTOPULSE_TASK_ID=task_id,
+    )
+    return child_env
+
+
+def _filter_result_obj(obj: Any) -> dict[str, Any]:
     if not isinstance(obj, dict):
         return {}
     return {
@@ -159,6 +228,50 @@ def _task_result(output: str) -> dict[str, Any]:
         or (k == "summary" and isinstance(v, str))
         or (k == "no_changes" and v is True)
     }
+
+
+def _task_result(output: str) -> dict[str, Any]:
+    """Extract final structured JSON task result, tolerating markdown code fences or trailing prose."""
+    stripped = output.strip()
+    if not stripped:
+        return {}
+    # Fast path: strict last non-empty line is a JSON object
+    lines = [ln.strip() for ln in stripped.splitlines() if ln.strip()]
+    with contextlib.suppress(ValueError, IndexError):
+        filtered = _filter_result_obj(json.loads(lines[-1]))
+        if filtered:
+            return filtered
+
+    # Resilient fallback: scan backwards for the last valid JSON object containing recognized keys
+    decoder = json.JSONDecoder()
+    pos = len(stripped)
+    while True:
+        brace = stripped.rfind("{", 0, pos)
+        if brace == -1:
+            return {}
+        try:
+            obj, _end = decoder.raw_decode(stripped, brace)
+        except ValueError:
+            pos = brace
+            continue
+        if isinstance(obj, dict) and (_RESULT_KEYS & obj.keys()):
+            filtered = _filter_result_obj(obj)
+            if filtered:
+                return filtered
+        pos = brace
+
+
+def _mark_runtimes_offline(
+    prof: CliProfile, registered: list[tuple[DetectedCli, dict[str, Any]]]
+) -> None:
+    for _cli, rt in registered:
+        with contextlib.suppress(Exception):
+            api_request(
+                prof,
+                "POST",
+                f"/namespaces/{prof.workspace}/runtimes/{rt['id']}/heartbeat",
+                json_body={"status": "offline"},
+            )
 
 
 def register_detected_runtimes(
@@ -214,26 +327,7 @@ def run_daemon_once(
         argv = build_provider_argv(cli, prompt)
 
         # Inject strictly task-scoped contract env vars; user CLI auth stays local on this machine
-        child_env = {
-            k: os.environ[k]
-            for k in (
-                "PATH",
-                "HOME",
-                "USER",
-                "LANG",
-                "LC_ALL",
-                "TMPDIR",
-                "SYSTEMROOT",
-                "CODEX_HOME",
-            )
-            if k in os.environ
-        }
-        child_env.update(
-            ONTOPULSE_SERVER_URL=prof.server_url,
-            ONTOPULSE_WORKSPACE=prof.workspace,
-            ONTOPULSE_TASK_TOKEN=task_token,
-            ONTOPULSE_TASK_ID=task_id,
-        )
+        child_env = _build_child_env(cli, prof, task_id=task_id, task_token=task_token)
         scoped = replace(prof, grant_key="", task_id=task_id, task_token=task_token)
         api_path = f"/namespaces/{prof.workspace}/tasks/{task_id}"
         api_request(
@@ -336,13 +430,13 @@ def run_daemon_loop(
             f"  - Registered runtime: {rt['display_name']} ({cli.provider} · {cli.version}) id={rt['id']}"
         )
 
-    if once:
-        n = run_daemon_once(prof, registered)
-        print(f"[onto-pulse daemon] Single pass complete (processed={n}).")
-        return
-
-    last_hb = time.monotonic()
     try:
+        if once:
+            n = run_daemon_once(prof, registered)
+            print(f"[onto-pulse daemon] Single pass complete (processed={n}).")
+            return
+
+        last_hb = time.monotonic()
         while True:
             now = time.monotonic()
             if now - last_hb >= heartbeat_interval:
@@ -362,3 +456,5 @@ def run_daemon_loop(
             time.sleep(poll_interval)
     except KeyboardInterrupt:
         print("\n[onto-pulse daemon] Stopped cleanly.")
+    finally:
+        _mark_runtimes_offline(prof, registered)

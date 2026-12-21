@@ -92,6 +92,18 @@ async def test_progressive_schema_object_query_experience_and_runtime_dispatch(
             assert "relations" in show_body
             assert "groundings" not in show_body  # Hidden from consumers by default
 
+            # 1b. With a single induced ontology (`crm`), omitting ontology_slug auto-resolves to `crm`
+            single_auto = await client.post(
+                f"/api/v1/namespaces/{slug}/changesets/propose",
+                json={
+                    "title": "single-domain auto slug",
+                    "dry_run": True,
+                    "items": [{"entity_kind": "rule", "payload": {"name": "auto_single"}}],
+                },
+            )
+            assert single_auto.status_code == 201
+            assert single_auto.json()["ontology_slug"] == "crm"
+
             # 2. Protocol-transparent object query with automatic PII redaction & soft-delete filtering
             q_obj = await client.post(
                 f"/api/v1/namespaces/{slug}/query/object",
@@ -298,7 +310,60 @@ async def test_progressive_schema_object_query_experience_and_runtime_dispatch(
                 },
             )
             assert own.status_code == 201
+            assert own.json()["ontology_slug"] == "crm"
+            assert own.json()["requires_human_approval_count"] == 0
             proposed_cs_id = own.json()["changeset_id"]
+
+            # 6b. Task token can inspect ontologies & schema discover includes ontologies[].slug
+            ontos_res = await client.get(f"/api/v1/namespaces/{slug}/ontologies", headers=token)
+            assert ontos_res.status_code == 200
+            disc_task = await client.get(
+                f"/api/v1/namespaces/{slug}/schema/discover", headers=token
+            )
+            assert disc_task.status_code == 200
+            assert any(o["slug"] == "crm" for o in disc_task.json()["ontologies"])
+
+            # 6c. Guardrail prevents silently splitting into an unknown ontology_slug
+            split_blocked = await client.post(
+                f"/api/v1/namespaces/{slug}/changesets/propose",
+                headers=token,
+                json={
+                    "title": "accidental split",
+                    "ontology_slug": "nonexistent-domain",
+                    "items": [{"entity_kind": "rule", "payload": {"name": "orphan"}}],
+                },
+            )
+            assert split_blocked.status_code == 422
+            assert "crm" in split_blocked.json()["detail"]
+
+            # 6d. When multiple induced ontologies exist (crm + manual), omitting ontology_slug requires disambiguation
+            ambiguous_auto = await client.post(
+                f"/api/v1/namespaces/{slug}/changesets/propose",
+                headers=token,
+                json={
+                    "title": "ambiguous auto slug",
+                    "dry_run": True,
+                    "items": [{"entity_kind": "rule", "payload": {"name": "auto_check"}}],
+                },
+            )
+            assert ambiguous_auto.status_code == 422
+            assert "crm" in ambiguous_auto.json()["detail"]
+
+            # 6e. Passing explicit ontology_slug with dry_run succeeds and logs 预检候选方案
+            dry_explicit = await client.post(
+                f"/api/v1/namespaces/{slug}/changesets/propose",
+                headers=token,
+                json={
+                    "title": "dry-run explicit slug",
+                    "ontology_slug": "crm",
+                    "dry_run": True,
+                    "items": [{"entity_kind": "rule", "payload": {"name": "auto_check"}}],
+                },
+            )
+            assert dry_explicit.status_code == 201
+            assert dry_explicit.json()["dry_run"] is True
+            assert dry_explicit.json()["ontology_slug"] == "crm"
+
             done = await client.post(
                 f"/api/v1/namespaces/{slug}/tasks/{task_id}/complete",
                 json={
@@ -309,6 +374,10 @@ async def test_progressive_schema_object_query_experience_and_runtime_dispatch(
             )
             assert done.status_code == 200
             assert done.json()["status"] == "completed"
+            # Verify clean log formatting (no dangling " · " and dry_run labeled distinctly)
+            log_tail = done.json()["log_tail"]
+            assert "预检候选方案 已完成" in log_tail
+            assert " ·  已完成" not in log_tail
             assert (
                 await client.get(f"/api/v1/namespaces/{slug}/sources", headers=token)
             ).status_code == 401
@@ -323,6 +392,9 @@ async def test_progressive_schema_object_query_experience_and_runtime_dispatch(
 
 
 def test_cli_helpers_and_portable_skill_installer(tmp_path: Path) -> None:
+    from ontopulse.cli.config import CliProfile
+    from ontopulse.cli.daemon import _build_child_env, _task_result
+
     assert _parse_dynamic_kv(["--status", "ACTIVE", "--limit=10", "--dry-run"]) == {
         "status": "ACTIVE",
         "limit": 10,
@@ -335,6 +407,46 @@ def test_cli_helpers_and_portable_skill_installer(tmp_path: Path) -> None:
     installed = install_skills(mode="all", base_dir_override=tmp_path / "skills")
     assert len(installed) == 3
     assert all(Path(p).exists() for p in installed)
-    argv = build_provider_argv(DetectedCli("codex", "codex", "/usr/bin/codex", "1.0"), "mine now")
-    assert argv[:2] == ["/usr/bin/codex", "exec"] and argv[-1] == "mine now"
-    assert "--ephemeral" in argv and "workspace-write" in argv
+
+    codex_argv = build_provider_argv(
+        DetectedCli("codex", "codex", "/usr/bin/codex", "1.0"), "mine now"
+    )
+    assert codex_argv[:2] == ["/usr/bin/codex", "exec"] and codex_argv[-1] == "mine now"
+    assert "--ephemeral" in codex_argv and "workspace-write" in codex_argv
+
+    claude_argv = build_provider_argv(
+        DetectedCli("claude", "claude", "/usr/bin/claude", "2.0"), "mine now"
+    )
+    assert "--permission-mode" in claude_argv and "--allowedTools" in claude_argv
+
+    # Provider-scoped env isolation + custom passthrough
+    prof = CliProfile(server_url="http://localhost:8000", workspace="ws1")
+    fake_env = {
+        "PATH": "/usr/bin",
+        "ANTHROPIC_API_KEY": "sk-ant-1",
+        "OPENAI_API_KEY": "sk-oai-1",
+        "AWS_SECRET_ACCESS_KEY": "do-not-leak",
+        "CORP_CUSTOM_VAR": "ok",
+        "ONTOPULSE_RUNTIME_ENV_PASSTHROUGH": "CORP_CUSTOM_VAR,ONTOPULSE_ADMIN_TOKEN",
+        "ONTOPULSE_ADMIN_TOKEN": "admin-secret",
+    }
+    claude_env = _build_child_env(
+        DetectedCli("claude", "claude", "/usr/bin/claude", "2.0"),
+        prof,
+        task_id="t1",
+        task_token="opt_123",
+        source_env=fake_env,
+    )
+    assert claude_env["ANTHROPIC_API_KEY"] == "sk-ant-1"
+    assert "OPENAI_API_KEY" not in claude_env
+    assert "AWS_SECRET_ACCESS_KEY" not in claude_env
+    assert claude_env["CORP_CUSTOM_VAR"] == "ok"
+    assert "ONTOPULSE_ADMIN_TOKEN" not in claude_env
+    assert claude_env["ONTOPULSE_TASK_TOKEN"] == "opt_123"
+
+    # Resilient JSON extraction from markdown fences and trailing commentary
+    cid = str(uuid.uuid4())
+    fenced = f'All done.\n```json\n{{"changeset_id": "{cid}", "summary": "ok"}}\n```\nThanks!'
+    parsed = _task_result(fenced)
+    assert parsed["changeset_id"] == cid and parsed["summary"] == "ok"
+    assert _task_result(f"changeset_id={cid}") == {}

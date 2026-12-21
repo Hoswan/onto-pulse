@@ -364,8 +364,9 @@ class ExternalProposalItem(BaseModel):
 
 class ExternalProposalCreate(BaseModel):
     title: str = Field(..., min_length=1, max_length=256)
-    ontology_slug: str = "enterprise-domain"
+    ontology_slug: str | None = None
     ontology_name: str = "Enterprise Domain Ontology"
+    create_ontology: bool = False
     agent_name: str = "external-coding-agent"
     summary: str = ""
     dry_run: bool = False
@@ -389,6 +390,8 @@ async def submit_external_proposal(
     from ontopulse.models.orm import Ontology
 
     ns = await get_namespace_or_404(session, slug)
+    if body.dry_run:
+        request.state.task_stage_label = "预检候选方案"
     if not body.items:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
@@ -408,27 +411,89 @@ async def submit_external_proposal(
                 validate_graph(steps)
             except (KeyError, TypeError, ValueError) as exc:
                 raise HTTPException(422, f"计算步骤无效，{exc}") from exc
+
+    induced_list = list(
+        (
+            await session.scalars(
+                select(Ontology)
+                .where(Ontology.namespace_id == ns.id, Ontology.kind == OntologyKind.INDUCED)
+                .order_by(Ontology.status.desc(), Ontology.version.desc(), Ontology.created_at.asc())
+            )
+        ).all()
+    )
+    requested_slug = (body.ontology_slug or "").strip()
+    onto: Ontology | None = None
+    will_create_ontology = False
+
+    if not requested_slug:
+        if len(induced_list) == 1:
+            onto = induced_list[0]
+            target_slug = onto.slug
+        elif len(induced_list) == 0:
+            target_slug = "enterprise-domain"
+            will_create_ontology = True
+        else:
+            existing_slugs = ", ".join(o.slug for o in induced_list)
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail=(
+                    f"当前工作空间存在多个领域本体（{existing_slugs}），请明确指定目标 ontology_slug。"
+                ),
+            )
+    else:
+        target_slug = requested_slug
+        onto = await session.scalar(
+            select(Ontology).where(Ontology.namespace_id == ns.id, Ontology.slug == target_slug)
+        )
+        if onto is None:
+            if body.create_ontology or len(induced_list) == 0:
+                will_create_ontology = True
+            else:
+                existing_slugs = ", ".join(o.slug for o in induced_list)
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    detail=(
+                        f"未找到领域本体 '{target_slug}'。当前工作空间已有领域本体：{existing_slugs}。"
+                        "请复用已有 ontology_slug 提交增量提案，或在确需拆分新业务域时显式传 create_ontology=true。"
+                    ),
+                )
+
+    resolved_buckets: list[tuple[ExternalProposalItem, str]] = []
+    for it in body.items:
+        bucket = (
+            TriageBucket.P0_CONFLICT
+            if it.entity_kind in {"recipe", "metric", "conflict"}
+            else it.triage_bucket
+            if it.triage_bucket
+            in (TriageBucket.P0_CONFLICT, TriageBucket.P1_CORE, TriageBucket.P2_BATCH)
+            else TriageBucket.P1_CORE
+        )
+        resolved_buckets.append((it, bucket))
+    requires_human_approval_count = sum(
+        1 for _it, b in resolved_buckets if b == TriageBucket.P0_CONFLICT
+    )
+
     if body.dry_run:
         return {
             "ok": True,
             "dry_run": True,
             "title": body.title,
+            "ontology_slug": target_slug,
+            "will_create_ontology": will_create_ontology,
             "items_count": len(body.items),
+            "requires_human_approval_count": requires_human_approval_count,
             "kinds": {
                 k: sum(1 for it in body.items if it.entity_kind == k)
                 for k in sorted({it.entity_kind for it in body.items})
             },
         }
 
-    onto = await session.scalar(
-        select(Ontology).where(Ontology.namespace_id == ns.id, Ontology.slug == body.ontology_slug)
-    )
     if onto is None:
         onto = Ontology(
             namespace_id=ns.id,
-            slug=body.ontology_slug,
+            slug=target_slug,
             name=body.ontology_name,
-            base_iri=f"https://ontopulse.dev/{ns.slug}/{body.ontology_slug}#",
+            base_iri=f"https://ontopulse.dev/{ns.slug}/{target_slug}#",
             description=f"由外部 Agent ({body.agent_name}) 协同构建的领域本体",
             kind=OntologyKind.INDUCED,
             status=LifecycleStatus.DRAFT,
@@ -455,15 +520,7 @@ async def submit_external_proposal(
     await session.flush()
 
     created_items: list[dict[str, Any]] = []
-    for it in body.items:
-        bucket = (
-            TriageBucket.P0_CONFLICT
-            if it.entity_kind in {"recipe", "metric", "conflict"}
-            else it.triage_bucket
-            if it.triage_bucket
-            in (TriageBucket.P0_CONFLICT, TriageBucket.P1_CORE, TriageBucket.P2_BATCH)
-            else TriageBucket.P1_CORE
-        )
+    for it, bucket in resolved_buckets:
         ci = ChangesetItem(
             changeset_id=cs.id,
             operation=it.operation,
@@ -488,15 +545,24 @@ async def submit_external_proposal(
             },
         )
         session.add(ci)
-        created_items.append({"entity_kind": it.entity_kind, "triage_bucket": bucket})
+        created_items.append(
+            {
+                "entity_kind": it.entity_kind,
+                "name": str(it.payload.get("name") or it.payload.get("title") or ""),
+                "triage_bucket": bucket,
+            }
+        )
 
     await session.flush()
     return {
         "ok": True,
         "changeset_id": str(cs.id),
+        "ontology_slug": onto.slug,
         "title": cs.title,
         "status": cs.status,
         "items_count": len(created_items),
+        "requires_human_approval_count": requires_human_approval_count,
+        "items": created_items,
     }
 
 

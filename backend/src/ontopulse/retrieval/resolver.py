@@ -176,6 +176,21 @@ async def discover_catalog(
             )
         ).all()
     )
+    from ontopulse.models.enums import OntologyKind
+    from ontopulse.models.orm import Ontology
+
+    induced_ontologies = list(
+        (
+            await session.scalars(
+                select(Ontology)
+                .where(
+                    Ontology.namespace_id == namespace_id,
+                    Ontology.kind == OntologyKind.INDUCED,
+                )
+                .order_by(Ontology.status.desc(), Ontology.version.desc(), Ontology.created_at.asc())
+            )
+        ).all()
+    )
     verified_recipes = list(
         (
             await session.scalars(
@@ -188,6 +203,15 @@ async def discover_catalog(
     )
 
     return {
+        "ontologies": [
+            {
+                "slug": o.slug,
+                "name": o.name,
+                "version": o.version,
+                "status": o.status,
+            }
+            for o in induced_ontologies
+        ],
         "domains": sorted(domains),
         "objects": objects_out,
         "metrics": [

@@ -31,7 +31,7 @@ def record_object(name: str) -> None:
 READ = re.compile(r"GET (schema/discover|schema/show/[^/]+)")
 CONSUME = re.compile(r"POST (retrieve/(search|traverse|ask|sql)|resolve|query/object|mcp|traces)")
 TASK = re.compile(
-    r"GET (sources|sources/[a-f0-9-]+/assets|changesets|evaluations/scenarios)|POST (changesets/propose|evaluations/runs)"
+    r"GET (ontologies|sources|sources/[a-f0-9-]+/assets|changesets|evaluations/scenarios)|POST (changesets/propose|evaluations/runs)"
 )
 DAEMON = re.compile(
     r"GET runtimes|POST (runtimes/register|runtimes/[a-f0-9-]+/heartbeat|tasks/claim)"
@@ -81,9 +81,10 @@ class OptionalAdminTokenMiddleware(BaseHTTPMiddleware):
                         task = await db.get(AgentTask, request.state.task_id, with_for_update=True)
                         if task and task.status in ("claimed", "running"):
                             stage = path.rsplit("/", 1)[-1]
-                            desc = {
+                            desc = getattr(request.state, "task_stage_label", None) or {
                                 "assets": "读取来源结构",
                                 "discover": "检查目录",
+                                "ontologies": "检查领域本体",
                                 "object": "核对业务对象",
                                 "ask": "复算口径",
                                 "propose": "提交候选方案",
@@ -91,13 +92,10 @@ class OptionalAdminTokenMiddleware(BaseHTTPMiddleware):
                                 "sources": "检查来源",
                                 "resolve": "匹配业务问题",
                             }.get(stage, "核对证据")
+                            target_part = f" · {'、'.join(names[:5])}" if names else ""
+                            outcome = " 已完成" if status < 400 else " 未完成"
                             task.log_tail = (
-                                (task.log_tail or "")
-                                + "\n"
-                                + desc
-                                + " · "
-                                + "、".join(names[:5])
-                                + (" 已完成" if status < 400 else " 未完成")
+                                (task.log_tail or "") + "\n" + desc + target_part + outcome
                             )[-6000:]
                     if not hasattr(request.state, "action_log") and (
                         link := re.search(
