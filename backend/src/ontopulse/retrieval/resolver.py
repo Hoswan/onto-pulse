@@ -165,7 +165,10 @@ async def discover_catalog(
             )
         ).all()
     )
+    now = datetime.now(UTC)
     for c in classes:
+        if c.retire_at and c.retire_at <= now:
+            continue
         key = c.name.lower()
         if not c.is_mapped and key in seen_names:
             continue
@@ -173,20 +176,23 @@ async def discover_catalog(
         if c.domain_tag:
             domains.add(c.domain_tag)
         contract = c.query_contract_json or {}
-        objects_out.append(
-            {
-                "name": c.name,
-                "display_name": c.display_name or c.name,
-                "entity_kind": c.entity_kind or "entity",
-                "identifier_field": c.identifier_field,
-                "domain": c.domain_tag,
-                "summary": "" if "`" in (c.description or "") else (c.description or "")[:60],
-                "queryable": bool(c.is_mapped and c.id in active),
-                "has_required_inputs": bool(
-                    contract.get("required_inputs") or contract.get("required_input_groups")
-                ),
-            }
-        )
+        obj_entry: dict[str, Any] = {
+            "name": c.name,
+            "display_name": c.display_name or c.name,
+            "entity_kind": c.entity_kind or "entity",
+            "identifier_field": c.identifier_field,
+            "domain": c.domain_tag,
+            "summary": "" if "`" in (c.description or "") else (c.description or "")[:60],
+            "queryable": bool(c.is_mapped and c.id in active),
+            "has_required_inputs": bool(
+                contract.get("required_inputs") or contract.get("required_input_groups")
+            ),
+        }
+        if c.aliases:
+            obj_entry["aliases"] = list(c.aliases)
+        if c.retire_at:
+            obj_entry["retire_at"] = c.retire_at.isoformat()
+        objects_out.append(obj_entry)
 
     m_stmt = select(GovernedMetric).where(
         GovernedMetric.namespace_id == namespace_id,
@@ -312,10 +318,19 @@ async def show_schema_entity(
             if c.name.lower() == target_low
             or (c.display_name and c.display_name.lower() == target_low)
             or target_low in [s.lower() for s in (c.synonyms or [])]
+            or target_low in [a.lower() for a in (c.aliases or [])]
         ),
         None,
     )
     if cls is not None:
+        now = datetime.now(UTC)
+        is_retired = bool(cls.retire_at and cls.retire_at <= now)
+        matched_alias = (
+            name
+            if target_low in [a.lower() for a in (cls.aliases or [])]
+            and cls.name.lower() != target_low
+            else None
+        )
         trav = await traverse_ontology(
             session, namespace_id, cls.name, max_hops=max(1, min(hops, 3))
         )
@@ -376,8 +391,13 @@ async def show_schema_entity(
             "domain": cls.domain_tag,
             "description": cls.description,
             "synonyms": cls.synonyms or [],
+            "aliases": cls.aliases or [],
+            "retired": is_retired,
+            **({"retire_at": cls.retire_at.isoformat()} if cls.retire_at else {}),
+            **({"resolved_from_alias": matched_alias} if matched_alias else {}),
             "queryable": bool(
-                cls.is_mapped
+                not is_retired
+                and cls.is_mapped
                 and await session.scalar(
                     select(GroundingLink.id)
                     .join(PhysicalAsset, GroundingLink.asset_id == PhysicalAsset.id)
@@ -597,11 +617,23 @@ async def query_ontology_object(
             if c.name.lower() == target_low
             or (c.display_name and c.display_name.lower() == target_low)
             or target_low in [s.lower() for s in (c.synonyms or [])]
+            or target_low in [a.lower() for a in (c.aliases or [])]
         ),
         None,
     )
     if cls is None:
         return {"ok": False, "error": f"未找到已发布业务对象：{class_name}"}
+    if cls.retire_at and cls.retire_at <= datetime.now(UTC):
+        from ontopulse.connectors.errors import ConnectorErrorCode, StructuredError
+
+        err = StructuredError(
+            error_code=ConnectorErrorCode.RESOURCE_RETIRED,
+            error=f"业务对象「{cls.name}」已于 {cls.retire_at.isoformat()} 下线退场",
+            detail=f"OntologyClass '{cls.name}' retired at {cls.retire_at.isoformat()}",
+            suggestion="请运行 `ontopulse schema discover` 查看最新可用替代对象。",
+            retryable=False,
+        )
+        return {**err.to_dict(), "class_name": cls.name, "retired": True}
     if not cls.is_mapped:
         return {"ok": False, "error": f"业务对象「{cls.name}」尚未映射可查询数据源"}
 
@@ -1018,6 +1050,18 @@ async def traverse_relation_instances(
     if start_cls is None:
         return {"ok": False, "error": f"未找到已发布起始对象：{source_class}"}
 
+    now = datetime.now(UTC)
+    if start_cls.retire_at and start_cls.retire_at <= now:
+        from ontopulse.connectors.errors import ConnectorErrorCode, StructuredError
+
+        err = StructuredError(
+            error_code=ConnectorErrorCode.RESOURCE_RETIRED,
+            error=f"起始业务对象「{start_cls.name}」已下线退场",
+            detail=f"OntologyClass '{start_cls.name}' retired at {start_cls.retire_at.isoformat()}",
+            suggestion="请运行 `ontopulse schema discover` 查看替代对象。",
+        )
+        return {**err.to_dict(), "source_class": start_cls.name, "retired": True}
+
     rels = list(
         (
             await session.scalars(
@@ -1031,7 +1075,11 @@ async def traverse_relation_instances(
     matched_rel: OntologyRelation | None = None
     effective_dir = direction.lower()
     for r in rels:
-        name_hit = r.name.lower() == rel_low or (r.inverse_name or "").lower() == rel_low
+        name_hit = (
+            r.name.lower() == rel_low
+            or (r.inverse_name or "").lower() == rel_low
+            or rel_low in [a.lower() for a in (r.aliases or [])]
+        )
         if not name_hit:
             continue
         if r.source_class_id == start_cls.id and effective_dir in ("auto", "outgoing"):
@@ -1046,13 +1094,25 @@ async def traverse_relation_instances(
         avail = [
             f"{r.name} ({cls_by_id[r.source_class_id].name}->{cls_by_id[r.target_class_id].name})"
             for r in rels
-            if r.source_class_id == start_cls.id or r.target_class_id == start_cls.id
+            if (r.source_class_id == start_cls.id or r.target_class_id == start_cls.id)
+            and not (r.retire_at and r.retire_at <= now)
         ]
         return {
             "ok": False,
             "error": f"未找到与「{start_cls.name}」相连的关系「{relation_name}」",
             "available_relations": avail,
         }
+
+    if matched_rel.retire_at and matched_rel.retire_at <= now:
+        from ontopulse.connectors.errors import ConnectorErrorCode, StructuredError
+
+        err = StructuredError(
+            error_code=ConnectorErrorCode.RESOURCE_RETIRED,
+            error=f"关系「{matched_rel.name}」已于 {matched_rel.retire_at.isoformat()} 下线退场",
+            detail=f"OntologyRelation '{matched_rel.name}' retired at {matched_rel.retire_at.isoformat()}",
+            suggestion=f"请运行 `ontopulse schema show {start_cls.name}` 查看最新可用关系。",
+        )
+        return {**err.to_dict(), "relation": matched_rel.name, "retired": True}
 
     orig_src = cls_by_id[matched_rel.source_class_id]
     orig_dst = cls_by_id[matched_rel.target_class_id]
@@ -1069,6 +1129,16 @@ async def traverse_relation_instances(
 
     strategy = str(spec.get("strategy") or "foreign_key").lower()
     target_cls = orig_dst if effective_dir == "outgoing" else orig_src
+    if target_cls.retire_at and target_cls.retire_at <= now:
+        from ontopulse.connectors.errors import ConnectorErrorCode, StructuredError
+
+        err = StructuredError(
+            error_code=ConnectorErrorCode.RESOURCE_RETIRED,
+            error=f"目标业务对象「{target_cls.name}」已下线退场",
+            detail=f"OntologyClass '{target_cls.name}' retired at {target_cls.retire_at.isoformat()}",
+            suggestion="请运行 `ontopulse schema discover` 查看替代对象。",
+        )
+        return {**err.to_dict(), "target_class": target_cls.name, "retired": True}
 
     # Determine seed values from explicit `source_ids` or by querying `start_cls` with `source_filters`
     if strategy == "foreign_key":
@@ -1297,6 +1367,218 @@ async def traverse_relation_instances(
             "latency_ms": int((time.monotonic() - t0) * 1000),
         }
 
+    if strategy == "api_resolver":
+        # Adjacent HTTP API resolver (no intermediate bridge class required; supports reverse_resolver)
+        active_spec = (
+            dict(spec.get("reverse") or spec.get("reverse_resolver") or {})
+            if effective_dir == "incoming"
+            else dict(spec)
+        )
+        if not active_spec.get("path"):
+            return {
+                "ok": False,
+                "error": f"api_resolver 关系「{matched_rel.name}」在 {effective_dir} 方向缺少 path 配置",
+            }
+        src_ref_id = active_spec.get("data_source_id") or spec.get("data_source_id")
+        src_ref_name = active_spec.get("data_source_name") or spec.get("data_source_name")
+        api_src: DataSource | None = None
+        if src_ref_id:
+            api_src = await session.get(DataSource, uuid.UUID(str(src_ref_id)))
+        elif src_ref_name:
+            api_src = await session.scalar(
+                select(DataSource).where(
+                    DataSource.namespace_id == namespace_id,
+                    DataSource.name == str(src_ref_name),
+                )
+            )
+        if api_src is None or api_src.namespace_id != namespace_id:
+            return {
+                "ok": False,
+                "error": f"api_resolver 关系「{matched_rel.name}」引用的数据源不存在或不属于当前工作空间",
+            }
+
+        src_id_field = str(
+            active_spec.get("source_id_field") or start_cls.identifier_field or "id"
+        )
+        if source_ids:
+            seeds = list(source_ids)
+        elif source_filters:
+            seed_res = await query_ontology_object(
+                session,
+                namespace_id,
+                start_cls.name,
+                filters=source_filters,
+                fields=[src_id_field],
+                limit=20,
+                grant=grant,
+            )
+            if not seed_res.get("ok"):
+                return {**seed_res, "relation": matched_rel.name, "stage": "seed_lookup"}
+            seeds = [
+                r[src_id_field]
+                for r in seed_res.get("rows", [])
+                if isinstance(r, dict) and r.get(src_id_field) is not None
+            ]
+        else:
+            return {
+                "ok": False,
+                "error": "实例级关系遍历必须提供 `source_ids` 或 `source_filters`",
+            }
+        unique_seeds = list(dict.fromkeys(seeds))[:20]
+        if not unique_seeds:
+            return {
+                "ok": True,
+                "source_class": start_cls.name,
+                "relation": matched_rel.name,
+                "direction": effective_dir,
+                "target_class": target_cls.name,
+                "strategy": strategy,
+                "seed_count": 0,
+                "rows": [],
+                "row_count": 0,
+                "latency_ms": int((time.monotonic() - t0) * 1000),
+            }
+
+        connector = build_connector(
+            api_src.kind, decrypt_config(api_src.encrypted_config), api_src.scope_filter_json
+        )
+        method = str(active_spec.get("method") or "GET").upper()
+        path_tpl = str(active_spec["path"])
+        seed_param = str(active_spec.get("seed_param") or "seed")
+        items_path = str(active_spec.get("items_path") or "")
+        body_tpl = active_spec.get("body_template")
+        adj_rows: list[dict[str, Any]] = []
+        for s_val in unique_seeds:
+            resolved_path = path_tpl
+            req_params: dict[str, Any] = {seed_param: s_val, "seed": s_val}
+            for p_name in _PATH_PARAM_RE.findall(path_tpl):
+                if p_name in req_params:
+                    resolved_path = resolved_path.replace(
+                        f"{{{p_name}}}", quote(str(req_params.pop(p_name)), safe="")
+                    )
+            probe_action = "call_post_query" if method == "POST" else "call_get"
+            probe_payload: dict[str, Any] = {
+                "path": resolved_path,
+                "params": req_params,
+                "items_path": items_path,
+            }
+            if body_tpl is not None:
+                probe_payload["body_template"] = body_tpl
+            p_res = await asyncio.to_thread(connector.probe, probe_action, probe_payload)
+            if not p_res.ok:
+                if p_res.error_info:
+                    return {
+                        **p_res.error_info,
+                        "source_class": start_cls.name,
+                        "relation": matched_rel.name,
+                        "stage": "api_resolver_lookup",
+                    }
+                return {
+                    "ok": False,
+                    "source_class": start_cls.name,
+                    "relation": matched_rel.name,
+                    "error": p_res.summary,
+                    "stage": "api_resolver_lookup",
+                }
+            raw_items = p_res.data
+            if isinstance(raw_items, list):
+                adj_rows.extend(r for r in raw_items if isinstance(r, dict))
+            elif isinstance(raw_items, dict):
+                adj_rows.append(raw_items)
+
+        if active_spec.get("return_direct"):
+            from ontopulse.retrieval.filters import match_row_predicates, normalize_filters
+
+            if target_filters:
+                t_preds, t_err = normalize_filters(target_filters)
+                if t_err is not None:
+                    return {**t_err.to_dict(), "relation": matched_rel.name}
+                adj_rows = [r for r in adj_rows if match_row_predicates(r, t_preds)]
+            denied_cols = {p.name.lower() for p in target_cls.properties if p.is_pii}
+            if grant and grant.column_denylist:
+                denied_cols |= {c.lower() for c in grant.column_denylist}
+            cleaned = [
+                {
+                    k: v
+                    for k, v in r.items()
+                    if k.lower() not in denied_cols
+                    and (not target_fields or k in target_fields)
+                }
+                for r in clean_record(adj_rows[:limit], denied_cols)
+            ]
+            return {
+                "ok": True,
+                "source_class": start_cls.name,
+                "relation": matched_rel.name,
+                "direction": effective_dir,
+                "target_class": target_cls.name,
+                "strategy": strategy,
+                "seed_count": len(unique_seeds),
+                "rows": cleaned,
+                "row_count": len(cleaned),
+                "has_more": len(adj_rows) > limit,
+                "redacted_fields": sorted(denied_cols),
+                "latency_ms": int((time.monotonic() - t0) * 1000),
+            }
+
+        target_id_field = str(
+            active_spec.get("target_id_field") or target_cls.identifier_field or "id"
+        )
+        extract_key = str(active_spec.get("extract_field") or target_id_field)
+        bridged_ids = list(
+            dict.fromkeys(
+                r[extract_key] for r in adj_rows if isinstance(r, dict) and r.get(extract_key) is not None
+            )
+        )[:200]
+        if not bridged_ids:
+            return {
+                "ok": True,
+                "source_class": start_cls.name,
+                "relation": matched_rel.name,
+                "direction": effective_dir,
+                "target_class": target_cls.name,
+                "strategy": strategy,
+                "seed_count": len(unique_seeds),
+                "rows": [],
+                "row_count": 0,
+                "latency_ms": int((time.monotonic() - t0) * 1000),
+            }
+        tgt_filters = dict(target_filters or {})
+        tgt_filters[target_id_field] = bridged_ids[0] if len(bridged_ids) == 1 else bridged_ids
+        tgt_res = await query_ontology_object(
+            session,
+            namespace_id,
+            target_cls.name,
+            filters=tgt_filters,
+            fields=target_fields,
+            limit=limit,
+            grant=grant,
+        )
+        if not tgt_res.get("ok"):
+            return {
+                **tgt_res,
+                "source_class": start_cls.name,
+                "relation": matched_rel.name,
+                "direction": effective_dir,
+                "target_class": target_cls.name,
+                "stage": "target_lookup",
+            }
+        return {
+            "ok": True,
+            "source_class": start_cls.name,
+            "relation": matched_rel.name,
+            "direction": effective_dir,
+            "target_class": target_cls.name,
+            "strategy": strategy,
+            "seed_count": len(unique_seeds),
+            "bridge_count": len(bridged_ids),
+            "rows": tgt_res.get("rows", []),
+            "row_count": tgt_res.get("row_count", 0),
+            "has_more": bool(tgt_res.get("has_more")),
+            "redacted_fields": tgt_res.get("redacted_fields", []),
+            "latency_ms": int((time.monotonic() - t0) * 1000),
+        }
+
     return {"ok": False, "error": f"不支持的关系解析策略：{strategy}"}
 
 
@@ -1304,6 +1586,7 @@ def target_match_synonym(cls: OntologyClass, target_low: str) -> bool:
     return bool(
         (cls.display_name and cls.display_name.lower() == target_low)
         or target_low in [s.lower() for s in (cls.synonyms or [])]
+        or target_low in [a.lower() for a in (cls.aliases or [])]
     )
 
 

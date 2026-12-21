@@ -963,3 +963,37 @@ async def grade_trace_endpoint(
         retrieved_entities=retrieved_entities,
         rubric=body.rubric,
     )
+
+
+@router.get("/semantic-review")
+async def get_semantic_review(
+    slug: str,
+    session: AsyncSession = Depends(get_db_session),
+) -> dict[str, Any]:
+    """Run 6-rule semantic readability & consistency audit across published classes, relations, and views."""
+    from ontopulse.curation.semantic_review import run_semantic_review
+
+    ns = await get_namespace_or_404(session, slug)
+    return await run_semantic_review(session, ns.id)
+
+
+class HealthCheckRequest(BaseModel):
+    probe_interval_hours: int = Field(default=0, ge=0, le=168)
+
+
+@router.post("/governance/health-check")
+async def trigger_governance_health_check(
+    slug: str,
+    body: HealthCheckRequest | None = None,
+    session: AsyncSession = Depends(get_db_session),
+) -> dict[str, Any]:
+    """Run the retirement cascade + remote capability probe health lane immediately for this workspace."""
+    from ontopulse.worker.scheduler import run_health_and_retirement_lane
+
+    ns = await get_namespace_or_404(session, slug)
+    return await run_health_and_retirement_lane(
+        session,
+        namespace_id=ns.id,
+        probe_interval_hours=body.probe_interval_hours if body else 0,
+    )
+

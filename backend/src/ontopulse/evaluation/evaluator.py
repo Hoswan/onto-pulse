@@ -363,6 +363,27 @@ async def run_evaluation_suite(
             ).all()
         )
 
+    from datetime import UTC, datetime
+
+    retired_cls_names = {
+        c.lower()
+        for c in (
+            await session.scalars(
+                select(OntologyClass.name).where(
+                    OntologyClass.namespace_id == namespace_id,
+                    OntologyClass.retire_at.is_not(None),
+                    OntologyClass.retire_at <= datetime.now(UTC),
+                )
+            )
+        ).all()
+    }
+    if retired_cls_names:
+        scenarios = [
+            s
+            for s in scenarios
+            if not any(s.name.lower() == f"class_{rn}_sql" for rn in retired_cls_names)
+        ]
+
     from ontopulse.core.security import sha256_json
 
     suite_hash = sha256_json(

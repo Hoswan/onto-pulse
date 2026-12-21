@@ -180,11 +180,27 @@ def compile_sql_predicates(predicates: list[FilterPredicate]) -> list[str]:
             else:
                 clauses.append(f"{col} IN ({', '.join(_sql_lit(v) for v in vals)})")
         elif p.op == "contains":
-            escaped = str(p.value).replace("'", "''").replace("%", "\\%").replace("_", "\\_")
-            clauses.append(f"LOWER(CAST({col} AS VARCHAR)) LIKE LOWER('%{escaped}%')")
+            escaped = (
+                str(p.value)
+                .replace("\\", "\\\\")
+                .replace("'", "''")
+                .replace("%", "\\%")
+                .replace("_", "\\_")
+            )
+            clauses.append(
+                f"LOWER(CAST({col} AS VARCHAR)) LIKE LOWER('%{escaped}%') ESCAPE '\\'"
+            )
         elif p.op == "starts_with":
-            escaped = str(p.value).replace("'", "''").replace("%", "\\%").replace("_", "\\_")
-            clauses.append(f"LOWER(CAST({col} AS VARCHAR)) LIKE LOWER('{escaped}%')")
+            escaped = (
+                str(p.value)
+                .replace("\\", "\\\\")
+                .replace("'", "''")
+                .replace("%", "\\%")
+                .replace("_", "\\_")
+            )
+            clauses.append(
+                f"LOWER(CAST({col} AS VARCHAR)) LIKE LOWER('{escaped}%') ESCAPE '\\'"
+            )
         elif p.op == "like":
             escaped = str(p.value).replace("'", "''")
             clauses.append(f"CAST({col} AS VARCHAR) LIKE '{escaped}'")

@@ -165,6 +165,7 @@ async def worker_loop() -> None:
         scheduler_tick_seconds=SCHEDULER_TICK_SECONDS,
     )
     last_schedule_check = 0.0
+    last_health_lane = 0.0
     try:
         while not stop_event.is_set():
             wake.clear()
@@ -178,6 +179,17 @@ async def worker_loop() -> None:
                 except Exception as exc:
                     logger.error("auto_sync_scheduler_tick_failed", error=str(exc))
                 last_schedule_check = now_mono
+
+            if now_mono - last_health_lane >= 300.0:
+                try:
+                    from ontopulse.worker.scheduler import run_health_and_retirement_lane
+
+                    async with get_session_factory()() as lane_session:
+                        await run_health_and_retirement_lane(lane_session)
+                        await lane_session.commit()
+                except Exception as exc:
+                    logger.error("health_retirement_lane_failed", error=str(exc))
+                last_health_lane = now_mono
 
             completed = await asyncio.gather(
                 resume_one(),

@@ -136,9 +136,14 @@ async def search_ontology(
     namespace_id: uuid.UUID,
     query: str,
     domain_tag: str | None = None,
+    view_slug: str | None = None,
     limit: int = 10,
 ) -> dict[str, Any]:
-    """Hybrid search (lexical CamelCase/CJK bigrams + pgvector cosine when configured) over PUBLISHED classes."""
+    """Hybrid search (lexical CamelCase/CJK bigrams + pgvector cosine when configured) over active PUBLISHED classes."""
+    from datetime import UTC, datetime
+
+    from ontopulse.models.orm import OntologyView
+
     q_tokens = _tokenize(query)
     q_specific = q_tokens - _GENERIC_QUERY_STOPWORDS
     q_low = query.lower().strip()
@@ -151,6 +156,17 @@ async def search_ontology(
             if vecs:
                 query_vec = vecs[0]
 
+    view_classes: list[str] | None = None
+    if view_slug:
+        view = await session.scalar(
+            select(OntologyView).where(
+                OntologyView.namespace_id == namespace_id,
+                OntologyView.slug == view_slug,
+            )
+        )
+        if view is not None and view.class_names:
+            view_classes = list(view.class_names)
+
     stmt = (
         select(OntologyClass)
         .where(
@@ -161,11 +177,18 @@ async def search_ontology(
     )
     if domain_tag:
         stmt = stmt.where(OntologyClass.domain_tag == domain_tag)
+    if view_classes is not None:
+        stmt = stmt.where(OntologyClass.name.in_(view_classes))
     classes = list((await session.scalars(stmt)).all())
 
+    now = datetime.now(UTC)
     scored: list[tuple[float, OntologyClass]] = []
     for cls in classes:
-        identity_text = " ".join([cls.name, cls.display_name, *(cls.synonyms or [])])
+        if cls.retire_at and cls.retire_at <= now:
+            continue
+        identity_text = " ".join(
+            [cls.name, cls.display_name, *(cls.synonyms or []), *(cls.aliases or [])]
+        )
         body_text = " ".join(
             [cls.description, cls.domain_tag, " ".join(p.name for p in cls.properties)]
         )

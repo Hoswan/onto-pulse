@@ -1,0 +1,191 @@
+"""Lightweight 6-rule semantic quality reviewer for Ontologies, Relations & Views.
+
+Designed to prevent LLM consumer confusion without blocking agile iteration:
+  1. naming_clarity         - Avoid raw technical prefixes/noise names (tmp_, bak_, tbl_, t_*)
+  2. description_quality    - Published classes should carry non-trivial business definitions
+  3. observation_contract   - `observation` classes must declare `required_inputs` or `required_input_groups`
+  4. identifier_hygiene     - `entity` classes should declare a stable `identifier_field` (or clear PK property)
+  5. relation_executability - Published relations must declare `resolution_spec_json` or parseable `join_hint`
+  6. view_consistency       - OntologyViews must not be empty or reference missing/retired classes
+"""
+
+from __future__ import annotations
+
+import re
+import uuid
+from datetime import UTC, datetime
+from typing import Any
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
+
+from ontopulse.models.enums import LifecycleStatus
+from ontopulse.models.orm import OntologyClass, OntologyRelation, OntologyView
+
+_TECH_NOISE_RE = re.compile(r"^(?:tmp|temp|bak|backup|stg|staging|t_|tb_|tbl_|ods_|dwd_)", re.IGNORECASE)
+_JOIN_PAIR_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\s*=\s*[A-Za-z_][A-Za-z0-9_]*")
+
+
+async def run_semantic_review(
+    session: AsyncSession,
+    namespace_id: uuid.UUID,
+    *,
+    ontology_id: uuid.UUID | None = None,
+) -> dict[str, Any]:
+    """Run all 6 lightweight semantic readability checks over published classes, relations, and views."""
+    now = datetime.now(UTC)
+    cls_stmt = (
+        select(OntologyClass)
+        .where(
+            OntologyClass.namespace_id == namespace_id,
+            OntologyClass.status == LifecycleStatus.PUBLISHED,
+        )
+        .options(selectinload(OntologyClass.properties))
+    )
+    rel_stmt = select(OntologyRelation).where(
+        OntologyRelation.namespace_id == namespace_id,
+        OntologyRelation.status == LifecycleStatus.PUBLISHED,
+    )
+    if ontology_id is not None:
+        cls_stmt = cls_stmt.where(OntologyClass.ontology_id == ontology_id)
+        rel_stmt = rel_stmt.where(OntologyRelation.ontology_id == ontology_id)
+
+    classes = list((await session.scalars(cls_stmt)).all())
+    relations = list((await session.scalars(rel_stmt)).all())
+    views = list(
+        (
+            await session.scalars(
+                select(OntologyView).where(OntologyView.namespace_id == namespace_id)
+            )
+        ).all()
+    )
+
+    active_classes = [c for c in classes if not (c.retire_at and c.retire_at <= now)]
+    active_class_names = {c.name for c in active_classes}
+    active_class_ids = {c.id: c for c in active_classes}
+    findings: list[dict[str, Any]] = []
+
+    for c in active_classes:
+        # Rule 1: Naming clarity
+        if _TECH_NOISE_RE.match(c.name):
+            findings.append(
+                {
+                    "rule": "naming_clarity",
+                    "severity": "warning",
+                    "target_kind": "class",
+                    "target": c.name,
+                    "message": f"对象名 `{c.name}` 含有物理表/临时前缀，建议重命名为清晰业务概念并保留 aliases。",
+                }
+            )
+        # Rule 2: Description quality
+        if len((c.description or "").strip()) < 6:
+            findings.append(
+                {
+                    "rule": "description_quality",
+                    "severity": "warning",
+                    "target_kind": "class",
+                    "target": c.name,
+                    "message": f"对象 `{c.name}` 缺少有信息量的业务定义描述，Agent 检索易产生歧义。",
+                }
+            )
+        # Rule 3: Observation contract completeness
+        if (c.entity_kind or "entity") == "observation":
+            qc = dict(c.query_contract_json or {})
+            if not qc.get("required_inputs") and not qc.get("required_input_groups"):
+                findings.append(
+                    {
+                        "rule": "observation_contract",
+                        "severity": "error",
+                        "target_kind": "class",
+                        "target": c.name,
+                        "message": f"动态观测对象 `{c.name}` 未声明 `query_contract_json` 必填输入或输入组，线上易触发无界查询或 400 报错。",
+                    }
+                )
+        # Rule 4: Entity identifier hygiene
+        elif not c.identifier_field:
+            prop_names = {p.name.lower() for p in c.properties}
+            if not any(n == "id" or n.endswith("_id") for n in prop_names):
+                findings.append(
+                    {
+                        "rule": "identifier_hygiene",
+                        "severity": "warning",
+                        "target_kind": "class",
+                        "target": c.name,
+                        "message": f"实体对象 `{c.name}` 未声明 `identifier_field` 且属性中无明确主键，建议补充以支撑实例级图遍历。",
+                    }
+                )
+
+    # Rule 5: Relation executability & retirement cascade check
+    for r in relations:
+        if r.retire_at and r.retire_at <= now:
+            continue
+        spec = dict(r.resolution_spec_json or {})
+        has_exec = bool(spec.get("strategy")) or bool(_JOIN_PAIR_RE.search(r.join_hint or ""))
+        if not has_exec:
+            findings.append(
+                {
+                    "rule": "relation_executability",
+                    "severity": "warning",
+                    "target_kind": "relation",
+                    "target": r.name,
+                    "message": f"关系 `{r.name}` 缺少 `resolution_spec_json` 或可解析 `join_hint`，无法参与 `query relation` 实例遍历。",
+                }
+            )
+        src_c = active_class_ids.get(r.source_class_id)
+        dst_c = active_class_ids.get(r.target_class_id)
+        if src_c is None or dst_c is None:
+            findings.append(
+                {
+                    "rule": "retirement_cascade",
+                    "severity": "error",
+                    "target_kind": "relation",
+                    "target": r.name,
+                    "message": f"关系 `{r.name}` 指向已退场或不存在的端点对象，请同步设置 `retire_at` 或更新端点。",
+                }
+            )
+
+    # Rule 6: View consistency
+    for v in views:
+        cnames = list(v.class_names or [])
+        if not cnames:
+            findings.append(
+                {
+                    "rule": "view_consistency",
+                    "severity": "warning",
+                    "target_kind": "view",
+                    "target": v.slug,
+                    "message": f"语义视图 `{v.slug}` 未包含任何业务对象。",
+                }
+            )
+            continue
+        missing = [n for n in cnames if n not in active_class_names]
+        if missing:
+            findings.append(
+                {
+                    "rule": "view_consistency",
+                    "severity": "error",
+                    "target_kind": "view",
+                    "target": v.slug,
+                    "message": f"语义视图 `{v.slug}` 引用了不存在或已退场的对象：{', '.join(missing)}。",
+                }
+            )
+
+    errors = [f for f in findings if f["severity"] == "error"]
+    warnings = [f for f in findings if f["severity"] == "warning"]
+    total_checked = len(active_classes) + len(relations) + len(views)
+    score = round(
+        max(0.0, 1.0 - (len(errors) * 0.2 + len(warnings) * 0.05) / max(1, total_checked)), 3
+    )
+    return {
+        "ok": len(errors) == 0,
+        "score": score,
+        "checked": {
+            "classes": len(active_classes),
+            "relations": len(relations),
+            "views": len(views),
+        },
+        "error_count": len(errors),
+        "warning_count": len(warnings),
+        "findings": findings,
+    }

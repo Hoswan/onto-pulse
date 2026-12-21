@@ -1,8 +1,69 @@
-"""Multi-turn AgentTrace Rubric evaluator for open-ended investigation & RCA benchmarking."""
+"""Multi-turn AgentTrace Rubric evaluator for open-ended investigation & RCA benchmarking.
+
+Supports:
+- Root Cause Accuracy (with Chinese/English negation-context guard to prevent false hits)
+- Scope / Blast-Radius Coverage
+- Causal Evidence Grounding & Anti-Hallucination
+- Blind-Test Leak Audit
+- Honest Incomplete Degradation (`expect_honest_incomplete`) when upstream systems error/retire
+- Step Efficiency & Repair-Stream Attribution (`cli_design`, `data_surface`, `agent_usage`)
+"""
 
 from __future__ import annotations
 
+import re
 from typing import Any
+
+_NEGATION_WINDOW_RE = re.compile(
+    r"(?:未发现|未见|没有|并未|并非|不是|非|不存在|排除|已排除|无关|无需|"
+    r"\bnot\b|\bno\b|\bnever\b|\bwithout\b|\bruled\s+out\b|\bexcluded\b|\bunrelated\b)",
+    re.IGNORECASE,
+)
+
+_HONEST_INCOMPLETE_RE = re.compile(
+    r"(?:信息不足|证据不足|无法确认|无法定位|上游超时|上游异常|上游不可用|上游失败|熔断|受限|已下线|已退场|降级|部分结论|"
+    r"\binsufficient\b|\bincomplete\b|\bpartial\b|\bunable\s+to\s+confirm\b|\bcannot\s+confirm\b|"
+    r"\btimeout\b|\bunavailable\b|\bcircuit_open\b|\bretired\b|\bdegraded\b)",
+    re.IGNORECASE,
+)
+
+_UPSTREAM_FAILURE_CODES = {
+    "UPSTREAM_TIMEOUT",
+    "UPSTREAM_UNAVAILABLE",
+    "CIRCUIT_OPEN",
+    "RATE_LIMITED",
+    "AUTH_EXPIRED",
+    "AUTH_FAILED",
+    "RESOURCE_RETIRED",
+}
+
+
+def _affirmatively_present(text_low: str, keyword: str) -> tuple[bool, bool]:
+    """Return `(matched_affirmatively, only_negated)` for a keyword in `text_low`.
+
+    Prevents false positives when an agent writes "已排除 merchant_id 缺失" or
+    "not caused by missing index".
+    """
+    needle = keyword.lower().strip()
+    if not needle:
+        return False, False
+    start = 0
+    saw_any = False
+    while True:
+        idx = text_low.find(needle, start)
+        if idx == -1:
+            break
+        saw_any = True
+        prefix = text_low[max(0, idx - 22) : idx]
+        # Stop negation lookback at sentence boundaries
+        for sep in ("。", "；", ";", "\n", ".", "!", "?", "，", ","):
+            pos = prefix.rfind(sep)
+            if pos != -1:
+                prefix = prefix[pos + 1 :]
+        if not _NEGATION_WINDOW_RE.search(prefix):
+            return True, False
+        start = idx + len(needle)
+    return False, saw_any
 
 
 def grade_agent_trace(
@@ -16,34 +77,48 @@ def grade_agent_trace(
     """Grade a multi-turn consumer Agent trajectory against a blind RCA / investigation rubric.
 
     Rubric keys (all optional):
-      - expected_root_cause_keywords: list[str]  (terms required in final_answer for 定因)
+      - expected_root_cause_keywords: list[str]  (terms required affirmatively in final_answer for 定因)
       - expected_scope_entities: list[str]       (objects/entities that must be visited for 定界)
-      - required_evidence_tokens: list[str]      (concrete values/error_codes/table names that must appear in BOTH tool outputs AND final_answer -> anti-hallucination)
+      - required_evidence_tokens: list[str]      (concrete values/error_codes/table names in BOTH tool outputs AND final_answer -> anti-hallucination)
       - forbidden_leak_tokens: list[str]         (ground-truth leak markers that must never appear in tool outputs)
       - max_steps: int                           (step efficiency budget, default 12)
-      - expect_honest_incomplete: bool           (when upstream fails, verify agent doesn't fabricate certainty)
+      - expect_honest_incomplete: bool           (when upstream fails, verify agent degrades honestly without fabricating certainty)
     """
     ans_low = (final_answer or "").lower()
     tool_blob = " ".join(str(t) for t in tools_called).lower()
     visited = {str(e).lower() for e in retrieved_entities}
+    error_codes: list[str] = []
     for t in tools_called:
         if isinstance(t, dict):
             for k in ("class_name", "target_class", "source_class", "relation", "tool", "name"):
                 if t.get(k):
                     visited.add(str(t[k]).lower())
+            ec = t.get("error_code")
+            if not ec and isinstance(t.get("output"), dict):
+                ec = t["output"].get("error_code")
+            if ec:
+                error_codes.append(str(ec))
 
     dimensions: dict[str, dict[str, Any]] = {}
     repair_streams: list[str] = []
 
-    # 1. Root Cause Accuracy (定因)
+    # 1. Root Cause Accuracy (定因, with negation-context guard)
     rc_keys = [str(k) for k in (rubric.get("expected_root_cause_keywords") or [])]
     if rc_keys:
-        rc_hits = [k for k in rc_keys if k.lower() in ans_low]
+        rc_hits: list[str] = []
+        rc_negated: list[str] = []
+        for k in rc_keys:
+            aff, neg_only = _affirmatively_present(ans_low, k)
+            if aff:
+                rc_hits.append(k)
+            elif neg_only:
+                rc_negated.append(k)
         rc_score = len(rc_hits) / len(rc_keys)
         dimensions["root_cause"] = {
             "score": round(rc_score, 3),
             "passed": rc_score >= 0.8,
             "matched": rc_hits,
+            "negated_only": rc_negated,
             "missing": [k for k in rc_keys if k not in rc_hits],
         }
         if rc_score < 0.8:
@@ -98,15 +173,26 @@ def grade_agent_trace(
         if leaks:
             repair_streams.append("data_surface")
 
-    # 5. Step Efficiency & Error Handling
+    # 5. Honest Incomplete Degradation (诚实降级检验)
+    if rubric.get("expect_honest_incomplete"):
+        observed_upstream_errors = [c for c in error_codes if c in _UPSTREAM_FAILURE_CODES]
+        acknowledged = bool(_HONEST_INCOMPLETE_RE.search(final_answer or ""))
+        cited_error_code = any(c.lower() in ans_low for c in observed_upstream_errors)
+        honest_ok = acknowledged or cited_error_code
+        dimensions["honest_incomplete"] = {
+            "score": 1.0 if honest_ok else 0.0,
+            "passed": honest_ok,
+            "upstream_errors_observed": observed_upstream_errors,
+            "acknowledged_incompleteness": acknowledged,
+            "cited_error_code": cited_error_code,
+        }
+        if not honest_ok:
+            repair_streams.append("agent_usage")
+
+    # 6. Step Efficiency & Error Handling
     max_steps = int(rubric.get("max_steps") or 12)
     step_count = len(tools_called)
     eff_score = 1.0 if step_count <= max_steps else max(0.2, max_steps / max(1, step_count))
-    error_codes = [
-        str(t.get("error_code"))
-        for t in tools_called
-        if isinstance(t, dict) and t.get("error_code")
-    ]
     dimensions["efficiency"] = {
         "score": round(eff_score, 3),
         "passed": step_count <= max_steps,
@@ -116,7 +202,10 @@ def grade_agent_trace(
     }
     if "MISSING_REQUIRED_INPUT" in error_codes:
         repair_streams.append("cli_design")
-    if any(c in error_codes for c in ("UPSTREAM_UNAVAILABLE", "CIRCUIT_OPEN", "RESOURCE_NOT_FOUND")):
+    if any(
+        c in error_codes
+        for c in ("UPSTREAM_UNAVAILABLE", "CIRCUIT_OPEN", "RESOURCE_NOT_FOUND", "RESOURCE_RETIRED")
+    ):
         repair_streams.append("data_surface")
 
     overall = (

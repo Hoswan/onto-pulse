@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import UTC, datetime
+from typing import Any
 
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -232,3 +233,133 @@ async def maybe_trigger_auto_drift_mining(
         changeset_id=str(cs.id),
     )
     return cs
+
+
+async def run_health_and_retirement_lane(
+    session: AsyncSession,
+    *,
+    namespace_id: uuid.UUID | None = None,
+    probe_interval_hours: int = 6,
+    now: datetime | None = None,
+) -> dict[str, Any]:
+    """Periodic Autopilot Lane: check retired resources (mark dependent recipes stale) and run due Capability Probes."""
+    from datetime import timedelta
+
+    from ontopulse.connectors.probe import probe_source_capabilities
+    from ontopulse.models.enums import DataSourceKind, LifecycleStatus, RecipeTrustStatus
+    from ontopulse.models.orm import (
+        ExecutionRecipe,
+        OntologyClass,
+        OntologyRelation,
+    )
+
+    current_time = now or datetime.now(UTC)
+
+    # 1. Retirement Lane: find expired classes & relations, stale any dependent verified recipes
+    cls_stmt = select(OntologyClass).where(
+        OntologyClass.status == LifecycleStatus.PUBLISHED,
+        OntologyClass.retire_at.is_not(None),
+        OntologyClass.retire_at <= current_time,
+    )
+    rel_stmt = select(OntologyRelation).where(
+        OntologyRelation.status == LifecycleStatus.PUBLISHED,
+        OntologyRelation.retire_at.is_not(None),
+        OntologyRelation.retire_at <= current_time,
+    )
+    if namespace_id is not None:
+        cls_stmt = cls_stmt.where(OntologyClass.namespace_id == namespace_id)
+        rel_stmt = rel_stmt.where(OntologyRelation.namespace_id == namespace_id)
+
+    retired_classes = list((await session.scalars(cls_stmt)).all())
+    retired_relations = list((await session.scalars(rel_stmt)).all())
+    retired_class_names_by_ns: dict[uuid.UUID, set[str]] = {}
+    for c in retired_classes:
+        retired_class_names_by_ns.setdefault(c.namespace_id, set()).add(c.name)
+
+    staled_recipes: list[str] = []
+    for ns_id, retired_names in retired_class_names_by_ns.items():
+        recipes = list(
+            (
+                await session.scalars(
+                    select(ExecutionRecipe).where(
+                        ExecutionRecipe.namespace_id == ns_id,
+                        ExecutionRecipe.trust_status == RecipeTrustStatus.VERIFIED,
+                    )
+                )
+            ).all()
+        )
+        for rec in recipes:
+            used_classes = {
+                str(s.get("class_name"))
+                for s in (rec.steps_json or [])
+                if isinstance(s, dict) and s.get("class_name")
+            }
+            if used_classes & retired_names:
+                rec.trust_status = RecipeTrustStatus.STALE
+                staled_recipes.append(rec.name)
+
+    # 2. Capability Probe Lane: auto-probe active REST/MCP sources not probed within `probe_interval_hours`
+    src_stmt = select(DataSource).where(
+        DataSource.kind.in_([DataSourceKind.REST_API, DataSourceKind.MCP_SERVER])
+    )
+    if namespace_id is not None:
+        src_stmt = src_stmt.where(DataSource.namespace_id == namespace_id)
+    remote_sources = list((await session.scalars(src_stmt)).all())
+
+    cutoff = current_time - timedelta(hours=max(0, probe_interval_hours))
+    probed_sources: list[dict[str, Any]] = []
+    for src in remote_sources:
+        # Check whether any class grounded to this source needs probing
+        cls_rows = list(
+            (
+                await session.scalars(
+                    select(OntologyClass).where(
+                        OntologyClass.namespace_id == src.namespace_id,
+                        OntologyClass.status == LifecycleStatus.PUBLISHED,
+                    )
+                )
+            ).all()
+        )
+        needs_probe = probe_interval_hours == 0
+        if not needs_probe:
+            for c in cls_rows:
+                if c.retire_at and c.retire_at <= current_time:
+                    continue
+                cap = (c.query_contract_json or {}).get("capabilities") or {}
+                probed_at_raw = cap.get("probed_at")
+                if not probed_at_raw:
+                    needs_probe = True
+                    break
+                try:
+                    pt = datetime.fromisoformat(str(probed_at_raw).replace("Z", "+00:00"))
+                    if pt <= cutoff:
+                        needs_probe = True
+                        break
+                except ValueError:
+                    needs_probe = True
+                    break
+        if needs_probe:
+            res = await probe_source_capabilities(session, src.namespace_id, src.id)
+            if res.get("classes_probed", 0) > 0:
+                probed_sources.append(
+                    {
+                        "source_id": str(src.id),
+                        "source_name": src.name,
+                        "classes_probed": res["classes_probed"],
+                        "healthy_count": res.get("healthy_count", 0),
+                    }
+                )
+
+    await session.flush()
+    summary = {
+        "ok": True,
+        "checked_at": current_time.isoformat(),
+        "retired_classes": [c.name for c in retired_classes],
+        "retired_relations": [r.name for r in retired_relations],
+        "staled_recipes": staled_recipes,
+        "probed_sources": probed_sources,
+    }
+    if retired_classes or staled_recipes or probed_sources:
+        logger.info("health_and_retirement_lane_completed", **summary)
+    return summary
+

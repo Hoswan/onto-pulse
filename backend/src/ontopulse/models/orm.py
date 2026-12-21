@@ -311,6 +311,10 @@ class OntologyClass(Base):
         JSONB, default=dict, server_default="{}", nullable=False
     )
     synonyms: Mapped[list[str]] = mapped_column(JSONB, default=list, nullable=False)
+    aliases: Mapped[list[str]] = mapped_column(
+        JSONB, default=list, server_default="[]", nullable=False
+    )
+    retire_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     # Server-derived trust boundary: true iff backed by at least one published R2RML table mapping
     is_mapped: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     human_pinned: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
@@ -391,11 +395,14 @@ class OntologyRelation(Base):
     inverse_name: Mapped[str | None] = mapped_column(String(128), nullable=True)
     description: Mapped[str] = mapped_column(Text, default="", nullable=False)
     join_hint: Mapped[str] = mapped_column(Text, default="", nullable=False)
-    # Executable edge resolution spec: {"strategy": "foreign_key", "source_field": ..., "target_field": ...}
-    # or {"strategy": "resolver", "bridge_class": ..., "source_key": ..., "target_key": ...}
+    # Executable edge resolution spec: {"strategy": "foreign_key"|"resolver"|"api_resolver", ...}
     resolution_spec_json: Mapped[dict[str, Any]] = mapped_column(
         JSONB, default=dict, server_default="{}", nullable=False
     )
+    aliases: Mapped[list[str]] = mapped_column(
+        JSONB, default=list, server_default="[]", nullable=False
+    )
+    retire_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     human_pinned: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     status: Mapped[str] = mapped_column(String(32), default=LifecycleStatus.DRAFT, nullable=False)
     created_at: Mapped[datetime] = mapped_column(
@@ -600,6 +607,9 @@ class Changeset(Base):
     origin: Mapped[str] = mapped_column(String(32), default=ChangesetOrigin.MINING, nullable=False)
     status: Mapped[str] = mapped_column(String(32), default=ChangesetStatus.DRAFT, nullable=False)
     summary_json: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict, nullable=False)
+    created_by: Mapped[str] = mapped_column(
+        String(160), default="", server_default="", nullable=False
+    )
     published_version: Mapped[int | None] = mapped_column(Integer, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False

@@ -36,6 +36,57 @@ from ontopulse.models.orm import (
 from ontopulse.retrieval.sql_firewall import validate_sql_firewall
 from ontopulse.w3c.codec import export_ontology_w3c, normalize_xsd_type
 
+SAFE_METADATA_KEYS = frozenset(
+    {"name", "display_name", "description", "synonyms", "aliases", "domain_tag"}
+)
+
+
+def _parse_retire_at(raw: Any) -> datetime | None:
+    if raw is None or raw == "":
+        return None
+    if isinstance(raw, datetime):
+        return raw if raw.tzinfo is not None else raw.replace(tzinfo=UTC)
+    try:
+        s = str(raw).strip()
+        if s.endswith("Z"):
+            s = s[:-1] + "+00:00"
+        dt = datetime.fromisoformat(s)
+        return dt if dt.tzinfo is not None else dt.replace(tzinfo=UTC)
+    except ValueError as exc:
+        raise HTTPException(422, f"retire_at 须为合法的 RFC3339 时间戳：{raw}") from exc
+
+
+def _is_safe_metadata_only(
+    actionable: list[ChangesetItem],
+    existing_classes: dict[str, OntologyClass],
+    existing_relations: dict[str, OntologyRelation],
+) -> bool:
+    """True iff every actionable mutation only touches safe metadata on existing published resources."""
+    if not actionable:
+        return False
+    for it in actionable:
+        if it.entity_kind == "conflict":
+            continue
+        p = dict(it.payload_json or {})
+        name = str(p.get("name") or "")
+        if it.entity_kind == "class":
+            if name not in existing_classes or existing_classes[name].status != LifecycleStatus.PUBLISHED:
+                return False
+            non_empty_keys = {k for k, v in p.items() if v not in (None, "", [], {})}
+            if not non_empty_keys.issubset(SAFE_METADATA_KEYS):
+                return False
+        elif it.entity_kind == "relation":
+            rel = existing_relations.get(name)
+            if rel is None or rel.status != LifecycleStatus.PUBLISHED:
+                return False
+            allowed = {"name", "description", "aliases", "source_class_name", "target_class_name"}
+            non_empty_keys = {k for k, v in p.items() if v not in (None, "", [], {})}
+            if not non_empty_keys.issubset(allowed):
+                return False
+        else:
+            return False
+    return True
+
 
 async def _apply_changeset(
     session: AsyncSession,
@@ -149,7 +200,7 @@ async def _apply_changeset(
             )
         )
 
-    # Load existing classes for upsert & relation wiring
+    # Load existing classes & relations for upsert, relation wiring & SAFE_METADATA_KEYS check
     existing_classes = list(
         (
             await session.scalars(
@@ -160,6 +211,15 @@ async def _apply_changeset(
         ).all()
     )
     class_by_name: dict[str, OntologyClass] = {c.name: c for c in existing_classes}
+    existing_relations = {
+        r.name: r
+        for r in (
+            await session.scalars(
+                select(OntologyRelation).where(OntologyRelation.ontology_id == onto.id)
+            )
+        ).all()
+    }
+    safe_metadata_only = _is_safe_metadata_only(actionable, class_by_name, existing_relations)
 
     classes_published = 0
     relations_published = 0
@@ -182,6 +242,9 @@ async def _apply_changeset(
             entity_kind = "entity"
         identifier_field = str(p["identifier_field"]).strip() if p.get("identifier_field") else None
         query_contract = dict(p.get("query_contract") or p.get("query_contract_json") or {})
+        aliases = [str(a).strip() for a in (p.get("aliases") or []) if str(a).strip()]
+        has_retire_key = "retire_at" in p
+        retire_at = _parse_retire_at(p.get("retire_at")) if has_retire_key else None
 
         if cls is None:
             cls = OntologyClass(
@@ -196,6 +259,8 @@ async def _apply_changeset(
                 identifier_field=identifier_field,
                 query_contract_json=query_contract,
                 synonyms=list(p.get("synonyms") or []),
+                aliases=aliases,
+                retire_at=retire_at,
                 is_mapped=False,
                 human_pinned=pinned,
                 status=LifecycleStatus.PUBLISHED,
@@ -218,6 +283,10 @@ async def _apply_changeset(
                 if query_contract:
                     cls.query_contract_json = {**(cls.query_contract_json or {}), **query_contract}
                 cls.synonyms = list(p.get("synonyms") or cls.synonyms)
+                if "aliases" in p:
+                    cls.aliases = aliases
+                if has_retire_key:
+                    cls.retire_at = retire_at
                 cls.human_pinned = cls.human_pinned or pinned
                 cls.status = LifecycleStatus.PUBLISHED
             existing_props = {pr.name: pr for pr in cls.properties}
@@ -330,6 +399,9 @@ async def _apply_changeset(
             if prior_rel and prior_rel.human_pinned and not pinned:
                 continue
             res_spec = dict(p.get("resolution_spec") or p.get("resolution_spec_json") or {})
+            rel_aliases = [str(a).strip() for a in (p.get("aliases") or []) if str(a).strip()]
+            rel_has_retire = "retire_at" in p
+            rel_retire_at = _parse_retire_at(p.get("retire_at")) if rel_has_retire else None
             rel = OntologyRelation(
                 namespace_id=cs.namespace_id,
                 ontology_id=onto.id,
@@ -341,6 +413,8 @@ async def _apply_changeset(
                 description=str(p.get("description") or ""),
                 join_hint=str(p.get("join_hint") or ""),
                 resolution_spec_json=res_spec,
+                aliases=rel_aliases,
+                retire_at=rel_retire_at,
                 human_pinned=pinned,
                 status=LifecycleStatus.PUBLISHED,
             )
@@ -357,6 +431,10 @@ async def _apply_changeset(
                     if field == "resolution_spec_json" and not res_spec:
                         continue
                     setattr(prior_rel, field, getattr(rel, field))
+                if "aliases" in p:
+                    prior_rel.aliases = rel_aliases
+                if rel_has_retire:
+                    prior_rel.retire_at = rel_retire_at
                 rel = prior_rel
             session.add(rel)
             await session.flush()
@@ -497,6 +575,29 @@ async def _apply_changeset(
             )
     # Bump Ontology version & mark Published
     onto.version = (onto.version + 1) if onto.status == LifecycleStatus.PUBLISHED else onto.version
+    # Retirement cascade check: relations must retire no later than their endpoints
+    pub_rels_check = list(
+        (
+            await session.scalars(
+                select(OntologyRelation).where(
+                    OntologyRelation.ontology_id == onto.id,
+                    OntologyRelation.status == LifecycleStatus.PUBLISHED,
+                )
+            )
+        ).all()
+    )
+    cls_by_id_check = {c.id: c for c in class_by_name.values()}
+    for r_chk in pub_rels_check:
+        for ep_id in (r_chk.source_class_id, r_chk.target_class_id):
+            ep_cls = cls_by_id_check.get(ep_id)
+            if ep_cls and ep_cls.retire_at is not None and (
+                r_chk.retire_at is None or r_chk.retire_at > ep_cls.retire_at
+            ):
+                raise HTTPException(
+                    422,
+                    f"级联退场校验失败：关系「{r_chk.name}」的退场时间不得晚于端点对象「{ep_cls.name}」({ep_cls.retire_at.isoformat()})",
+                )
+
     onto.status = LifecycleStatus.PUBLISHED
     cs.status = ChangesetStatus.PUBLISHED
     cs.published_version = onto.version
@@ -519,6 +620,7 @@ async def _apply_changeset(
         "rules_published": rules_published,
         "metrics_published": metrics_published,
         "groundings_published": groundings_published,
+        "safe_metadata_only": safe_metadata_only,
         "w3c_valid": w3c_report.validation.valid,
         "w3c_issues": [i.model_dump() for i in w3c_report.validation.issues],
     }
@@ -572,8 +674,10 @@ async def publish_changeset(
     preview: bool = False,
     digest: str | None = None,
 ) -> dict[str, Any]:
+    from ontopulse.core.auth import actor
     from ontopulse.core.config import get_settings
     from ontopulse.curation.revisions import snapshot
+    from ontopulse.curation.semantic_review import run_semantic_review
     from ontopulse.evaluation.evaluator import run_evaluation_suite
     from ontopulse.models.orm import EvalRun
 
@@ -582,6 +686,13 @@ async def publish_changeset(
     cs = await session.get(Changeset, changeset_id, with_for_update=True, populate_existing=True)
     if cs is None or cs.ontology_id is None:
         raise HTTPException(404, "提案或目标本体不存在")
+    if (
+        not preview
+        and cs.created_by
+        and cs.created_by not in ("local", "admin")
+        and actor.get() == cs.created_by
+    ):
+        raise HTTPException(403, "禁止自审：提案提交人与发布审批人不能为同一身份")
     nsid = cs.namespace_id
     onto = await session.get(Ontology, cs.ontology_id)
     if not onto or onto.namespace_id != nsid:
@@ -592,10 +703,30 @@ async def publish_changeset(
         report = await _apply_changeset(
             session, changeset_id, preview, auto_approve_p2, approve_all_pending
         )
-        after = await _metrics(session, onto)
-        run = await run_evaluation_suite(
-            session, nsid, changeset_id, auto_generate_if_empty=False, staged=True
+        safe_only = bool(report.get("safe_metadata_only"))
+        latest_pass = (
+            await session.scalar(
+                select(EvalRun)
+                .where(
+                    EvalRun.namespace_id == nsid,
+                    EvalRun.is_preview.is_(False),
+                    EvalRun.score >= 1.0,
+                )
+                .order_by(EvalRun.created_at.desc())
+                .limit(1)
+            )
+            if safe_only
+            else None
         )
+        inherited_pass = bool(safe_only and latest_pass is not None)
+        if inherited_pass and latest_pass is not None:
+            after = {}
+            run = latest_pass
+        else:
+            after = await _metrics(session, onto)
+            run = await run_evaluation_suite(
+                session, nsid, changeset_id, auto_generate_if_empty=False, staged=True
+            )
         import hashlib
         import json
 
@@ -646,9 +777,9 @@ async def publish_changeset(
             for r in run.results_json
             if any(a["type"] in checks for a in r["assertions"])
         ]
-        if get_settings().require_business_checks and not business:
+        if get_settings().require_business_checks and not business and not inherited_pass:
             failures.append("请添加至少一个精确业务样本")
-        elif get_settings().require_business_checks:
+        elif get_settings().require_business_checks and not inherited_pass:
             for kind, payload in (
                 await session.execute(
                     select(ChangesetItem.entity_kind, ChangesetItem.payload_json).where(
@@ -659,7 +790,12 @@ async def publish_changeset(
             ).all():
                 if kind in ("recipe", "metric") and payload.get("name") not in live | fixed:
                     failures.append(f"{payload.get('name')} 尚无对应业务检查")
+        if preview:
+            report["semantic_review"] = await run_semantic_review(
+                session, nsid, ontology_id=onto.id
+            )
         report.update(
+            inherited_pass=inherited_pass,
             business=business,
             before=before,
             after=after,
@@ -683,6 +819,7 @@ async def publish_changeset(
                     "baseline_run_id",
                 )
             }
+            values["changeset_id"] = changeset_id
             await checkpoint.rollback()
             trial = EvalRun(**values, is_preview=True)
             session.add(trial)
@@ -695,6 +832,7 @@ async def publish_changeset(
                 **cs.summary_json,
                 "checks": run.total_scenarios,
                 "passed": run.passed_scenarios,
+                "inherited_pass": inherited_pass,
             }
             await snapshot(session, onto, cs.title)
             await checkpoint.commit()

@@ -28,12 +28,12 @@ def record_object(name: str) -> None:
         names.append(name)
 
 
-READ = re.compile(r"GET (schema/views|schema/discover|schema/show/[^/]+)")
+READ = re.compile(r"GET (schema/views|schema/discover|schema/show/[^/]+|semantic-review)")
 CONSUME = re.compile(
     r"POST (retrieve/(search|traverse|ask|sql)|resolve|query/(object|relation)|mcp|traces)"
 )
 TASK = re.compile(
-    r"GET (ontologies|sources|sources/[a-f0-9-]+/assets|changesets|evaluations/scenarios)|POST (changesets/propose|evaluations/runs|evaluations/traces/grade|query/relation)"
+    r"GET (ontologies|sources|sources/[a-f0-9-]+/assets|changesets|evaluations/scenarios|semantic-review)|POST (changesets/propose|evaluations/runs|evaluations/traces/grade|query/relation)"
 )
 DAEMON = re.compile(
     r"GET runtimes|POST (runtimes/register|runtimes/[a-f0-9-]+/heartbeat|tasks/claim)"
@@ -250,7 +250,7 @@ class OptionalAdminTokenMiddleware(BaseHTTPMiddleware):
                     )
                 if profile.role == "steward":
                     allowed = allowed or re.fullmatch(
-                        r"GET (audit|action-history(/[a-f0-9-]+)?)|(POST|PATCH|DELETE) (changesets/[^/]+/.*|ontologies/[^/]+/versions/.*|evaluations/.*|action-requests/.*)",
+                        r"GET (audit|action-history(/[a-f0-9-]+)?)|(POST|PATCH|DELETE) (changesets/propose|changesets/[^/]+/.*|ontologies/[^/]+/versions/.*|evaluations/.*|action-requests/.*)",
                         route,
                     )
                 if request.query_params.get("include_groundings") is not None:

@@ -72,6 +72,7 @@ def _extract_grant_header(x_grant_key: str | None, authorization: str | None) ->
 class SearchRequest(BaseModel):
     query: str = ""
     domain_tag: str | None = None
+    view: str | None = None
     limit: int = Field(default=10, ge=1, le=50)
 
 
@@ -294,7 +295,14 @@ async def api_search_ontology(
     session: AsyncSession = Depends(get_db_session),
 ) -> dict[str, Any]:
     ns = await get_namespace_or_404(session, slug)
-    return await search_ontology(session, ns.id, body.query, body.domain_tag, body.limit)
+    return await search_ontology(
+        session,
+        ns.id,
+        body.query,
+        domain_tag=body.domain_tag,
+        view_slug=body.view,
+        limit=body.limit,
+    )
 
 
 class TraverseRequest(BaseModel):

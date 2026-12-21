@@ -1,4 +1,9 @@
-"""Automated Capability Probe: verify field x operator runtime support per DataSource."""
+"""Automated Capability Probe for published OntologyClasses & OntologyRelations.
+
+Probes multiple non-PII fields across representative operators (`eq`, `contains`, `in`, `gt`)
+AND verifies outgoing executable relations via `traverse_relation_instances`, persisting
+verified capabilities into `OntologyClass.query_contract_json["capabilities"]`.
+"""
 
 from __future__ import annotations
 
@@ -11,8 +16,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from ontopulse.models.enums import GroundingLinkType, GroundingTargetKind, LifecycleStatus
-from ontopulse.models.orm import GroundingLink, OntologyClass, PhysicalAsset
-from ontopulse.retrieval.resolver import query_ontology_object
+from ontopulse.models.orm import GroundingLink, OntologyClass, OntologyRelation, PhysicalAsset
+from ontopulse.retrieval.resolver import query_ontology_object, traverse_relation_instances
 
 
 def _resolve_sample_value(val: Any, now: datetime) -> Any:
@@ -25,6 +30,8 @@ def _resolve_sample_value(val: Any, now: datetime) -> Any:
         return (now - timedelta(minutes=int(s[5:-1]))).isoformat()
     if s.startswith("$now-") and s.endswith("h") and s[5:-1].isdigit():
         return (now - timedelta(hours=int(s[5:-1]))).isoformat()
+    if s.startswith("$now-") and s.endswith("d") and s[5:-1].isdigit():
+        return (now - timedelta(days=int(s[5:-1]))).isoformat()
     return val
 
 
@@ -34,8 +41,10 @@ async def probe_source_capabilities(
     data_source_id: uuid.UUID,
     *,
     class_name: str | None = None,
+    max_fields_per_class: int = 4,
+    probe_relations: bool = True,
 ) -> dict[str, Any]:
-    """Probe all published OntologyClasses bound to `data_source_id` and record live capability status."""
+    """Probe published OntologyClasses (multi-field x multi-operator) & outgoing relations bound to `data_source_id`."""
     now = datetime.now(UTC)
     asset_ids = list(
         (
@@ -103,8 +112,29 @@ async def probe_source_capabilities(
         target_low = class_name.strip().lower()
         classes = [c for c in classes if c.name.lower() == target_low]
 
+    # Preload published outgoing relations for relation capability probing
+    outgoing_rels_by_cls: dict[uuid.UUID, list[OntologyRelation]] = {}
+    if probe_relations and classes:
+        rels = list(
+            (
+                await session.scalars(
+                    select(OntologyRelation).where(
+                        OntologyRelation.namespace_id == namespace_id,
+                        OntologyRelation.status == LifecycleStatus.PUBLISHED,
+                        OntologyRelation.source_class_id.in_([c.id for c in classes]),
+                    )
+                )
+            ).all()
+        )
+        for r in rels:
+            if r.retire_at and r.retire_at <= now:
+                continue
+            outgoing_rels_by_cls.setdefault(r.source_class_id, []).append(r)
+
     results: list[dict[str, Any]] = []
     for cls in classes:
+        if cls.retire_at and cls.retire_at <= now:
+            continue
         contract = dict(cls.query_contract_json or {})
         raw_sample = dict(
             contract.get("probe_sample_filters") or contract.get("sample_params") or {}
@@ -113,10 +143,15 @@ async def probe_source_capabilities(
 
         # 1. Baseline read probe
         base_res = await query_ontology_object(
-            session, namespace_id, cls.name, filters=sample_filters, limit=3
+            session,
+            namespace_id,
+            cls.name,
+            filters=sample_filters,
+            limit=3,
         )
         op_status: dict[str, str] = {}
-        sample_row: dict[str, Any] = {}
+        rel_status: dict[str, str] = {}
+        sample_row: dict[str, Any] | None = None
         if base_res.get("ok"):
             op_status["baseline_read"] = "supported_native"
             rows = base_res.get("rows") or []
@@ -125,65 +160,131 @@ async def probe_source_capabilities(
         else:
             code = str(base_res.get("error_code") or "")
             op_status["baseline_read"] = (
-                "needs_sample_input" if code == "MISSING_REQUIRED_INPUT" else f"broken:{code or 'error'}"
+                "needs_sample_input"
+                if code == "MISSING_REQUIRED_INPUT"
+                else f"broken:{code or 'error'}"
             )
 
-        # 2. If baseline returned a sample row, probe `eq` and `contains` on a safe non-PII field
+        # 2. Multi-field x multi-operator probes on safe non-PII fields
         if sample_row:
             pii_set = {p.name.lower() for p in cls.properties if p.is_pii}
-            eq_field = next(
-                (
-                    k
-                    for k, v in sample_row.items()
-                    if k.lower() not in pii_set and isinstance(v, (str, int, float)) and str(v)
-                ),
-                None,
-            )
-            if eq_field:
+            candidate_fields = [
+                (k, v)
+                for k, v in sample_row.items()
+                if k.lower() not in pii_set
+                and isinstance(v, (str, int, float))
+                and not isinstance(v, bool)
+                and str(v).strip()
+            ][: max(1, max_fields_per_class)]
+
+            for fname, fval in candidate_fields:
+                # 2a. Equality (`eq`)
                 eq_res = await query_ontology_object(
                     session,
                     namespace_id,
                     cls.name,
-                    filters={**sample_filters, eq_field: sample_row[eq_field]},
+                    filters={**sample_filters, fname: fval},
                     limit=3,
                 )
-                op_status[f"{eq_field}:eq"] = (
-                    "supported_native" if eq_res.get("ok") else "broken"
-                )
-            str_field = next(
-                (
-                    k
-                    for k, v in sample_row.items()
-                    if k.lower() not in pii_set and isinstance(v, str) and len(v.strip()) >= 2
-                ),
-                None,
-            )
-            if str_field:
-                needle = sample_row[str_field].strip()[:4]
-                ct_res = await query_ontology_object(
-                    session,
-                    namespace_id,
-                    cls.name,
-                    filters={**sample_filters, f"{str_field}:contains": needle},
-                    limit=3,
-                )
-                if ct_res.get("ok"):
-                    is_post = f"{str_field}:contains" in (ct_res.get("post_filters") or [])
-                    op_status[f"{str_field}:contains"] = (
+                if eq_res.get("ok"):
+                    is_post = f"{fname}:eq" in (eq_res.get("post_filters") or [])
+                    op_status[f"{fname}:eq"] = (
                         "supported_post_filter" if is_post else "supported_native"
                     )
                 else:
-                    op_status[f"{str_field}:contains"] = "broken"
+                    op_status[f"{fname}:eq"] = "broken"
 
-        cap_record = {
+                # 2b. String `contains` + `in`
+                if isinstance(fval, str) and len(fval.strip()) >= 2:
+                    needle = fval.strip()[:4]
+                    ct_res = await query_ontology_object(
+                        session,
+                        namespace_id,
+                        cls.name,
+                        filters={**sample_filters, f"{fname}:contains": needle},
+                        limit=3,
+                    )
+                    if ct_res.get("ok"):
+                        is_post = f"{fname}:contains" in (ct_res.get("post_filters") or [])
+                        op_status[f"{fname}:contains"] = (
+                            "supported_post_filter" if is_post else "supported_native"
+                        )
+                    else:
+                        op_status[f"{fname}:contains"] = "broken"
+
+                    in_res = await query_ontology_object(
+                        session,
+                        namespace_id,
+                        cls.name,
+                        filters={**sample_filters, f"{fname}:in": [fval]},
+                        limit=3,
+                    )
+                    if in_res.get("ok"):
+                        is_post = f"{fname}:in" in (in_res.get("post_filters") or [])
+                        op_status[f"{fname}:in"] = (
+                            "supported_post_filter" if is_post else "supported_native"
+                        )
+                    else:
+                        op_status[f"{fname}:in"] = "broken"
+
+                # 2c. Numeric range (`gte`)
+                elif isinstance(fval, (int, float)):
+                    gte_res = await query_ontology_object(
+                        session,
+                        namespace_id,
+                        cls.name,
+                        filters={**sample_filters, f"{fname}:gte": fval},
+                        limit=3,
+                    )
+                    if gte_res.get("ok"):
+                        is_post = f"{fname}:gte" in (gte_res.get("post_filters") or [])
+                        op_status[f"{fname}:gte"] = (
+                            "supported_post_filter" if is_post else "supported_native"
+                        )
+                    else:
+                        op_status[f"{fname}:gte"] = "broken"
+
+            # 3. Probe outgoing executable OntologyRelations using the live sample seed
+            if probe_relations:
+                id_field = cls.identifier_field or next(iter(sample_row.keys()), None)
+                seed_val = sample_row.get(id_field) if id_field else None
+                for rel in outgoing_rels_by_cls.get(cls.id, []):
+                    spec = dict(rel.resolution_spec_json or {})
+                    src_f = spec.get("source_field") or spec.get("source_key") or id_field
+                    rel_seed = sample_row.get(str(src_f)) if src_f else seed_val
+                    if rel_seed is None:
+                        rel_status[rel.name] = "skipped_no_seed"
+                        continue
+                    r_res = await traverse_relation_instances(
+                        session,
+                        namespace_id,
+                        cls.name,
+                        rel.name,
+                        source_ids=[rel_seed],
+                        direction="outgoing",
+                        limit=2,
+                    )
+                    if r_res.get("ok"):
+                        rel_status[rel.name] = (
+                            "supported" if (r_res.get("row_count") or 0) > 0 else "supported_empty"
+                        )
+                    else:
+                        rel_status[rel.name] = f"broken:{r_res.get('error_code') or 'error'}"
+
+        cap_record: dict[str, Any] = {
             "probed_at": now.isoformat(),
             "status": "healthy"
             if base_res.get("ok")
-            else ("needs_sample" if op_status.get("baseline_read") == "needs_sample_input" else "degraded"),
+            else (
+                "needs_sample"
+                if op_status.get("baseline_read") == "needs_sample_input"
+                else "degraded"
+            ),
             "row_count_sampled": int(base_res.get("row_count") or 0),
             "latency_ms": int(base_res.get("latency_ms") or 0),
             "error_code": base_res.get("error_code"),
             "operators": op_status,
+            "relations": rel_status,
         }
         contract["capabilities"] = cap_record
         cls.query_contract_json = contract

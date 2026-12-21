@@ -502,6 +502,8 @@ async def submit_external_proposal(
         session.add(onto)
         await session.flush()
 
+    from ontopulse.core.auth import actor
+
     cs = Changeset(
         namespace_id=ns.id,
         ontology_id=onto.id,
@@ -509,6 +511,7 @@ async def submit_external_proposal(
         title=body.title,
         origin=ChangesetOrigin.EXTERNAL_AGENT,
         status=ChangesetStatus.IN_REVIEW,
+        created_by=actor.get(),
         summary_json={
             **await basis(session, onto),
             "agent_name": body.agent_name,

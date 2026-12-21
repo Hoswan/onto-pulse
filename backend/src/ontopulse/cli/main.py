@@ -264,6 +264,9 @@ def build_parser() -> argparse.ArgumentParser:
         "grade-trace", help="Grade a multi-turn Agent investigation trace against a rubric JSON file"
     )
     p_egrade.add_argument("--file", required=True, help="Path to trace & rubric JSON file")
+    sub_eval.add_parser(
+        "semantic-review", help="Run 6-rule semantic readability & View consistency audit"
+    )
 
     # --- 8. Builder: experience ---
     p_exp = sub.add_parser(
@@ -748,6 +751,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd == "eval":
         if args.eval_cmd == "scenarios":
             res = api_request(prof, "GET", f"/namespaces/{ws}/evaluations/scenarios")
+        elif args.eval_cmd == "semantic-review":
+            res = api_request(prof, "GET", f"/namespaces/{ws}/semantic-review")
         elif args.eval_cmd == "grade-trace":
             raw = json.loads(Path(args.file).read_text(encoding="utf-8"))
             res = api_request(
