@@ -290,6 +290,26 @@ export function LivingGraphView({
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [hoveredNodeId, setHoveredNodeId] = useState<string | null>(null);
 
+  const pickDefaultOntologySlug = useCallback((data: LivingGraphResponse | null): string => {
+    if (!data || data.ontologies.length === 0) return "__all__";
+    const counts = new Map<string, number>();
+    for (const c of data.classes) {
+      if (c.ontology_slug) {
+        counts.set(c.ontology_slug, (counts.get(c.ontology_slug) ?? 0) + 1);
+      }
+    }
+    let bestSlug: string | null = null;
+    let bestCount = 0;
+    for (const o of data.ontologies) {
+      const cnt = counts.get(o.slug) ?? 0;
+      if (cnt > bestCount) {
+        bestCount = cnt;
+        bestSlug = o.slug;
+      }
+    }
+    return bestSlug ?? "__all__";
+  }, []);
+
   const loadGraph = useCallback(async (signal?: AbortSignal) => {
     if (!namespaceSlug) return;
     setLoading(true);
@@ -297,10 +317,16 @@ export function LivingGraphView({
       const data = await api.getLivingGraph(namespaceSlug, signal);
       if (signal?.aborted) return;
       setGraph(data);
-      const defaultOnto = data.ontologies[0]?.slug ?? "__all__";
+      const defaultOnto = pickDefaultOntologySlug(data);
       setOntologyScope((prev) => {
         if (prev === "__all__") return prev;
-        if (prev !== "__default__" && data.ontologies.some((o) => o.slug === prev)) return prev;
+        if (
+          prev !== "__default__" &&
+          data.ontologies.some((o) => o.slug === prev) &&
+          (data.classes.length === 0 || data.classes.some((c) => c.ontology_slug === prev))
+        ) {
+          return prev;
+        }
         return defaultOnto;
       });
       setSelectedNodeId((prev) => {
@@ -317,11 +343,12 @@ export function LivingGraphView({
     } finally {
       if (!signal?.aborted) setLoading(false);
     }
-  }, [namespaceSlug, onBanner]);
+  }, [namespaceSlug, onBanner, pickDefaultOntologySlug]);
 
   useEffect(() => {
     const controller = new AbortController();
     setOntologyScope("__default__");
+    setMeasured(new Map());
     void loadGraph(controller.signal);
     return () => controller.abort();
   }, [loadGraph]);
@@ -343,7 +370,7 @@ export function LivingGraphView({
   };
 
   const activeScopeSlug =
-    ontologyScope === "__default__" ? (graph?.ontologies[0]?.slug ?? "__all__") : ontologyScope;
+    ontologyScope === "__default__" ? pickDefaultOntologySlug(graph) : ontologyScope;
 
   const { nodes, edges, layoutKey } = useMemo(() => {
     if (!graph) return { nodes: [] as Node[], edges: [] as Edge[], layoutKey: "empty" };

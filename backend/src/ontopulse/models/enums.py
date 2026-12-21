@@ -70,6 +70,35 @@ class RelationCardinality(StrEnum):
     MANY_TO_MANY = "N:M"
 
 
+_CARDINALITY_ALIASES: dict[str, RelationCardinality] = {
+    "1:1": RelationCardinality.ONE_TO_ONE,
+    "one_to_one": RelationCardinality.ONE_TO_ONE,
+    "one-to-one": RelationCardinality.ONE_TO_ONE,
+    "1:n": RelationCardinality.ONE_TO_MANY,
+    "1:m": RelationCardinality.ONE_TO_MANY,
+    "one_to_many": RelationCardinality.ONE_TO_MANY,
+    "one-to-many": RelationCardinality.ONE_TO_MANY,
+    "n:1": RelationCardinality.MANY_TO_ONE,
+    "m:1": RelationCardinality.MANY_TO_ONE,
+    "many_to_one": RelationCardinality.MANY_TO_ONE,
+    "many-to-one": RelationCardinality.MANY_TO_ONE,
+    "n:m": RelationCardinality.MANY_TO_MANY,
+    "m:n": RelationCardinality.MANY_TO_MANY,
+    "many_to_many": RelationCardinality.MANY_TO_MANY,
+    "many-to-many": RelationCardinality.MANY_TO_MANY,
+}
+
+
+def normalize_cardinality(
+    raw: object, default: RelationCardinality = RelationCardinality.MANY_TO_ONE
+) -> RelationCardinality:
+    """Normalize relation cardinality strings (e.g. 'M:N' -> 'N:M') to canonical RelationCardinality."""
+    if isinstance(raw, RelationCardinality):
+        return raw
+    key = str(raw or "").strip().lower()
+    return _CARDINALITY_ALIASES.get(key, default)
+
+
 class RuleType(StrEnum):
     CONSTRAINT = "constraint"
     STATE_TRANSITION = "state_transition"

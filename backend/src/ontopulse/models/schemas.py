@@ -4,7 +4,7 @@ import uuid
 from datetime import datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from ontopulse.models.enums import (
     AssetKind,
@@ -19,6 +19,7 @@ from ontopulse.models.enums import (
     RelationCardinality,
     SyncStatus,
     TriageBucket,
+    normalize_cardinality,
 )
 
 # ---------------------------------------------------------------------------
@@ -219,6 +220,11 @@ class OntologyRelationRead(BaseModel):
     join_hint: str
     human_pinned: bool
     status: LifecycleStatus
+
+    @field_validator("cardinality", mode="before")
+    @classmethod
+    def _coerce_cardinality(cls, value: Any) -> RelationCardinality:
+        return normalize_cardinality(value)
 
 
 class OntologyRead(BaseModel):

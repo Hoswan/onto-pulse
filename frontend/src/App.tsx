@@ -541,11 +541,11 @@ export function App() {
                       setChangesets([]);
                       setCsDetail(null);
                       setActiveCsId("");
+                      setSelectedItemId(null);
                       setOntologies([]);
                       setEvalRuns([]);
                       setLoadedSpace("");
                       setActiveNs(e.target.value);
-                      navigate("desk");
                     }}
                   >
                     {namespaces.map((ns) => (

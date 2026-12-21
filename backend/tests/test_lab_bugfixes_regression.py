@@ -123,6 +123,35 @@ def test_trace_eval_post_negation_guard() -> None:
     assert pos_grade["passed"] is True
 
 
+def test_relation_cardinality_mn_normalization() -> None:
+    """Legacy 'M:N' / 'many_to_many' / '1:M' / 'M:1' cardinality strings normalize cleanly without 500."""
+    from ontopulse.models.enums import LifecycleStatus, RelationCardinality, normalize_cardinality
+    from ontopulse.models.schemas import OntologyRelationRead
+
+    assert normalize_cardinality("M:N") == RelationCardinality.MANY_TO_MANY
+    assert normalize_cardinality("many_to_many") == RelationCardinality.MANY_TO_MANY
+    assert normalize_cardinality("1:M") == RelationCardinality.ONE_TO_MANY
+    assert normalize_cardinality("M:1") == RelationCardinality.MANY_TO_ONE
+    assert normalize_cardinality("1:1") == RelationCardinality.ONE_TO_ONE
+
+    read = OntologyRelationRead.model_validate(
+        {
+            "id": uuid.uuid4(),
+            "iri": "https://ontopulse.dev/ontology/APP_HAS_TABLE",
+            "name": "APP_HAS_TABLE",
+            "source_class_id": uuid.uuid4(),
+            "target_class_id": uuid.uuid4(),
+            "cardinality": "M:N",
+            "inverse_name": None,
+            "description": "legacy M:N row",
+            "join_hint": "",
+            "human_pinned": False,
+            "status": LifecycleStatus.PUBLISHED,
+        }
+    )
+    assert read.cardinality == RelationCardinality.MANY_TO_MANY
+
+
 async def test_lab_mining_precision_unknown_filter_validation_and_upfront_propose(
     tmp_path: Path,
 ) -> None:

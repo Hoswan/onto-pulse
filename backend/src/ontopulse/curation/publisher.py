@@ -402,6 +402,8 @@ async def _apply_changeset(
             rel_aliases = [str(a).strip() for a in (p.get("aliases") or []) if str(a).strip()]
             rel_has_retire = "retire_at" in p
             rel_retire_at = _parse_retire_at(p.get("retire_at")) if rel_has_retire else None
+            from ontopulse.models.enums import normalize_cardinality
+
             rel = OntologyRelation(
                 namespace_id=cs.namespace_id,
                 ontology_id=onto.id,
@@ -409,7 +411,7 @@ async def _apply_changeset(
                 name=str(p["name"]),
                 source_class_id=src_cls.id,
                 target_class_id=dst_cls.id,
-                cardinality=str(p.get("cardinality") or "N:1"),
+                cardinality=normalize_cardinality(p.get("cardinality")).value,
                 description=str(p.get("description") or ""),
                 join_hint=str(p.get("join_hint") or ""),
                 resolution_spec_json=res_spec,
