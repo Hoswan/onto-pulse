@@ -131,18 +131,19 @@ PROGRESSIVE_MCP_TOOL_SPECS: list[dict[str, Any]] = [
     },
     {
         "name": "onto_catalog",
-        "description": "[L0 Discovery] Compact overview of published business objects, governed metrics, and actions (~150 tokens, zero storage details).",
+        "description": "[L0 Discovery] Compact overview of published business objects (Entity & Observation), views, governed metrics, and actions.",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "domain_tag": {"type": "string"},
+                "view": {"type": "string", "description": "Optional OntologyView slug to scope discovery"},
             },
             "required": [],
         },
     },
     {
         "name": "onto_schema_show",
-        "description": "[L1 Inspect] Inspect one business object (including its properties, rules, and relations), governed metric, or action.",
+        "description": "[L1 Inspect] Inspect one business object (including entity_kind, query_contract, properties, rules, and executable relations), governed metric, or action.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -154,7 +155,7 @@ PROGRESSIVE_MCP_TOOL_SPECS: list[dict[str, Any]] = [
     },
     {
         "name": "onto_query_object",
-        "description": "[L2 Read] Query a published business object by attribute filters. Underlying DB/REST API/MCP routing and PII redaction are handled transparently.",
+        "description": "[L2 Read] Query a published Entity or Observation object using structured filters (eq/ne/in/contains/starts_with/like/gt/gte/lt/lte/is_null). Underlying DB/REST(GET&POST)/MCP routing and PII redaction are handled transparently.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -167,6 +168,24 @@ PROGRESSIVE_MCP_TOOL_SPECS: list[dict[str, Any]] = [
                 "offset": {"type": "integer", "minimum": 0, "default": 0},
             },
             "required": ["class_name"],
+        },
+    },
+    {
+        "name": "onto_query_relation",
+        "description": "[L2 Graph Hop] Traverse instances along a published OntologyRelation (foreign_key or resolver bridge) from source_ids or source_filters to related target instances.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "source_class": {"type": "string"},
+                "relation_name": {"type": "string"},
+                "source_ids": {"type": "array", "items": {}},
+                "source_filters": {"type": "object"},
+                "direction": {"type": "string", "enum": ["auto", "outgoing", "incoming"], "default": "auto"},
+                "target_filters": {"type": "object"},
+                "target_fields": {"type": "array", "items": {"type": "string"}},
+                "limit": {"type": "integer", "default": 50, "maximum": 200},
+            },
+            "required": ["source_class", "relation_name"],
         },
     },
     {
@@ -236,6 +255,8 @@ async def dispatch_mcp_tool(
     arguments: dict[str, Any],
 ) -> dict[str, Any]:
     """Execute one of the onto-pulse MCP tools inside a transactional AsyncSession."""
+    from ontopulse.retrieval.resolver import traverse_relation_instances
+
     ns_slug = str(arguments.get("namespace_slug", ""))
     grant_key = arguments.get("grant_api_key")
     ns, grant = await _resolve_ns_and_grant(session, ns_slug, grant_key)
@@ -255,6 +276,7 @@ async def dispatch_mcp_tool(
             session,
             ns.id,
             domain_tag=arguments.get("domain_tag"),
+            view_slug=arguments.get("view"),
         )
     if tool_name == "onto_schema_show":
         return await show_schema_entity(
@@ -275,6 +297,20 @@ async def dispatch_mcp_tool(
             cursor=arguments.get("cursor"),
             rollup=arguments.get("rollup"),
             limit=int(arguments.get("limit", 20)),
+            grant=grant,
+        )
+    if tool_name == "onto_query_relation":
+        return await traverse_relation_instances(
+            session,
+            ns.id,
+            source_class=str(arguments["source_class"]),
+            relation_name=str(arguments["relation_name"]),
+            source_ids=arguments.get("source_ids"),
+            source_filters=arguments.get("source_filters"),
+            direction=str(arguments.get("direction", "auto")),
+            target_filters=arguments.get("target_filters"),
+            target_fields=arguments.get("target_fields"),
+            limit=int(arguments.get("limit", 50)),
             grant=grant,
         )
     if tool_name in ("onto_exec_action", "onto_action_request"):

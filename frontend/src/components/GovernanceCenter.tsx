@@ -26,6 +26,7 @@ import type {
   EvalScenario,
   ExecutionRecipe,
   OntologyInfo,
+  OntologyViewInfo,
   W3CExport,
 } from "../types";
 
@@ -208,8 +209,13 @@ export function GovernanceCenter({
   const [scAssertType, setScAssertType] = useState("has_data");
   const [scAssertVal, setScAssertVal] = useState("true");
 
-  // W3C Export & BYOO Import
+  // W3C Export, Semantic Views & BYOO Import
   const [w3cExport, setW3CExport] = useState<W3CExport | null>(null);
+  const [views, setViews] = useState<OntologyViewInfo[]>([]);
+  const [vSlug, setVSlug] = useState("");
+  const [vName, setVName] = useState("");
+  const [vDesc, setVDesc] = useState("");
+  const [vClasses, setVClasses] = useState("");
   const [byooSlug, setByooSlug] = useState("");
   const [byooName, setByooName] = useState("");
   const [byooTurtle, setByooTurtle] = useState("");
@@ -228,16 +234,18 @@ export function GovernanceCenter({
       setRuntimes(available);
       return;
     }
-    const [llmCfg, mList, expList, gList, scList, lgRes, rtList, taskList] = await Promise.all([
-      api.getLlmSettings(),
-      api.listMetrics(namespaceSlug),
-      api.listExperiences(namespaceSlug).catch(() => []),
-      api.listGrants(namespaceSlug),
-      api.listEvalScenarios(namespaceSlug),
-      api.getLivingGraph(namespaceSlug).catch(() => null),
-      api.listRuntimes(namespaceSlug).catch(() => []),
-      api.listAgentTasks(namespaceSlug).catch(() => []),
-    ]);
+    const [llmCfg, mList, expList, gList, scList, lgRes, rtList, taskList, viewList] =
+      await Promise.all([
+        api.getLlmSettings(),
+        api.listMetrics(namespaceSlug),
+        api.listExperiences(namespaceSlug).catch(() => []),
+        api.listGrants(namespaceSlug),
+        api.listEvalScenarios(namespaceSlug),
+        api.getLivingGraph(namespaceSlug).catch(() => null),
+        api.listRuntimes(namespaceSlug).catch(() => []),
+        api.listAgentTasks(namespaceSlug).catch(() => []),
+        api.listViews(namespaceSlug).catch(() => []),
+      ]);
     setLlmBaseUrl(String(llmCfg.llm_base_url || ""));
     setLlmModel(String(llmCfg.llm_model || ""));
     setEmbModel(String(llmCfg.embedding_model || ""));
@@ -248,6 +256,7 @@ export function GovernanceCenter({
     setEvalScenarios(scList);
     setRuntimes(rtList);
     setAgentTasks(taskList);
+    setViews(viewList);
     if (lgRes) {
       const objs: Array<{ name: string; display_name: string; table: string }> = [];
       const seenTbl = new Set<string>();
@@ -305,8 +314,8 @@ export function GovernanceCenter({
   > = {
     cli: {
       title: "CLI + Portable Skill 接入（Claude Code / Codex / Antigravity / OpenCode 推荐）",
-      hint: "一次安装即赋予本机 Agent 业务语义查询与快路径经验复用能力，完全屏蔽底层数据库、API 与外部 MCP 细节",
-      code: `# 1. 绑定当前工作空间与访问凭证\n${cliSetupCommand}\n\n# 2. 安装便携式 Skill（支持 claude / codex / antigravity / cursor / all）\nontopulse skill install --target all\n\n# 3. 消费侧 4 条核心命令（零 SQL / 零物理表 / 零接口协议泄露）\nontopulse resolve "统计当前核心业务指标" --compact\nontopulse schema discover\nontopulse query <业务对象名> --limit 20\nontopulse exec <业务动作名> --dry-run`,
+      hint: "一次安装即赋予本机 Agent 业务指标快路径、动态观测查询与实例级多跳图遍历能力，屏蔽底层存储与接口差异",
+      code: `# 1. 绑定当前工作空间与访问凭证\n${cliSetupCommand}\n\n# 2. 安装便携式 Skill（支持 claude / codex / antigravity / cursor / all）\nontopulse skill install --target all\n\n# 3. 消费侧核心命令（零 SQL / 零物理表 / 零接口协议泄露）\nontopulse resolve "统计当前核心业务指标" --compact\nontopulse schema views && ontopulse schema discover --view <view_slug>\nontopulse query <业务对象名> --describe\nontopulse query <业务对象名> --latency_ms:gt 5000 --message:contains timeout --limit 20\nontopulse query relation <源对象> <关系名> --id <实例ID> --limit 50\nontopulse exec <业务动作名> --dry-run`,
     },
     claude: {
       title: "Claude Code MCP 一行命令接入",
@@ -463,6 +472,131 @@ export function GovernanceCenter({
                 )}
               </div>
             )}
+
+            <div className="card">
+              <div className="card-header">
+                <div>
+                  <h2 className="card-title">语义视图（View 子空间）</h2>
+                  <p className="card-desc">
+                    按业务域或排障场景切分大型本体，Agent 可通过{" "}
+                    <span className="mono">ontopulse schema views</span> 与{" "}
+                    <span className="mono">--view</span> 渐进收敛上下文
+                  </p>
+                </div>
+                <span className="tabular" style={{ fontSize: 12.5, color: "var(--ink-muted)" }}>
+                  共 {views.length} 个视图
+                </span>
+              </div>
+
+              {views.length > 0 && (
+                <table className="table-clean" style={{ marginBottom: 14 }}>
+                  <thead>
+                    <tr>
+                      <th>Slug</th>
+                      <th>视图名称</th>
+                      <th>包含对象</th>
+                      <th style={{ width: 64, textAlign: "right" }}>操作</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {views.map((v) => (
+                      <tr key={v.id}>
+                        <td className="mono">{v.slug}</td>
+                        <td style={{ fontWeight: 500 }}>
+                          {v.name}
+                          {v.description && (
+                            <div style={{ fontSize: 12, fontWeight: 400, color: "var(--ink-muted)" }}>
+                              {v.description}
+                            </div>
+                          )}
+                        </td>
+                        <td className="mono" style={{ fontSize: 12 }}>
+                          {(v.class_names || []).join(", ") || "全部"}
+                        </td>
+                        <td style={{ textAlign: "right" }}>
+                          <button
+                            type="button"
+                            className="btn btn-sm btn-ghost"
+                            disabled={busy}
+                            onClick={async () => {
+                              setBusy(true);
+                              try {
+                                await api.deleteView(namespaceSlug, v.slug);
+                                await loadGovernance();
+                                onBanner(`已删除视图 ${v.name}`);
+                              } finally {
+                                setBusy(false);
+                              }
+                            }}
+                          >
+                            <Trash2 size={13} strokeWidth={1.5} />
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 2fr auto", gap: 8, alignItems: "end" }}>
+                <div className="field">
+                  <label className="field-label">视图 Slug</label>
+                  <input
+                    className="input mono"
+                    placeholder="alert-rca"
+                    value={vSlug}
+                    onChange={(e) => setVSlug(e.target.value)}
+                  />
+                </div>
+                <div className="field">
+                  <label className="field-label">名称</label>
+                  <input
+                    className="input"
+                    placeholder="告警排障视角"
+                    value={vName}
+                    onChange={(e) => setVName(e.target.value)}
+                  />
+                </div>
+                <div className="field">
+                  <label className="field-label">包含对象名（逗号分隔）</label>
+                  <input
+                    className="input mono"
+                    placeholder="AlertEvent, AppLog, AppMeta, DatabaseTable"
+                    value={vClasses}
+                    onChange={(e) => setVClasses(e.target.value)}
+                  />
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  disabled={busy || !vSlug.trim() || !vName.trim()}
+                  onClick={async () => {
+                    setBusy(true);
+                    try {
+                      await api.upsertView(namespaceSlug, {
+                        slug: vSlug.trim(),
+                        name: vName.trim(),
+                        description: vDesc.trim(),
+                        class_names: vClasses
+                          .split(",")
+                          .map((s) => s.trim())
+                          .filter(Boolean),
+                      });
+                      setVSlug("");
+                      setVName("");
+                      setVDesc("");
+                      setVClasses("");
+                      await loadGovernance();
+                      onBanner("语义视图已保存。");
+                    } finally {
+                      setBusy(false);
+                    }
+                  }}
+                >
+                  <Plus size={14} strokeWidth={1.5} /> 保存视图
+                </button>
+              </div>
+            </div>
 
             <div className="card">
               <div className="card-header">
@@ -1186,14 +1320,15 @@ export function GovernanceCenter({
                   color: "var(--ink-muted)",
                 }}
               >
-                <span>渐进式 MCP 工具（7）：</span>
+                <span>渐进式 MCP 工具（8）：</span>
                 {[
                   ["onto_resolve", "快路径与 Context Pack"],
-                  ["onto_catalog", "L0 业务目录"],
-                  ["onto_schema_show", "L1 对象与关联详情"],
-                  ["onto_query_object", "协议透明对象查询"],
+                  ["onto_catalog", "L0 业务目录与 View 分层"],
+                  ["onto_schema_show", "L1 对象契约与关联"],
+                  ["onto_query_object", "对象与动态观测查询"],
+                  ["onto_query_relation", "实例级多跳图遍历"],
                   ["onto_retrieve", "指标与问答检索"],
-                  ["onto_exec_action", "受控业务动作"],
+                  ["onto_exec_action", "受控业务与运维动作"],
                   ["onto_report_trace", "经验沉淀与纠偏"],
                 ].map(([tool, desc]) => (
                   <span key={tool} className="tag" style={{ fontSize: 11.5 }}>

@@ -24,6 +24,7 @@ from ontopulse.models.orm import (
     OntologyClass,
     OntologyProperty,
     OntologyRelation,
+    OntologyView,
     PhysicalAsset,
 )
 
@@ -51,5 +52,6 @@ __all__ = [
     "OntologyClass",
     "OntologyProperty",
     "OntologyRelation",
+    "OntologyView",
     "PhysicalAsset",
 ]

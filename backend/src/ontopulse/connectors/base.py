@@ -46,12 +46,13 @@ class ScanResult:
 
 @dataclass(slots=True)
 class ProbeResult:
-    """Result of an on-demand read-only probe (used by Co-Curation Co-pilot)."""
+    """Result of an on-demand read-only probe (used by Co-Curation Co-pilot & retrieval)."""
 
     ok: bool
     summary: str
     data: Any = None
     source_anchor: str = ""
+    error_info: dict[str, Any] | None = None
 
 
 class BaseConnector(ABC):

@@ -29,10 +29,11 @@ Row = dict[str, Any]
 class Condition(BaseModel):
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
     label: str = Field(min_length=1, max_length=120)
-    scope: Literal["summary", "each"]
+    scope: Literal["summary", "each", "params"]
     field: str = Field(pattern=r"^\w{1,128}$")
-    op: Literal["eq", "in", "gt", "gte", "lt", "lte"]
+    op: Literal["eq", "ne", "in", "contains", "gt", "gte", "lt", "lte"]
     value: str | int | float | list[str | int]
+    failure_policy: Literal["block", "warn"] = "block"
 
     @model_validator(mode="after")
     def validate_operand(self) -> "Condition":
@@ -40,7 +41,7 @@ class Condition(BaseModel):
             raise ValueError("汇总条件只支持金额或数量")
         if (self.op == "in") != isinstance(self.value, list) or self.value == []:
             raise ValueError("范围条件需要非空列表")
-        if self.op not in ("eq", "in"):
+        if self.op not in ("eq", "ne", "in", "contains"):
             try:
                 number(self.value)
             except InvalidOperation as exc:
@@ -55,6 +56,10 @@ class Condition(BaseModel):
             return left in self.value
         if self.op == "eq":
             return left == self.value
+        if self.op == "ne":
+            return left != self.value
+        if self.op == "contains":
+            return str(self.value).lower() in str(left).lower()
         try:
             a, b = number(left), number(self.value)
         except (InvalidOperation, ValueError):
@@ -64,6 +69,7 @@ class Condition(BaseModel):
 
 class ActionPolicy(BaseModel):
     model_config = ConfigDict(extra="forbid")
+    mode: Literal["decision_batch", "generic"] = "decision_batch"
     recipe: str = Field(default="", max_length=128)
     bindings: dict[str, Literal["ids", "amount", "count", "items"]] = Field(default_factory=dict)
     conditions: list[Condition] = Field(default_factory=list, max_length=24)
@@ -116,14 +122,27 @@ class ActionPolicy(BaseModel):
         if self.recipe:
             if not {"ids", "items"}.intersection(self.bindings.values()) or not all(self.bindings):
                 raise ValueError("必须绑定对象编号或明细")
-        elif (
-            self.bindings
-            or self.conditions
-            or self.once_per_object
-            or "consumer" in self.submit_roles
-        ):
-            raise ValueError("业务查询角色与对象约束必须绑定已验证的计算方案")
+        else:
+            if self.bindings or self.once_per_object or "consumer" in self.submit_roles:
+                raise ValueError("业务查询角色与对象约束必须绑定已验证的计算方案")
+            if any(c.scope != "params" for c in self.conditions):
+                raise ValueError("未绑定计算方案时，护栏条件仅支持 params 作用域")
         return self
+
+    def evaluate_param_guardrails(self, params: Row) -> tuple[list[str], list[str]]:
+        """Evaluate stateless parameter guardrails (mode='generic' or any action with scope='params')."""
+        passed: list[str] = []
+        warnings: list[str] = []
+        for rule in self.conditions:
+            if rule.scope != "params":
+                continue
+            if rule.matches(params):
+                passed.append(rule.label)
+            elif rule.failure_policy == "warn":
+                warnings.append(rule.label)
+            else:
+                raise ValueError("未满足护栏条件：" + rule.label)
+        return passed, warnings
 
     def levels(self, proof: Row) -> int:
         if not self.recipe:

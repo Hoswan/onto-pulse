@@ -919,10 +919,14 @@ async def run_multi_agent_synthesis(
     for ep in api_endpoints:
         if not ep.metadata_json.get("read_only", True):
             continue
-        path_str = str(ep.metadata_json.get("path", ""))
-        # Derive clean entity name from response_schema_ref or last static path segment
-        schema_ref = str(ep.metadata_json.get("response_schema_ref", ""))
+        meta = dict(ep.metadata_json or {})
+        method = str(meta.get("method", "GET")).upper()
+        path_str = str(meta.get("path", ""))
+        # Derive clean entity name from response_schema_ref, declarative name, or last static path segment
+        schema_ref = str(meta.get("response_schema_ref", ""))
         raw_ent = schema_ref.rsplit("/", 1)[-1] if "/" in schema_ref else ""
+        if not raw_ent and meta.get("declarative") and ep.name:
+            raw_ent = ep.name
         if not raw_ent:
             segs = [s for s in path_str.split("/") if s and not s.startswith("{")]
             raw_ent = segs[-1] if segs else ep.name
@@ -933,15 +937,18 @@ async def run_multi_agent_synthesis(
             continue
 
         contract = api_contracts.get(raw_ent.lower())
-        prop_specs = []
+        prop_specs: list[dict[str, Any]] = []
+        seen_props: set[str] = set()
         if contract is not None:
             for p_def in contract.metadata_json.get("properties") or []:
+                pname = str(p_def["name"])
+                seen_props.add(pname)
                 prop_specs.append(
                     {
-                        "name": str(p_def["name"]),
+                        "name": pname,
                         "xsd_type": sql_type_to_xsd(str(p_def.get("type", "string"))),
                         "description": str(
-                            p_def.get("description") or f"API field `{p_def['name']}`"
+                            p_def.get("description") or f"API field `{pname}`"
                         ),
                         "enum_values": {
                             str(v): {"label": str(v)} for v in (p_def.get("enum") or [])
@@ -950,6 +957,52 @@ async def run_multi_agent_synthesis(
                         "is_pii": False,
                     }
                 )
+        for rf in meta.get("response_fields") or []:
+            if isinstance(rf, dict) and rf.get("name"):
+                pname = str(rf["name"])
+                if pname not in seen_props:
+                    seen_props.add(pname)
+                    prop_specs.append(
+                        {
+                            "name": pname,
+                            "xsd_type": sql_type_to_xsd(str(rf.get("type", "string"))),
+                            "description": str(rf.get("description") or f"API field `{pname}`"),
+                            "enum_values": {},
+                            "is_required": bool(rf.get("required", False)),
+                            "is_pii": False,
+                        }
+                    )
+            elif isinstance(rf, str) and rf not in seen_props:
+                seen_props.add(rf)
+                prop_specs.append(
+                    {
+                        "name": rf,
+                        "xsd_type": "xsd:string",
+                        "description": f"API field `{rf}`",
+                        "enum_values": {},
+                        "is_required": False,
+                        "is_pii": False,
+                    }
+                )
+
+        entity_kind_val = (
+            "observation" if str(meta.get("entity_kind", "entity")).lower() == "observation" else "entity"
+        )
+        identifier_field = str(meta.get("identifier_field") or "")
+        query_contract = dict(meta.get("query_contract") or {})
+
+        mapping_spec: dict[str, Any] = {
+            "method": method,
+            "path": path_str,
+            "base_url": meta.get("base_url", ""),
+            "parameters": meta.get("parameters") or [],
+        }
+        if meta.get("param_map"):
+            mapping_spec["param_map"] = dict(meta["param_map"])
+        if meta.get("body_template") is not None:
+            mapping_spec["body_template"] = meta["body_template"]
+        if meta.get("items_path"):
+            mapping_spec["items_path"] = str(meta["items_path"])
 
         domain_tag = _infer_domain(cls_name, f"{path_str} {ep.description}")
         bundle.proposals.append(
@@ -963,31 +1016,29 @@ async def run_multi_agent_synthesis(
                     "name": cls_name,
                     "display_name": f"{cls_name} (REST API)",
                     "description": ep.description
-                    or f"Federated REST API entity served by GET {path_str}",
+                    or f"Federated REST API {entity_kind_val} served by {method} {path_str}",
                     "domain_tag": domain_tag,
+                    "entity_kind": entity_kind_val,
+                    "identifier_field": identifier_field,
+                    "query_contract_json": query_contract,
                     "synonyms": [ep.name, path_str],
                     "properties": prop_specs,
                     "groundings": [
                         {
                             "asset_id": str(ep.id),
                             "link_type": "api_endpoint",
-                            "mapping_spec": {
-                                "method": "GET",
-                                "path": path_str,
-                                "base_url": ep.metadata_json.get("base_url", ""),
-                                "parameters": ep.metadata_json.get("parameters") or [],
-                            },
+                            "mapping_spec": mapping_spec,
                         }
                     ],
                 },
                 dossier=DecisionDossier(
-                    rationale=f"从 OpenAPI 契约只读端点 `GET {path_str}` 归纳出联邦本体类 `{cls_name}`，运行时采用 Keep-Data-In-Place 直连查询，不搬运实例数据。",
+                    rationale=f"从只读 REST 端点 `{method} {path_str}` 归纳出联邦本体对象 `{cls_name}`（{entity_kind_val}），运行时采用 Keep-Data-In-Place 直连查询。",
                     confidence=0.86,
                     evidences=[
                         EvidenceAnchor(
                             type="code_ast",
                             ref=ep.source_anchor,
-                            summary=f"REST API 端点 `GET {path_str}`: {ep.description}",
+                            summary=f"REST API 端点 `{method} {path_str}`: {ep.description}",
                         )
                     ],
                 ),

@@ -48,6 +48,30 @@ export function AddSourceModal({ namespaceSlug, onClose, onCreated }: Props) {
 
   const [baseUrl, setBaseUrl] = useState("");
   const [openapiUrl, setOpenapiUrl] = useState("");
+  const [restMode, setRestMode] = useState<"openapi" | "declarative">("openapi");
+  const [healthPath, setHealthPath] = useState("");
+  const [endpointsJson, setEndpointsJson] = useState(
+    JSON.stringify(
+      [
+        {
+          name: "AppLog",
+          method: "POST",
+          path: "/logs/search",
+          entity_kind: "observation",
+          identifier_field: "log_id",
+          items_path: "data.items",
+          body_template: { app: "{{app_name}}", from: "{{start_time}}", to: "{{end_time}}" },
+          query_contract: {
+            required_inputs: ["app_name"],
+            required_input_groups: [{ mode: "any_of", fields: ["start_time", "trace_id"] }],
+          },
+          response_fields: ["log_id", "app_name", "level", "message", "latency_ms", "timestamp"],
+        },
+      ],
+      null,
+      2,
+    ),
+  );
   const [mcpEndpoint, setMcpEndpoint] = useState("");
   const [bearerToken, setBearerToken] = useState("");
 
@@ -85,13 +109,19 @@ export function AddSourceModal({ namespaceSlug, onClose, onCreated }: Props) {
       return { path: pathVal };
     }
     if (kind === "rest_api" || kind === "sap_odata") {
-      return {
+      const baseCfg: Record<string, unknown> = {
         ...(advanced.trim() ? JSON.parse(advanced) : {}),
         base_url: baseUrl,
-        openapi_url: openapiUrl || undefined,
         bearer_token: bearerToken || undefined,
         name: name || undefined,
       };
+      if (kind === "rest_api" && restMode === "declarative") {
+        baseCfg.endpoints = JSON.parse(endpointsJson || "[]");
+        if (healthPath.trim()) baseCfg.health_path = healthPath.trim();
+      } else {
+        baseCfg.openapi_url = openapiUrl || undefined;
+      }
+      return baseCfg;
     }
     return {
       ...(advanced.trim() ? JSON.parse(advanced) : {}),
@@ -389,6 +419,24 @@ export function AddSourceModal({ namespaceSlug, onClose, onCreated }: Props) {
 
           {(kind === "rest_api" || kind === "sap_odata") && (
             <div style={{ display: "grid", gap: 12 }}>
+              {kind === "rest_api" && (
+                <div className="segmented" style={{ alignSelf: "flex-start" }}>
+                  <button
+                    type="button"
+                    className={`segmented-btn ${restMode === "openapi" ? "active" : ""}`}
+                    onClick={() => setRestMode("openapi")}
+                  >
+                    OpenAPI 规范
+                  </button>
+                  <button
+                    type="button"
+                    className={`segmented-btn ${restMode === "declarative" ? "active" : ""}`}
+                    onClick={() => setRestMode("declarative")}
+                  >
+                    免 OpenAPI 声明式端点（GET / POST）
+                  </button>
+                </div>
+              )}
               <div className="field">
                 <label className="field-label">服务基础地址 (Base URL)</label>
                 <input
@@ -398,15 +446,42 @@ export function AddSourceModal({ namespaceSlug, onClose, onCreated }: Props) {
                   onChange={(e) => setBaseUrl(e.target.value)}
                 />
               </div>
-              <div className="field">
-                <label className="field-label">OpenAPI Spec 地址（默认 {"{base_url}/openapi.json"}）</label>
-                <input
-                  className="input mono"
-                  placeholder="https://erp.internal/openapi.json"
-                  value={openapiUrl}
-                  onChange={(e) => setOpenapiUrl(e.target.value)}
-                />
-              </div>
+              {kind === "rest_api" && restMode === "declarative" ? (
+                <>
+                  <div className="field">
+                    <label className="field-label">健康检查路径（可选，如 /health）</label>
+                    <input
+                      className="input mono"
+                      placeholder="/health"
+                      value={healthPath}
+                      onChange={(e) => setHealthPath(e.target.value)}
+                    />
+                  </div>
+                  <div className="field">
+                    <label className="field-label">
+                      声明式只读端点列表（JSON，支持 POST 查询模板、Observation 必填输入契约与 items_path）
+                    </label>
+                    <textarea
+                      className="input mono"
+                      rows={8}
+                      value={endpointsJson}
+                      onChange={(e) => setEndpointsJson(e.target.value)}
+                    />
+                  </div>
+                </>
+              ) : (
+                <div className="field">
+                  <label className="field-label">
+                    OpenAPI Spec 地址（默认 {"{base_url}/openapi.json"}）
+                  </label>
+                  <input
+                    className="input mono"
+                    placeholder="https://erp.internal/openapi.json"
+                    value={openapiUrl}
+                    onChange={(e) => setOpenapiUrl(e.target.value)}
+                  />
+                </div>
+              )}
               <div className="field">
                 <label className="field-label">Bearer Token（可选）</label>
                 <input

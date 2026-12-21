@@ -385,3 +385,12 @@ export interface AgentTaskInfo {
   completed_at: string | null;
   created_at: string;
 }
+
+export interface OntologyViewInfo {
+  id: string;
+  slug: string;
+  name: string;
+  description: string;
+  class_names: string[];
+}
+

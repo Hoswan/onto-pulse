@@ -177,6 +177,12 @@ async def _apply_changeset(
         pinned = bool(it.decision_dossier.get("human_pinned", False))
 
         cls = class_by_name.get(cls_name)
+        entity_kind = str(p.get("entity_kind") or "entity").lower()
+        if entity_kind not in ("entity", "observation"):
+            entity_kind = "entity"
+        identifier_field = str(p["identifier_field"]).strip() if p.get("identifier_field") else None
+        query_contract = dict(p.get("query_contract") or p.get("query_contract_json") or {})
+
         if cls is None:
             cls = OntologyClass(
                 namespace_id=cs.namespace_id,
@@ -186,6 +192,9 @@ async def _apply_changeset(
                 display_name=str(p.get("display_name") or cls_name),
                 description=str(p.get("description") or ""),
                 domain_tag=str(p.get("domain_tag") or it.domain_tag),
+                entity_kind=entity_kind,
+                identifier_field=identifier_field,
+                query_contract_json=query_contract,
                 synonyms=list(p.get("synonyms") or []),
                 is_mapped=False,
                 human_pinned=pinned,
@@ -202,6 +211,12 @@ async def _apply_changeset(
                 cls.display_name = str(p.get("display_name") or cls.display_name)
                 cls.description = str(p.get("description") or cls.description)
                 cls.domain_tag = str(p.get("domain_tag") or cls.domain_tag)
+                if p.get("entity_kind"):
+                    cls.entity_kind = entity_kind
+                if identifier_field is not None:
+                    cls.identifier_field = identifier_field
+                if query_contract:
+                    cls.query_contract_json = {**(cls.query_contract_json or {}), **query_contract}
                 cls.synonyms = list(p.get("synonyms") or cls.synonyms)
                 cls.human_pinned = cls.human_pinned or pinned
                 cls.status = LifecycleStatus.PUBLISHED
@@ -314,6 +329,7 @@ async def _apply_changeset(
             )
             if prior_rel and prior_rel.human_pinned and not pinned:
                 continue
+            res_spec = dict(p.get("resolution_spec") or p.get("resolution_spec_json") or {})
             rel = OntologyRelation(
                 namespace_id=cs.namespace_id,
                 ontology_id=onto.id,
@@ -324,6 +340,7 @@ async def _apply_changeset(
                 cardinality=str(p.get("cardinality") or "N:1"),
                 description=str(p.get("description") or ""),
                 join_hint=str(p.get("join_hint") or ""),
+                resolution_spec_json=res_spec,
                 human_pinned=pinned,
                 status=LifecycleStatus.PUBLISHED,
             )
@@ -334,8 +351,11 @@ async def _apply_changeset(
                     "cardinality",
                     "description",
                     "join_hint",
+                    "resolution_spec_json",
                     "human_pinned",
                 ):
+                    if field == "resolution_spec_json" and not res_spec:
+                        continue
                     setattr(prior_rel, field, getattr(rel, field))
                 rel = prior_rel
             session.add(rel)

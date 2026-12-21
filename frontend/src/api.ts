@@ -10,6 +10,7 @@ import type {
   LivingGraphResponse,
   Namespace,
   OntologyInfo,
+  OntologyViewInfo,
   W3CExport,
 } from "./types";
 
@@ -339,5 +340,24 @@ export const api = {
     req<AgentTaskInfo>(`/namespaces/${slug}/tasks`, {
       method: "POST",
       body: JSON.stringify(body),
+    }),
+
+  listViews: (slug: string) => req<OntologyViewInfo[]>(`/namespaces/${slug}/views`),
+  upsertView: (
+    slug: string,
+    body: { slug: string; name: string; description: string; class_names: string[] },
+  ) =>
+    req<OntologyViewInfo>(`/namespaces/${slug}/views`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  deleteView: (slug: string, viewSlug: string) =>
+    req<{ deleted: boolean; slug: string }>(`/namespaces/${slug}/views/${viewSlug}`, {
+      method: "DELETE",
+    }),
+  probeSourceCapabilities: (slug: string, sourceId: string, className?: string) =>
+    req<Record<string, unknown>>(`/namespaces/${slug}/sources/${sourceId}/probe-capabilities`, {
+      method: "POST",
+      body: JSON.stringify({ class_name: className || null, persist: true }),
     }),
 };

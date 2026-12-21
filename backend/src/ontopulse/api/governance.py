@@ -802,3 +802,164 @@ async def alerts(
         )
         for r in rows
     ]
+
+
+# ---------------------------------------------------------------------------
+# Ontology Views (Semantic Subspaces for Scalable Discovery)
+# ---------------------------------------------------------------------------
+
+
+class OntologyViewCreate(BaseModel):
+    slug: str = Field(..., min_length=1, max_length=128, pattern=r"^[a-z0-9][a-z0-9_-]*$")
+    name: str = Field(..., min_length=1, max_length=256)
+    description: str = ""
+    class_names: list[str] = Field(default_factory=list)
+    relation_names: list[str] = Field(default_factory=list)
+    metric_names: list[str] = Field(default_factory=list)
+    action_names: list[str] = Field(default_factory=list)
+
+
+@router.get("/views")
+async def list_ontology_views(
+    slug: str, session: AsyncSession = Depends(get_db_session)
+) -> list[dict[str, Any]]:
+    from ontopulse.models.orm import OntologyView
+
+    ns = await get_namespace_or_404(session, slug)
+    rows = list(
+        (
+            await session.scalars(
+                select(OntologyView)
+                .where(OntologyView.namespace_id == ns.id)
+                .order_by(OntologyView.slug.asc())
+            )
+        ).all()
+    )
+    return [
+        {
+            "id": str(v.id),
+            "slug": v.slug,
+            "name": v.name,
+            "description": v.description,
+            "class_names": v.class_names or [],
+            "relation_names": v.relation_names or [],
+            "metric_names": v.metric_names or [],
+            "action_names": v.action_names or [],
+            "created_at": v.created_at.isoformat(),
+        }
+        for v in rows
+    ]
+
+
+@router.post("/views", status_code=status.HTTP_201_CREATED)
+async def upsert_ontology_view(
+    slug: str,
+    body: OntologyViewCreate,
+    session: AsyncSession = Depends(get_db_session),
+) -> dict[str, Any]:
+    from ontopulse.models.orm import OntologyView
+
+    ns = await get_namespace_or_404(session, slug)
+    existing = await session.scalar(
+        select(OntologyView).where(
+            OntologyView.namespace_id == ns.id, OntologyView.slug == body.slug
+        )
+    )
+    if existing is None:
+        existing = OntologyView(
+            namespace_id=ns.id,
+            slug=body.slug,
+            name=body.name,
+            description=body.description,
+            class_names=body.class_names,
+            relation_names=body.relation_names,
+            metric_names=body.metric_names,
+            action_names=body.action_names,
+        )
+        session.add(existing)
+    else:
+        existing.name = body.name
+        existing.description = body.description
+        existing.class_names = body.class_names
+        existing.relation_names = body.relation_names
+        existing.metric_names = body.metric_names
+        existing.action_names = body.action_names
+    await session.flush()
+    return {
+        "id": str(existing.id),
+        "slug": existing.slug,
+        "name": existing.name,
+        "description": existing.description,
+        "class_names": existing.class_names or [],
+        "relation_names": existing.relation_names or [],
+        "metric_names": existing.metric_names or [],
+        "action_names": existing.action_names or [],
+    }
+
+
+@router.delete("/views/{view_slug}")
+async def delete_ontology_view(
+    slug: str,
+    view_slug: str,
+    session: AsyncSession = Depends(get_db_session),
+) -> dict[str, Any]:
+    from ontopulse.models.orm import OntologyView
+
+    ns = await get_namespace_or_404(session, slug)
+    v = await session.scalar(
+        select(OntologyView).where(
+            OntologyView.namespace_id == ns.id, OntologyView.slug == view_slug
+        )
+    )
+    if v is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="View not found")
+    await session.delete(v)
+    await session.flush()
+    return {"deleted": True, "slug": view_slug}
+
+
+# ---------------------------------------------------------------------------
+# Multi-Turn AgentTrace Rubric Grading (RCA & Open-Ended Investigation)
+# ---------------------------------------------------------------------------
+
+
+class TraceGradeRequest(BaseModel):
+    trace_id: uuid.UUID | None = None
+    question: str = ""
+    final_answer: str = ""
+    tools_called: list[dict[str, Any]] = Field(default_factory=list)
+    retrieved_entities: list[str] = Field(default_factory=list)
+    rubric: dict[str, Any] = Field(default_factory=dict)
+
+
+@router.post("/evaluations/traces/grade")
+async def grade_trace_endpoint(
+    slug: str,
+    body: TraceGradeRequest,
+    session: AsyncSession = Depends(get_db_session),
+) -> dict[str, Any]:
+    """Grade a multi-turn consumer Agent trajectory against a blind investigation / RCA rubric."""
+    from ontopulse.evaluation.trace_eval import grade_agent_trace
+
+    ns = await get_namespace_or_404(session, slug)
+    question = body.question
+    final_answer = body.final_answer
+    tools_called = list(body.tools_called)
+    retrieved_entities = list(body.retrieved_entities)
+
+    if body.trace_id is not None:
+        tr = await session.get(AgentTrace, body.trace_id)
+        if tr is None or tr.namespace_id != ns.id:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="AgentTrace not found")
+        question = question or tr.question
+        final_answer = final_answer or tr.answer
+        tools_called = tools_called or list(tr.tools_called or [])
+        retrieved_entities = retrieved_entities or list(tr.retrieved_entities or [])
+
+    return grade_agent_trace(
+        question=question,
+        final_answer=final_answer,
+        tools_called=tools_called,
+        retrieved_entities=retrieved_entities,
+        rubric=body.rubric,
+    )

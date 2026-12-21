@@ -99,14 +99,45 @@ async def discover_catalog(
     session: AsyncSession,
     namespace_id: uuid.UUID,
     domain_tag: str | None = None,
+    view_slug: str | None = None,
 ) -> dict[str, Any]:
-    """L0 progressive discovery: compact list of published business objects, metrics, and actions."""
+    """L0 progressive discovery: compact list of published business objects, metrics, and actions.
+
+    Optionally scoped by `view_slug` (OntologyView semantic subspace) or `domain_tag`.
+    """
+    from ontopulse.models.enums import OntologyKind
+    from ontopulse.models.orm import Ontology, OntologyView
+
+    all_views = list(
+        (
+            await session.scalars(
+                select(OntologyView)
+                .where(OntologyView.namespace_id == namespace_id)
+                .order_by(OntologyView.slug.asc())
+            )
+        ).all()
+    )
+    active_view: OntologyView | None = None
+    if view_slug:
+        active_view = next((v for v in all_views if v.slug == view_slug), None)
+        if active_view is None:
+            return {
+                "found": False,
+                "error": f"未找到视角视图：{view_slug}",
+                "views": [{"slug": v.slug, "name": v.name} for v in all_views],
+                "objects": [],
+                "metrics": [],
+                "actions": [],
+            }
+
     stmt = select(OntologyClass).where(
         OntologyClass.namespace_id == namespace_id,
         OntologyClass.status == LifecycleStatus.PUBLISHED,
     )
     if domain_tag:
         stmt = stmt.where(OntologyClass.domain_tag == domain_tag)
+    if active_view and active_view.class_names:
+        stmt = stmt.where(OntologyClass.name.in_(active_view.class_names))
     classes = list(
         (
             await session.scalars(
@@ -115,7 +146,6 @@ async def discover_catalog(
         ).all()
     )
 
-    # Deduplicate unmapped core template classes by name to keep L0 ultra-clean
     seen_names: set[str] = set()
     objects_out: list[dict[str, Any]] = []
     domains: set[str] = set()
@@ -142,42 +172,41 @@ async def discover_catalog(
         seen_names.add(key)
         if c.domain_tag:
             domains.add(c.domain_tag)
+        contract = c.query_contract_json or {}
         objects_out.append(
             {
                 "name": c.name,
                 "display_name": c.display_name or c.name,
+                "entity_kind": c.entity_kind or "entity",
+                "identifier_field": c.identifier_field,
                 "domain": c.domain_tag,
                 "summary": "" if "`" in (c.description or "") else (c.description or "")[:60],
                 "queryable": bool(c.is_mapped and c.id in active),
+                "has_required_inputs": bool(
+                    contract.get("required_inputs") or contract.get("required_input_groups")
+                ),
             }
         )
 
-    metrics = list(
-        (
-            await session.scalars(
-                select(GovernedMetric)
-                .where(
-                    GovernedMetric.namespace_id == namespace_id,
-                    GovernedMetric.status == LifecycleStatus.PUBLISHED,
-                )
-                .order_by(GovernedMetric.name.asc())
-            )
-        ).all()
+    m_stmt = select(GovernedMetric).where(
+        GovernedMetric.namespace_id == namespace_id,
+        GovernedMetric.status == LifecycleStatus.PUBLISHED,
     )
-    actions = list(
-        (
-            await session.scalars(
-                select(OntologyAction)
-                .where(
-                    OntologyAction.namespace_id == namespace_id,
-                    OntologyAction.status == LifecycleStatus.PUBLISHED,
-                )
-                .order_by(OntologyAction.name.asc())
-            )
-        ).all()
+    if active_view and active_view.metric_names:
+        m_stmt = m_stmt.where(GovernedMetric.name.in_(active_view.metric_names))
+    elif active_view and active_view.class_names and not active_view.metric_names:
+        m_stmt = m_stmt.where(GovernedMetric.name.in_([]))
+    metrics = list((await session.scalars(m_stmt.order_by(GovernedMetric.name.asc()))).all())
+
+    a_stmt = select(OntologyAction).where(
+        OntologyAction.namespace_id == namespace_id,
+        OntologyAction.status == LifecycleStatus.PUBLISHED,
     )
-    from ontopulse.models.enums import OntologyKind
-    from ontopulse.models.orm import Ontology
+    if active_view and active_view.action_names:
+        a_stmt = a_stmt.where(OntologyAction.name.in_(active_view.action_names))
+    elif active_view and active_view.class_names and not active_view.action_names:
+        a_stmt = a_stmt.where(OntologyAction.name.in_([]))
+    actions = list((await session.scalars(a_stmt.order_by(OntologyAction.name.asc()))).all())
 
     induced_ontologies = list(
         (
@@ -202,7 +231,7 @@ async def discover_catalog(
         ).all()
     )
 
-    return {
+    out: dict[str, Any] = {
         "ontologies": [
             {
                 "slug": o.slug,
@@ -211,6 +240,15 @@ async def discover_catalog(
                 "status": o.status,
             }
             for o in induced_ontologies
+        ],
+        "views": [
+            {
+                "slug": v.slug,
+                "name": v.name,
+                "description": v.description,
+                "class_count": len(v.class_names or []),
+            }
+            for v in all_views
         ],
         "domains": sorted(domains),
         "objects": objects_out,
@@ -234,6 +272,9 @@ async def discover_catalog(
         ],
         "verified_experiences_count": len(verified_recipes),
     }
+    if active_view is not None:
+        out["active_view"] = {"slug": active_view.slug, "name": active_view.name}
+    return out
 
 
 # ---------------------------------------------------------------------------
@@ -248,7 +289,7 @@ async def show_schema_entity(
     hops: int = 1,
     include_groundings: bool = False,
 ) -> dict[str, Any]:
-    """L1 progressive inspection: show a Class (with properties, rules & relations), Metric, or Action."""
+    """L1 progressive inspection: show a Class (with properties, query contract, rules & relations), Metric, or Action."""
     target_low = name.strip().lower()
 
     # 1. Try Published OntologyClass
@@ -299,9 +340,37 @@ async def show_schema_entity(
                 )
             ).all()
         )
+        pub_rels = list(
+            (
+                await session.scalars(
+                    select(OntologyRelation).where(
+                        OntologyRelation.namespace_id == namespace_id,
+                        OntologyRelation.status == LifecycleStatus.PUBLISHED,
+                    )
+                )
+            ).all()
+        )
+        rel_meta_by_name = {r.name: r for r in pub_rels}
+        contract = dict(cls.query_contract_json or {})
+        if "supported_operators" not in contract:
+            contract["supported_operators"] = [
+                "eq",
+                "ne",
+                "in",
+                "contains",
+                "starts_with",
+                "like",
+                "gt",
+                "gte",
+                "lt",
+                "lte",
+                "is_null",
+            ]
         result: dict[str, Any] = {
             "found": True,
             "kind": "object",
+            "entity_kind": cls.entity_kind or "entity",
+            "identifier_field": cls.identifier_field,
             "name": cls.name,
             "display_name": cls.display_name or cls.name,
             "domain": cls.domain_tag,
@@ -322,6 +391,7 @@ async def show_schema_entity(
                     .limit(1)
                 )
             ),
+            "query_contract": contract,
             "properties": [
                 {
                     "name": p.name,
@@ -339,6 +409,21 @@ async def show_schema_entity(
                     "target": e["target"],
                     "cardinality": e["cardinality"],
                     "direction": e["direction_from_cursor"],
+                    "executable": bool(
+                        (r_obj := rel_meta_by_name.get(e["name"]))
+                        and (r_obj.resolution_spec_json or "=" in (r_obj.join_hint or ""))
+                    ),
+                    "resolution_strategy": (
+                        (rel_meta_by_name[e["name"]].resolution_spec_json or {}).get(
+                            "strategy", "foreign_key"
+                        )
+                        if e["name"] in rel_meta_by_name
+                        and (
+                            rel_meta_by_name[e["name"]].resolution_spec_json
+                            or "=" in (rel_meta_by_name[e["name"]].join_hint or "")
+                        )
+                        else None
+                    ),
                 }
                 for e in trav.get("edges", [])
             ],
@@ -474,9 +559,17 @@ async def query_ontology_object(
     read_remote_once: bool = False,
     grant: GrantProfile | None = None,
 ) -> dict[str, Any]:
-    """Query a published OntologyClass transparently across DB, REST API, or External MCP."""
+    """Query a published OntologyClass (Entity or Observation) transparently across DB, REST API (GET/POST), or External MCP."""
+    from ontopulse.retrieval.filters import (
+        compile_sql_predicates,
+        match_row_predicates,
+        normalize_filters,
+        split_remote_filters,
+        validate_query_contract,
+    )
+
     t0 = time.monotonic()
-    filters = dict(filters or {})
+    raw_filters = dict(filters or {})
     limit = max(1, min(int(limit), 200))
     if not 0 <= offset <= 10000000:
         return {"ok": False, "error": "分页偏移超出范围"}
@@ -511,6 +604,13 @@ async def query_ontology_object(
         return {"ok": False, "error": f"未找到已发布业务对象：{class_name}"}
     if not cls.is_mapped:
         return {"ok": False, "error": f"业务对象「{cls.name}」尚未映射可查询数据源"}
+
+    # Normalize flexible filter syntax & enforce Observation/Entity query input contract
+    predicates, filter_err = normalize_filters(raw_filters)
+    if filter_err is not None:
+        return {**filter_err.to_dict(), "class_name": cls.name}
+    if contract_err := validate_query_contract(cls.name, cls.query_contract_json, predicates):
+        return {**contract_err.to_dict(), "class_name": cls.name}
 
     g_links = list(
         (
@@ -549,6 +649,14 @@ async def query_ontology_object(
         for col in grant.column_denylist:
             denied_cols.add(col.lower().split(".")[-1])
 
+    for p in predicates:
+        if p.field.lower() in denied_cols:
+            return {
+                "ok": False,
+                "blocked_by_firewall": True,
+                "error": f"禁止按敏感字段「{p.field}」过滤",
+            }
+
     # Path 1: Structured R2RML Table (PostgreSQL / MySQL / DuckDB / SQLite)
     tbl_link = next((g for g in g_links if g.link_type == GroundingLinkType.R2RML_TABLE), None)
     if tbl_link and (tbl_link.mapping_spec or {}).get("table"):
@@ -558,9 +666,10 @@ async def query_ontology_object(
 
         all_props = [p.name for p in cls.properties if _SAFE_IDENT_RE.match(p.name)]
         requested = [f for f in (fields or all_props) if _SAFE_IDENT_RE.match(f)]
+        pred_fields = {p.field for p in predicates}
         if (
             set(requested) - set(all_props)
-            or set(filters) - set(all_props)
+            or pred_fields - set(all_props)
             or (fields and len(requested) != len(fields))
         ):
             return {"ok": False, "error": "字段不属于该业务对象"}
@@ -575,31 +684,11 @@ async def query_ontology_object(
         if not safe_proj:
             return {"ok": False, "error": "无可查询的非敏感字段"}
 
-        where_clauses: list[str] = []
-        for k, v in filters.items():
-            if not _SAFE_IDENT_RE.match(k):
-                return {"ok": False, "error": f"非法过滤属性名：{k}"}
-            if k.lower() in denied_cols:
-                return {
-                    "ok": False,
-                    "blocked_by_firewall": True,
-                    "error": f"禁止按敏感字段「{k}」过滤",
-                }
-            if isinstance(v, dict):
-                if set(v) != {"gte", "lt"}:
-                    return {"ok": False, "error": "无效区间"}
-                where_clauses.extend(
-                    [f"{k} >= {_sql_literal(v['gte'])}", f"{k} < {_sql_literal(v['lt'])}"]
-                )
-            elif isinstance(v, list):
-                lits = ", ".join(_sql_literal(item) for item in v)
-                where_clauses.append(f"{k} IN ({lits})")
-            else:
-                where_clauses.append(f"{k} = {_sql_literal(v)}")
+        where_clauses = compile_sql_predicates(predicates)
 
         # Apply standard soft-delete safety if property is_deleted exists and user didn't filter it explicitly
         if any(p.name.lower() == "is_deleted" for p in cls.properties) and "is_deleted" not in {
-            k.lower() for k in filters
+            p.field.lower() for p in predicates
         }:
             where_clauses.append("is_deleted = 0")
 
@@ -651,6 +740,7 @@ async def query_ontology_object(
         return {
             "ok": True,
             "class_name": cls.name,
+            "entity_kind": cls.entity_kind or "entity",
             "rows": exec_res["rows"][:limit],
             "source_ids": exec_res.get("source_ids", []),
             "next_cursor": exec_res["rows"][limit - 1][key]
@@ -673,8 +763,6 @@ async def query_ontology_object(
     policy = (grant.row_filters or {}).get(cls.name.lower()) if grant else None
     if grant and grant.row_filters and not policy:
         return {"ok": False, "error": "未授权该对象的行范围"}
-    if any(isinstance(v, dict) for v in filters.values()):
-        return {"ok": False, "error": "远端对象需要明确的时间区间参数"}
 
     def scoped(items: list[Any]) -> list[Any] | None:
         if not policy:
@@ -689,7 +777,8 @@ async def query_ontology_object(
         from ontopulse.retrieval.plans import MAX_ROWS
 
         limit = MAX_ROWS + 1
-    # Path 2: Federated Read-Only REST API (GET)
+
+    # Path 2: Federated Read-Only REST API (GET or POST read-only search)
     api_link = next((g for g in g_links if g.link_type == GroundingLinkType.API_ENDPOINT), None)
     if api_link:
         asset = assets_map.get(api_link.asset_id)
@@ -699,8 +788,22 @@ async def query_ontology_object(
                 connector = build_connector(
                     src.kind, decrypt_config(src.encrypted_config), src.scope_filter_json
                 )
-                path_template = str((api_link.mapping_spec or {}).get("path", ""))
-                remaining_params = dict(filters)
+                mspec = dict(api_link.mapping_spec or {})
+                ameta = dict(asset.metadata_json or {})
+                path_template = str(mspec.get("path") or ameta.get("path") or "")
+                method = str(mspec.get("method") or ameta.get("method") or "GET").upper()
+                param_map = dict(ameta.get("param_map") or {}) | dict(mspec.get("param_map") or {})
+                body_template = (
+                    mspec.get("body_template")
+                    if mspec.get("body_template") is not None
+                    else ameta.get("body_template")
+                )
+                items_path = str(mspec.get("items_path") or ameta.get("items_path") or "")
+
+                remote_params, post_preds, pushed_labels, post_labels = split_remote_filters(
+                    predicates, param_map
+                )
+                remaining_params = dict(remote_params)
                 resolved_path = path_template
                 for p_name in _PATH_PARAM_RE.findall(path_template):
                     if p_name in remaining_params:
@@ -708,17 +811,28 @@ async def query_ontology_object(
                             f"{{{p_name}}}", quote(str(remaining_params.pop(p_name)), safe="")
                         )
                 if "{" in resolved_path:
-                    return {
-                        "ok": False,
-                        "class_name": cls.name,
-                        "error": f"缺少必要查询参数：{resolved_path}",
-                    }
-                probe_res = await asyncio.to_thread(
-                    connector.probe,
-                    "call_get",
-                    {"path": resolved_path, "params": remaining_params},
-                )
+                    from ontopulse.connectors.errors import ConnectorErrorCode, StructuredError
+
+                    err = StructuredError(
+                        error_code=ConnectorErrorCode.MISSING_REQUIRED_INPUT,
+                        error=f"缺少必要路径参数：{resolved_path}",
+                        detail=f"Unresolved path template '{resolved_path}'",
+                        suggestion=f"请补充路径模板参数后重新查询 `ontopulse query {cls.name}`。",
+                    )
+                    return {**err.to_dict(), "class_name": cls.name}
+
+                probe_action = "call_post_query" if method == "POST" else "call_get"
+                probe_payload: dict[str, Any] = {
+                    "path": resolved_path,
+                    "params": remaining_params,
+                    "items_path": items_path,
+                }
+                if body_template is not None:
+                    probe_payload["body_template"] = body_template
+                probe_res = await asyncio.to_thread(connector.probe, probe_action, probe_payload)
                 if not probe_res.ok:
+                    if probe_res.error_info:
+                        return {**probe_res.error_info, "class_name": cls.name}
                     return {"ok": False, "class_name": cls.name, "error": probe_res.summary}
                 raw_data = probe_res.data
                 rows = (
@@ -726,6 +840,10 @@ async def query_ontology_object(
                     if isinstance(raw_data, list)
                     else ([raw_data] if isinstance(raw_data, dict) else [{"value": raw_data}])
                 )
+                if post_preds:
+                    rows = [
+                        r for r in rows if isinstance(r, dict) and match_row_predicates(r, post_preds)
+                    ]
                 rows = scoped(rows)
                 if rows is None:
                     return {"ok": False, "incomplete": True, "error": "无法验证远端行权限"}
@@ -742,11 +860,14 @@ async def query_ontology_object(
                 return {
                     "ok": True,
                     "class_name": cls.name,
+                    "entity_kind": cls.entity_kind or "entity",
                     "rows": cleaned_rows,
                     "source_ids": [str(src.id)],
                     "row_count": len(cleaned_rows),
                     "has_more": len(rows) > offset + limit,
                     "next_offset": offset + limit if len(rows) > offset + limit else None,
+                    "pushdown_filters": pushed_labels,
+                    "post_filters": post_labels,
                     "redacted_fields": sorted(denied_cols),
                     "latency_ms": int((time.monotonic() - t0) * 1000),
                 }
@@ -761,14 +882,20 @@ async def query_ontology_object(
                 connector = build_connector(
                     src.kind, decrypt_config(src.encrypted_config), src.scope_filter_json
                 )
-                tool_name = str((mcp_link.mapping_spec or {}).get("tool_name", ""))
+                mspec = dict(mcp_link.mapping_spec or {})
+                tool_name = str(mspec.get("tool_name", ""))
                 if tool_name:
+                    remote_params, post_preds, pushed_labels, post_labels = split_remote_filters(
+                        predicates, mspec.get("param_map")
+                    )
                     probe_res = await asyncio.to_thread(
                         connector.probe,
                         "call_tool",
-                        {"tool_name": tool_name, "arguments": filters},
+                        {"tool_name": tool_name, "arguments": remote_params},
                     )
                     if not probe_res.ok:
+                        if probe_res.error_info:
+                            return {**probe_res.error_info, "class_name": cls.name}
                         return {"ok": False, "class_name": cls.name, "error": probe_res.summary}
                     raw_data = probe_res.data
                     rows = (
@@ -776,6 +903,12 @@ async def query_ontology_object(
                         if isinstance(raw_data, list)
                         else ([raw_data] if isinstance(raw_data, dict) else [{"value": raw_data}])
                     )
+                    if post_preds:
+                        rows = [
+                            r
+                            for r in rows
+                            if isinstance(r, dict) and match_row_predicates(r, post_preds)
+                        ]
                     rows = scoped(rows)
                     if rows is None:
                         return {"ok": False, "incomplete": True, "error": "无法验证远端行权限"}
@@ -792,11 +925,14 @@ async def query_ontology_object(
                     return {
                         "ok": True,
                         "class_name": cls.name,
+                        "entity_kind": cls.entity_kind or "entity",
                         "rows": cleaned_rows,
                         "source_ids": [str(src.id)],
                         "row_count": len(cleaned_rows),
                         "has_more": len(rows) > offset + limit,
                         "next_offset": offset + limit if len(rows) > offset + limit else None,
+                        "pushdown_filters": pushed_labels,
+                        "post_filters": post_labels,
                         "redacted_fields": sorted(denied_cols),
                         "latency_ms": int((time.monotonic() - t0) * 1000),
                     }
@@ -806,6 +942,369 @@ async def query_ontology_object(
         "class_name": cls.name,
         "error": f"业务对象「{cls.name}」未绑定可执行的查询通道",
     }
+
+
+# ---------------------------------------------------------------------------
+# L2: Executable Instance-Level Graph Traversal (`ontopulse query relation`)
+# ---------------------------------------------------------------------------
+
+_JOIN_HINT_PAIR_RE = re.compile(
+    r"(?:[A-Za-z_][A-Za-z0-9_]*\.)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(?:[A-Za-z_][A-Za-z0-9_]*\.)?([A-Za-z_][A-Za-z0-9_]*)"
+)
+
+
+def _infer_relation_resolution(
+    rel: OntologyRelation,
+    src_props: set[str],
+    dst_props: set[str],
+) -> dict[str, Any] | None:
+    """Resolve executable edge spec from `resolution_spec_json` or infer from `join_hint`."""
+    spec = dict(rel.resolution_spec_json or {})
+    if spec.get("strategy"):
+        return spec
+    hint = (rel.join_hint or "").strip()
+    if m := _JOIN_HINT_PAIR_RE.search(hint):
+        left_col, right_col = m.group(1), m.group(2)
+        if left_col in src_props and right_col in dst_props:
+            return {"strategy": "foreign_key", "source_field": left_col, "target_field": right_col}
+        if right_col in src_props and left_col in dst_props:
+            return {"strategy": "foreign_key", "source_field": right_col, "target_field": left_col}
+        return {"strategy": "foreign_key", "source_field": left_col, "target_field": right_col}
+    return None
+
+
+async def traverse_relation_instances(
+    session: AsyncSession,
+    namespace_id: uuid.UUID,
+    source_class: str,
+    relation_name: str,
+    *,
+    source_ids: list[Any] | None = None,
+    source_filters: dict[str, Any] | None = None,
+    direction: str = "auto",
+    target_filters: dict[str, Any] | None = None,
+    target_fields: list[str] | None = None,
+    limit: int = 50,
+    grant: GrantProfile | None = None,
+) -> dict[str, Any]:
+    """Execute instance-level bidirectional graph traversal along a published OntologyRelation."""
+    t0 = time.monotonic()
+    limit = max(1, min(int(limit), 200))
+    src_low = source_class.strip().lower()
+    rel_low = relation_name.strip().lower()
+
+    classes = list(
+        (
+            await session.scalars(
+                select(OntologyClass)
+                .where(
+                    OntologyClass.namespace_id == namespace_id,
+                    OntologyClass.status == LifecycleStatus.PUBLISHED,
+                )
+                .options(selectinload(OntologyClass.properties))
+            )
+        ).all()
+    )
+    cls_by_id = {c.id: c for c in classes}
+    start_cls = next(
+        (
+            c
+            for c in sorted(classes, key=lambda x: (not x.is_mapped, x.name))
+            if c.name.lower() == src_low
+            or target_match_synonym(c, src_low)
+        ),
+        None,
+    )
+    if start_cls is None:
+        return {"ok": False, "error": f"未找到已发布起始对象：{source_class}"}
+
+    rels = list(
+        (
+            await session.scalars(
+                select(OntologyRelation).where(
+                    OntologyRelation.namespace_id == namespace_id,
+                    OntologyRelation.status == LifecycleStatus.PUBLISHED,
+                )
+            )
+        ).all()
+    )
+    matched_rel: OntologyRelation | None = None
+    effective_dir = direction.lower()
+    for r in rels:
+        name_hit = r.name.lower() == rel_low or (r.inverse_name or "").lower() == rel_low
+        if not name_hit:
+            continue
+        if r.source_class_id == start_cls.id and effective_dir in ("auto", "outgoing"):
+            matched_rel = r
+            effective_dir = "outgoing"
+            break
+        if r.target_class_id == start_cls.id and effective_dir in ("auto", "incoming"):
+            matched_rel = r
+            effective_dir = "incoming"
+            break
+    if matched_rel is None:
+        avail = [
+            f"{r.name} ({cls_by_id[r.source_class_id].name}->{cls_by_id[r.target_class_id].name})"
+            for r in rels
+            if r.source_class_id == start_cls.id or r.target_class_id == start_cls.id
+        ]
+        return {
+            "ok": False,
+            "error": f"未找到与「{start_cls.name}」相连的关系「{relation_name}」",
+            "available_relations": avail,
+        }
+
+    orig_src = cls_by_id[matched_rel.source_class_id]
+    orig_dst = cls_by_id[matched_rel.target_class_id]
+    spec = _infer_relation_resolution(
+        matched_rel,
+        {p.name for p in orig_src.properties},
+        {p.name for p in orig_dst.properties},
+    )
+    if not spec:
+        return {
+            "ok": False,
+            "error": f"关系「{matched_rel.name}」缺少可执行解析规格（resolution_spec 或 join_hint）",
+        }
+
+    strategy = str(spec.get("strategy") or "foreign_key").lower()
+    target_cls = orig_dst if effective_dir == "outgoing" else orig_src
+
+    # Determine seed values from explicit `source_ids` or by querying `start_cls` with `source_filters`
+    if strategy == "foreign_key":
+        src_field = str(spec["source_field"] if effective_dir == "outgoing" else spec["target_field"])
+        dst_field = str(spec["target_field"] if effective_dir == "outgoing" else spec["source_field"])
+        seeds: list[Any] = []
+        if source_ids:
+            # If start_cls has identifier_field != src_field, look up src_field from start_cls first
+            id_field = start_cls.identifier_field or "id"
+            if src_field != id_field and id_field in {p.name for p in start_cls.properties}:
+                seed_res = await query_ontology_object(
+                    session,
+                    namespace_id,
+                    start_cls.name,
+                    filters={id_field: list(source_ids)},
+                    fields=[id_field, src_field],
+                    limit=200,
+                    grant=grant,
+                )
+                if not seed_res.get("ok"):
+                    return {**seed_res, "relation": matched_rel.name, "stage": "seed_lookup"}
+                seeds = [
+                    r[src_field]
+                    for r in seed_res.get("rows", [])
+                    if isinstance(r, dict) and r.get(src_field) is not None
+                ]
+            else:
+                seeds = list(source_ids)
+        elif source_filters:
+            seed_res = await query_ontology_object(
+                session,
+                namespace_id,
+                start_cls.name,
+                filters=source_filters,
+                fields=[src_field],
+                limit=200,
+                grant=grant,
+            )
+            if not seed_res.get("ok"):
+                return {**seed_res, "relation": matched_rel.name, "stage": "seed_lookup"}
+            seeds = [
+                r[src_field]
+                for r in seed_res.get("rows", [])
+                if isinstance(r, dict) and r.get(src_field) is not None
+            ]
+        else:
+            return {
+                "ok": False,
+                "error": "实例级关系遍历必须提供 `source_ids` 或 `source_filters`",
+            }
+
+        unique_seeds = list(dict.fromkeys(seeds))[:200]
+        if not unique_seeds:
+            return {
+                "ok": True,
+                "source_class": start_cls.name,
+                "relation": matched_rel.name,
+                "direction": effective_dir,
+                "target_class": target_cls.name,
+                "strategy": strategy,
+                "seed_count": 0,
+                "rows": [],
+                "row_count": 0,
+                "latency_ms": int((time.monotonic() - t0) * 1000),
+            }
+
+        tgt_filters = dict(target_filters or {})
+        tgt_filters[dst_field] = unique_seeds[0] if len(unique_seeds) == 1 else unique_seeds
+        tgt_res = await query_ontology_object(
+            session,
+            namespace_id,
+            target_cls.name,
+            filters=tgt_filters,
+            fields=target_fields,
+            limit=limit,
+            grant=grant,
+        )
+        if not tgt_res.get("ok"):
+            return {
+                **tgt_res,
+                "source_class": start_cls.name,
+                "relation": matched_rel.name,
+                "direction": effective_dir,
+                "target_class": target_cls.name,
+                "stage": "target_lookup",
+            }
+        return {
+            "ok": True,
+            "source_class": start_cls.name,
+            "relation": matched_rel.name,
+            "direction": effective_dir,
+            "target_class": target_cls.name,
+            "strategy": strategy,
+            "seed_count": len(unique_seeds),
+            "rows": tgt_res.get("rows", []),
+            "row_count": tgt_res.get("row_count", 0),
+            "has_more": bool(tgt_res.get("has_more")),
+            "redacted_fields": tgt_res.get("redacted_fields", []),
+            "latency_ms": int((time.monotonic() - t0) * 1000),
+        }
+
+    if strategy == "resolver":
+        bridge_class = str(spec.get("bridge_class") or "")
+        if not bridge_class:
+            return {"ok": False, "error": f"resolver 关系「{matched_rel.name}」缺少 bridge_class"}
+        in_key = str(spec["source_key"] if effective_dir == "outgoing" else spec["target_key"])
+        out_key = str(spec["target_key"] if effective_dir == "outgoing" else spec["source_key"])
+        src_id_field = str(
+            spec.get("source_id_field" if effective_dir == "outgoing" else "target_id_field")
+            or start_cls.identifier_field
+            or "id"
+        )
+        dst_id_field = str(
+            spec.get("target_id_field" if effective_dir == "outgoing" else "source_id_field")
+            or target_cls.identifier_field
+            or "id"
+        )
+
+        if source_ids:
+            seeds = list(source_ids)
+        elif source_filters:
+            seed_res = await query_ontology_object(
+                session,
+                namespace_id,
+                start_cls.name,
+                filters=source_filters,
+                fields=[src_id_field],
+                limit=200,
+                grant=grant,
+            )
+            if not seed_res.get("ok"):
+                return {**seed_res, "relation": matched_rel.name, "stage": "seed_lookup"}
+            seeds = [
+                r[src_id_field]
+                for r in seed_res.get("rows", [])
+                if isinstance(r, dict) and r.get(src_id_field) is not None
+            ]
+        else:
+            return {
+                "ok": False,
+                "error": "实例级关系遍历必须提供 `source_ids` 或 `source_filters`",
+            }
+        unique_seeds = list(dict.fromkeys(seeds))[:200]
+        if not unique_seeds:
+            return {
+                "ok": True,
+                "source_class": start_cls.name,
+                "relation": matched_rel.name,
+                "direction": effective_dir,
+                "target_class": target_cls.name,
+                "strategy": strategy,
+                "seed_count": 0,
+                "rows": [],
+                "row_count": 0,
+                "latency_ms": int((time.monotonic() - t0) * 1000),
+            }
+
+        bridge_res = await query_ontology_object(
+            session,
+            namespace_id,
+            bridge_class,
+            filters={in_key: unique_seeds[0] if len(unique_seeds) == 1 else unique_seeds},
+            limit=200,
+            grant=grant,
+        )
+        if not bridge_res.get("ok"):
+            return {
+                **bridge_res,
+                "source_class": start_cls.name,
+                "relation": matched_rel.name,
+                "stage": "bridge_lookup",
+            }
+        bridged_ids = list(
+            dict.fromkeys(
+                r[out_key]
+                for r in bridge_res.get("rows", [])
+                if isinstance(r, dict) and r.get(out_key) is not None
+            )
+        )[:200]
+        if not bridged_ids:
+            return {
+                "ok": True,
+                "source_class": start_cls.name,
+                "relation": matched_rel.name,
+                "direction": effective_dir,
+                "target_class": target_cls.name,
+                "strategy": strategy,
+                "seed_count": len(unique_seeds),
+                "rows": [],
+                "row_count": 0,
+                "latency_ms": int((time.monotonic() - t0) * 1000),
+            }
+        tgt_filters = dict(target_filters or {})
+        tgt_filters[dst_id_field] = bridged_ids[0] if len(bridged_ids) == 1 else bridged_ids
+        tgt_res = await query_ontology_object(
+            session,
+            namespace_id,
+            target_cls.name,
+            filters=tgt_filters,
+            fields=target_fields,
+            limit=limit,
+            grant=grant,
+        )
+        if not tgt_res.get("ok"):
+            return {
+                **tgt_res,
+                "source_class": start_cls.name,
+                "relation": matched_rel.name,
+                "direction": effective_dir,
+                "target_class": target_cls.name,
+                "stage": "target_lookup",
+            }
+        return {
+            "ok": True,
+            "source_class": start_cls.name,
+            "relation": matched_rel.name,
+            "direction": effective_dir,
+            "target_class": target_cls.name,
+            "strategy": strategy,
+            "seed_count": len(unique_seeds),
+            "bridge_count": len(bridged_ids),
+            "rows": tgt_res.get("rows", []),
+            "row_count": tgt_res.get("row_count", 0),
+            "has_more": bool(tgt_res.get("has_more")),
+            "redacted_fields": tgt_res.get("redacted_fields", []),
+            "latency_ms": int((time.monotonic() - t0) * 1000),
+        }
+
+    return {"ok": False, "error": f"不支持的关系解析策略：{strategy}"}
+
+
+def target_match_synonym(cls: OntologyClass, target_low: str) -> bool:
+    return bool(
+        (cls.display_name and cls.display_name.lower() == target_low)
+        or target_low in [s.lower() for s in (cls.synonyms or [])]
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -853,6 +1352,7 @@ async def execute_ontology_action(
                 "required_levels": ctx["levels"],
                 "resume": resume,
                 "checks": ctx.get("checks", []),
+                **({"warnings": ctx["warnings"]} if ctx.get("warnings") else {}),
                 **({} if dry_run else {"request_id": str(row.id)}),
                 "action_name": action.name,
                 "display_name": action.display_name,

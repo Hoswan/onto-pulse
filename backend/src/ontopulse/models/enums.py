@@ -212,3 +212,9 @@ class AgentTaskStatus(StrEnum):
     COMPLETED = "completed"
     FAILED = "failed"
     CANCELLED = "cancelled"
+
+
+class ClassEntityKind(StrEnum):
+    ENTITY = "entity"
+    OBSERVATION = "observation"
+

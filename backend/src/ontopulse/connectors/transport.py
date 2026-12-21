@@ -1,6 +1,8 @@
 """Shared HTTP transport for configured sources. Writes never use paging or retry."""
 
+import hashlib
 import ssl
+import threading
 import time
 from collections.abc import Callable
 from typing import Any
@@ -9,6 +11,14 @@ from urllib.parse import urljoin, urlsplit
 import httpx
 
 Row = dict[str, Any]
+
+_TOKEN_CACHE_LOCK = threading.Lock()
+_OAUTH_TOKEN_CACHE: dict[str, tuple[str, float]] = {}
+
+
+def clear_token_cache() -> None:
+    with _TOKEN_CACHE_LOCK:
+        _OAUTH_TOKEN_CACHE.clear()
 
 
 def tls(config: Row) -> ssl.SSLContext | bool:
@@ -26,16 +36,34 @@ def headers(config: Row, base: dict[str, str]) -> dict[str, str]:
         url = oauth["token_url"]
         if not url.startswith("https://"):
             raise ValueError("OAuth 令牌地址需要 HTTPS")
+        cache_key = hashlib.sha256(
+            f"{url}|{oauth['client_id']}|{oauth.get('scope', '')}".encode()
+        ).hexdigest()
+        now = time.monotonic()
+        with _TOKEN_CACHE_LOCK:
+            cached = _OAUTH_TOKEN_CACHE.get(cache_key)
+        if cached and cached[1] > now:
+            base["Authorization"] = "Bearer " + cached[0]
+            return base
         with httpx.Client(timeout=10, verify=tls(config)) as client:
-            token = (
+            payload = (
                 client.post(
                     url,
                     auth=(oauth["client_id"], oauth["client_secret"]),
                     data={"grant_type": "client_credentials", "scope": oauth.get("scope", "")},
                 )
                 .raise_for_status()
-                .json()["access_token"]
+                .json()
             )
+            token = str(payload["access_token"])
+            raw_exp = payload.get("expires_in", oauth.get("cache_ttl"))
+        if raw_exp is not None:
+            expires_in = float(raw_exp)
+            if expires_in > 0:
+                margin = min(60.0, expires_in * 0.1)
+                ttl = max(5.0, expires_in - margin)
+                with _TOKEN_CACHE_LOCK:
+                    _OAUTH_TOKEN_CACHE[cache_key] = (token, now + ttl)
         base["Authorization"] = "Bearer " + token
     return base
 
@@ -122,3 +150,36 @@ def rest_get(client: httpx.Client, url: str, args: Row, cfg: Row, auth: dict[str
             return response.text
 
     return drain(fetch, args, cfg)
+
+
+def rest_post_query(
+    client: httpx.Client,
+    url: str,
+    body: Row,
+    cfg: Row,
+    auth: dict[str, str],
+    *,
+    query_params: Row | None = None,
+) -> Any:
+    """Execute a read-only POST search query with retry on transient 429/5xx and pagination support."""
+
+    def fetch(payload: Row) -> Any:
+        response: httpx.Response | None = None
+        for attempt in range(3):
+            response = client.post(
+                url, headers=auth, params=query_params or None, json=payload
+            )
+            if response.status_code not in (429, 500, 502, 503, 504) or attempt == 2:
+                break
+            delay = response.headers.get("Retry-After", "")
+            if delay and (not delay.isdigit() or int(delay) > 5):
+                raise ValueError("服务限流，请稍后重试")
+            time.sleep(float(delay) if delay else 0.2 * 2**attempt)
+        assert response is not None
+        response.raise_for_status()
+        try:
+            return response.json()
+        except ValueError:
+            raise ValueError("远端 POST 查询响应不是合法 JSON") from None
+
+    return drain(fetch, body, cfg)

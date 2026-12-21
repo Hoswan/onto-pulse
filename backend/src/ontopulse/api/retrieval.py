@@ -25,6 +25,7 @@ from ontopulse.retrieval.resolver import (
     query_ontology_object,
     resolve_intent,
     show_schema_entity,
+    traverse_relation_instances,
 )
 
 router = APIRouter(tags=["retrieval-and-mcp"])
@@ -74,15 +75,51 @@ class SearchRequest(BaseModel):
     limit: int = Field(default=10, ge=1, le=50)
 
 
+@router.get("/api/v1/namespaces/{slug}/schema/views")
+async def api_schema_views(
+    slug: str,
+    session: AsyncSession = Depends(get_db_session),
+) -> dict[str, Any]:
+    """L0 progressive discovery: list curated semantic Views for scalable workspace navigation."""
+    from ontopulse.models.orm import OntologyView
+
+    ns = await get_namespace_or_404(session, slug)
+    rows = list(
+        (
+            await session.scalars(
+                select(OntologyView)
+                .where(OntologyView.namespace_id == ns.id)
+                .order_by(OntologyView.slug.asc())
+            )
+        ).all()
+    )
+    return {
+        "views": [
+            {
+                "id": str(v.id),
+                "slug": v.slug,
+                "name": v.name,
+                "description": v.description,
+                "class_names": v.class_names or [],
+                "relation_names": v.relation_names or [],
+                "metric_names": v.metric_names or [],
+                "action_names": v.action_names or [],
+            }
+            for v in rows
+        ]
+    }
+
+
 @router.get("/api/v1/namespaces/{slug}/schema/discover")
 async def api_schema_discover(
     slug: str,
     domain: str | None = None,
+    view: str | None = None,
     session: AsyncSession = Depends(get_db_session),
 ) -> dict[str, Any]:
     """L0 progressive discovery: compact catalog of published business objects, metrics, and actions."""
     ns = await get_namespace_or_404(session, slug)
-    return await discover_catalog(session, ns.id, domain_tag=domain)
+    return await discover_catalog(session, ns.id, domain_tag=domain, view_slug=view)
 
 
 @router.get("/api/v1/namespaces/{slug}/schema/show/{name}")
@@ -93,7 +130,7 @@ async def api_schema_show(
     include_groundings: bool = False,
     session: AsyncSession = Depends(get_db_session),
 ) -> dict[str, Any]:
-    """L1 progressive inspection: show one published class (with relations), metric, or action."""
+    """L1 progressive inspection: show one published class (with relations & query contract), metric, or action."""
     ns = await get_namespace_or_404(session, slug)
     return await show_schema_entity(
         session, ns.id, name=name, hops=hops, include_groundings=include_groundings
@@ -149,7 +186,7 @@ async def api_query_object(
     authorization: str | None = Header(default=None),
     session: AsyncSession = Depends(get_db_session),
 ) -> dict[str, Any]:
-    """Protocol-transparent ontology object query across DB, REST API, and External MCP with auto PII redaction."""
+    """Protocol-transparent ontology object query across DB, REST API (GET/POST), and External MCP with auto PII redaction."""
     ns = await get_namespace_or_404(session, slug)
     grant = await _resolve_optional_grant(
         session, ns.id, _extract_grant_header(x_grant_key, authorization)
@@ -163,6 +200,45 @@ async def api_query_object(
         offset=body.offset,
         cursor=body.cursor,
         rollup=body.rollup,
+        limit=body.limit,
+        grant=grant,
+    )
+
+
+class RelationQueryRequest(BaseModel):
+    source_class: str = Field(..., min_length=1)
+    relation_name: str = Field(..., min_length=1)
+    source_ids: list[Any] | None = None
+    source_filters: dict[str, Any] | None = None
+    direction: str = Field(default="auto", pattern=r"^(auto|outgoing|incoming)$")
+    target_filters: dict[str, Any] | None = None
+    target_fields: list[str] | None = None
+    limit: int = Field(default=50, ge=1, le=200)
+
+
+@router.post("/api/v1/namespaces/{slug}/query/relation")
+async def api_query_relation(
+    slug: str,
+    body: RelationQueryRequest,
+    x_grant_key: str | None = Header(default=None),
+    authorization: str | None = Header(default=None),
+    session: AsyncSession = Depends(get_db_session),
+) -> dict[str, Any]:
+    """Executable instance-level graph traversal along a published OntologyRelation."""
+    ns = await get_namespace_or_404(session, slug)
+    grant = await _resolve_optional_grant(
+        session, ns.id, _extract_grant_header(x_grant_key, authorization)
+    )
+    return await traverse_relation_instances(
+        session,
+        ns.id,
+        source_class=body.source_class,
+        relation_name=body.relation_name,
+        source_ids=body.source_ids,
+        source_filters=body.source_filters,
+        direction=body.direction,
+        target_filters=body.target_filters,
+        target_fields=body.target_fields,
         limit=body.limit,
         grant=grant,
     )

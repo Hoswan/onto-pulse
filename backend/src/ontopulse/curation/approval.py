@@ -174,6 +174,11 @@ async def verify(
         params = generated
         await unclaimed(db, claim_keys(action, ctx))
     validate_params(action, params)
+    passed_param_checks, param_warnings = policy.evaluate_param_guardrails(params)
+    if passed_param_checks:
+        ctx["checks"] = [*list(ctx.get("checks") or []), *passed_param_checks]
+    if param_warnings:
+        ctx["warnings"] = [*list(ctx.get("warnings") or []), *param_warnings]
     return params, sha256_json(
         [
             ctx["action"],

@@ -244,6 +244,11 @@ class McpSourceConnector(BaseConnector):
 
     def probe(self, action: str, params: dict[str, Any]) -> ProbeResult:
         """Execute a live read-only tool call against the external MCP server."""
+        import time
+
+        from ontopulse.connectors.errors import classify_exception, detect_json_business_error
+        from ontopulse.connectors.resilience import get_circuit_breaker
+
         if action != "call_tool":
             return ProbeResult(ok=False, summary=f"Unsupported MCP probe action: '{action}'")
 
@@ -256,32 +261,58 @@ class McpSourceConnector(BaseConnector):
                 summary=f"Safety guard blocked potentially mutating upstream MCP tool '{tool_name}'",
             )
 
+        endpoint = self._endpoint()
+        src_key = f"mcp:{endpoint}"
+        cb = get_circuit_breaker()
+        if open_err := cb.check_open(src_key):
+            return ProbeResult(ok=False, summary=open_err.error, error_info=open_err.to_dict())
+
         arguments = dict(params.get("arguments") or {})
         try:
-            _, listed = self._request()
-            tool = next((x for x in listed["tools"] if x["name"] == tool_name), None)
-            if not tool or not self._readable(tool_name, tool):
-                return ProbeResult(ok=False, summary="该工具未确认为只读")
-
-            def fetch(args: dict[str, Any]) -> Any:
-                if self.legacy:
-                    res = self._rpc("tools/call", {"name": tool_name, "arguments": args}, req_id=3)
+            with cb.bulkhead(src_key):
+                cache = getattr(McpSourceConnector, "_tool_cache", None)
+                if cache is None:
+                    cache = {}
+                    McpSourceConnector._tool_cache = cache  # type: ignore[attr-defined]
+                now = time.monotonic()
+                cached = cache.get(endpoint)
+                if cached and cached[2] > now:
+                    listed, self.legacy = cached[0], cached[1]
                 else:
-                    _, res = self._request(tool_name, args)
-                if res.get("isError"):
-                    raise ValueError("上游工具执行失败")
-                return (
-                    res.get("structuredContent")
-                    if "structuredContent" in res
-                    else res.get("content") or res
-                )
+                    _, listed = self._request()
+                    cache[endpoint] = (listed, self.legacy, now + 120.0)
 
-            data = transport.drain(fetch, arguments, self.config)
-            return ProbeResult(
-                ok=True,
-                summary=f"Invoked upstream MCP tool `{tool_name}`",
-                data=data,
-                source_anchor=f"mcp_call:{self._endpoint()}#{tool_name}",
-            )
+                tool = next((x for x in listed["tools"] if x["name"] == tool_name), None)
+                if not tool or not self._readable(tool_name, tool):
+                    return ProbeResult(ok=False, summary="该工具未确认为只读")
+
+                def fetch(args: dict[str, Any]) -> Any:
+                    if self.legacy:
+                        res = self._rpc("tools/call", {"name": tool_name, "arguments": args}, req_id=3)
+                    else:
+                        _, res = self._request(tool_name, args)
+                    if res.get("isError"):
+                        raise ValueError(str(res.get("content") or "上游工具执行失败"))
+                    return (
+                        res.get("structuredContent")
+                        if "structuredContent" in res
+                        else res.get("content") or res
+                    )
+
+                data = transport.drain(fetch, arguments, self.config)
+                if biz_err := detect_json_business_error(data, f"{endpoint}#{tool_name}"):
+                    cb.record_failure(src_key, biz_err)
+                    return ProbeResult(
+                        ok=False, summary=biz_err.error, error_info=biz_err.to_dict()
+                    )
+                cb.record_success(src_key)
+                return ProbeResult(
+                    ok=True,
+                    summary=f"Invoked upstream MCP tool `{tool_name}`",
+                    data=data,
+                    source_anchor=f"mcp_call:{endpoint}#{tool_name}",
+                )
         except Exception as exc:
-            return ProbeResult(ok=False, summary=f"Upstream MCP tool call failed: {exc}")
+            err = classify_exception(exc, source_hint=f"mcp:{tool_name}")
+            cb.record_failure(src_key, err)
+            return ProbeResult(ok=False, summary=err.error, error_info=err.to_dict())

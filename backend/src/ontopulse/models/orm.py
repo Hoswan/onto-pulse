@@ -300,6 +300,16 @@ class OntologyClass(Base):
     display_name: Mapped[str] = mapped_column(String(256), default="", nullable=False)
     description: Mapped[str] = mapped_column(Text, default="", nullable=False)
     domain_tag: Mapped[str] = mapped_column(String(128), default="general", nullable=False)
+    # Dual-mode metamodel: persistent business "entity" vs runtime/time-windowed "observation"
+    entity_kind: Mapped[str] = mapped_column(
+        String(32), default="entity", server_default="entity", nullable=False
+    )
+    # Business identifier field (decoupled from required query inputs)
+    identifier_field: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    # Query contract: required_inputs, required_input_groups, default_time_window, supported_operators, capabilities
+    query_contract_json: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, default=dict, server_default="{}", nullable=False
+    )
     synonyms: Mapped[list[str]] = mapped_column(JSONB, default=list, nullable=False)
     # Server-derived trust boundary: true iff backed by at least one published R2RML table mapping
     is_mapped: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
@@ -381,6 +391,11 @@ class OntologyRelation(Base):
     inverse_name: Mapped[str | None] = mapped_column(String(128), nullable=True)
     description: Mapped[str] = mapped_column(Text, default="", nullable=False)
     join_hint: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    # Executable edge resolution spec: {"strategy": "foreign_key", "source_field": ..., "target_field": ...}
+    # or {"strategy": "resolver", "bridge_class": ..., "source_key": ..., "target_key": ...}
+    resolution_spec_json: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, default=dict, server_default="{}", nullable=False
+    )
     human_pinned: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     status: Mapped[str] = mapped_column(String(32), default=LifecycleStatus.DRAFT, nullable=False)
     created_at: Mapped[datetime] = mapped_column(
@@ -388,6 +403,34 @@ class OntologyRelation(Base):
     )
 
     ontology: Mapped["Ontology"] = relationship(back_populates="relations")
+
+
+class OntologyView(Base):
+    """Curated semantic subspace grouping classes, relations, metrics & actions for scalable discovery."""
+
+    __tablename__ = "ontology_views"
+    __table_args__ = (UniqueConstraint("namespace_id", "slug", name="uq_view_ns_slug"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    namespace_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("namespaces.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    slug: Mapped[str] = mapped_column(String(128), nullable=False)
+    name: Mapped[str] = mapped_column(String(256), nullable=False)
+    description: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    class_names: Mapped[list[str]] = mapped_column(JSONB, default=list, server_default="[]", nullable=False)
+    relation_names: Mapped[list[str]] = mapped_column(JSONB, default=list, server_default="[]", nullable=False)
+    metric_names: Mapped[list[str]] = mapped_column(JSONB, default=list, server_default="[]", nullable=False)
+    action_names: Mapped[list[str]] = mapped_column(JSONB, default=list, server_default="[]", nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
+    )
 
 
 class BusinessRule(Base):

@@ -401,6 +401,7 @@ class ProbeResponse(BaseModel):
     summary: str
     data: Any = None
     source_anchor: str = ""
+    error_info: dict[str, Any] | None = None
 
 
 @router.post("/{source_id}/probe", response_model=ProbeResponse)
@@ -423,4 +424,30 @@ async def probe_data_source(
         summary=res.summary,
         data=res.data,
         source_anchor=res.source_anchor,
+        error_info=res.error_info,
+    )
+
+
+class ProbeCapabilitiesRequest(BaseModel):
+    class_name: str | None = None
+    persist: bool = True
+
+
+@router.post("/{source_id}/probe-capabilities")
+async def probe_data_source_capabilities(
+    slug: str,
+    source_id: uuid.UUID,
+    body: ProbeCapabilitiesRequest | None = None,
+    session: AsyncSession = Depends(get_db_session),
+) -> dict[str, Any]:
+    """Run automated Capability Probe on published objects bound to this DataSource."""
+    from ontopulse.connectors.probe import probe_source_capabilities
+
+    ns = await get_namespace_or_404(session, slug)
+    src = await _get_source_or_404(session, ns.id, source_id)
+    return await probe_source_capabilities(
+        session,
+        ns.id,
+        src.id,
+        class_name=body.class_name if body else None,
     )
