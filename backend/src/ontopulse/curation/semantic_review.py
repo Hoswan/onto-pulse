@@ -20,8 +20,8 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from ontopulse.models.enums import LifecycleStatus
-from ontopulse.models.orm import OntologyClass, OntologyRelation, OntologyView
+from ontopulse.models.enums import LifecycleStatus, OntologyKind
+from ontopulse.models.orm import Ontology, OntologyClass, OntologyRelation, OntologyView
 
 _TECH_NOISE_RE = re.compile(r"^(?:tmp|temp|bak|backup|stg|staging|t_|tb_|tbl_|ods_|dwd_)", re.IGNORECASE)
 _JOIN_PAIR_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\s*=\s*[A-Za-z_][A-Za-z0-9_]*")
@@ -32,24 +32,33 @@ async def run_semantic_review(
     namespace_id: uuid.UUID,
     *,
     ontology_id: uuid.UUID | None = None,
+    include_builtin: bool = False,
 ) -> dict[str, Any]:
     """Run all 6 lightweight semantic readability checks over published classes, relations, and views."""
     now = datetime.now(UTC)
     cls_stmt = (
         select(OntologyClass)
+        .join(Ontology, Ontology.id == OntologyClass.ontology_id)
         .where(
             OntologyClass.namespace_id == namespace_id,
             OntologyClass.status == LifecycleStatus.PUBLISHED,
         )
         .options(selectinload(OntologyClass.properties))
     )
-    rel_stmt = select(OntologyRelation).where(
-        OntologyRelation.namespace_id == namespace_id,
-        OntologyRelation.status == LifecycleStatus.PUBLISHED,
+    rel_stmt = (
+        select(OntologyRelation)
+        .join(Ontology, Ontology.id == OntologyRelation.ontology_id)
+        .where(
+            OntologyRelation.namespace_id == namespace_id,
+            OntologyRelation.status == LifecycleStatus.PUBLISHED,
+        )
     )
     if ontology_id is not None:
         cls_stmt = cls_stmt.where(OntologyClass.ontology_id == ontology_id)
         rel_stmt = rel_stmt.where(OntologyRelation.ontology_id == ontology_id)
+    elif not include_builtin:
+        cls_stmt = cls_stmt.where(Ontology.kind != OntologyKind.BUILTIN)
+        rel_stmt = rel_stmt.where(Ontology.kind != OntologyKind.BUILTIN)
 
     classes = list((await session.scalars(cls_stmt)).all())
     relations = list((await session.scalars(rel_stmt)).all())

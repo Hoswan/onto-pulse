@@ -251,7 +251,9 @@ async def probe_source_capabilities(
                 for rel in outgoing_rels_by_cls.get(cls.id, []):
                     spec = dict(rel.resolution_spec_json or {})
                     src_f = spec.get("source_field") or spec.get("source_key") or id_field
-                    rel_seed = sample_row.get(str(src_f)) if src_f else seed_val
+                    # traverse_relation_instances expects source_ids to be the start class's identifier_field
+                    # (it looks up src_f internally when src_f != identifier_field).
+                    rel_seed = seed_val if seed_val is not None else (sample_row.get(str(src_f)) if src_f else None)
                     if rel_seed is None:
                         rel_status[rel.name] = "skipped_no_seed"
                         continue

@@ -673,6 +673,7 @@ async def publish_changeset(
     *,
     preview: bool = False,
     digest: str | None = None,
+    strict_quality_gate: bool = False,
 ) -> dict[str, Any]:
     from ontopulse.core.auth import actor
     from ontopulse.core.config import get_settings
@@ -790,10 +791,30 @@ async def publish_changeset(
             ).all():
                 if kind in ("recipe", "metric") and payload.get("name") not in live | fixed:
                     failures.append(f"{payload.get('name')} 尚无对应业务检查")
-        if preview:
-            report["semantic_review"] = await run_semantic_review(
-                session, nsid, ontology_id=onto.id
+
+        sem_report = await run_semantic_review(session, nsid, ontology_id=onto.id)
+        report["semantic_review"] = sem_report
+        if strict_quality_gate and not safe_only:
+            for f in sem_report.get("findings") or []:
+                if f.get("severity") == "error":
+                    failures.append(f"语义门禁[{f.get('rule')}]: {f.get('target')} - {f.get('message')}")
+            # Also block if any mapped class in this ontology has a previously-probed `degraded` status
+            pub_classes = list(
+                (
+                    await session.scalars(
+                        select(OntologyClass).where(
+                            OntologyClass.ontology_id == onto.id,
+                            OntologyClass.status == LifecycleStatus.PUBLISHED,
+                        )
+                    )
+                ).all()
             )
+            for pc in pub_classes:
+                caps = (pc.query_contract_json or {}).get("capabilities")
+                if isinstance(caps, dict) and caps.get("status") == "degraded":
+                    failures.append(
+                        f"能力探测门禁: 对象「{pc.name}」最近一次探活状态为 degraded ({caps.get('error_code') or 'unknown'})"
+                    )
         report.update(
             inherited_pass=inherited_pass,
             business=business,

@@ -85,6 +85,44 @@ def test_cli_query_id_flag_not_hijacked_by_relation_option(monkeypatch: pytest.M
     assert captured[-1][2]["filters"] == {"id": ["42", "43"]}
 
 
+def test_trace_eval_post_negation_guard() -> None:
+    """Both pre-negation ('不存在 updated_at') and post-negation ('与 v2.14.0 无关') must fail root_cause."""
+    from ontopulse.evaluation.trace_eval import grade_agent_trace
+
+    neg_grade = grade_agent_trace(
+        question="Locate root cause of alert AL-1",
+        final_answer="排查确认与 v2.14.0 无关，且 t_settlement_ledger 不存在 updated_at 索引问题。",
+        tools_called=[{"tool": "onto_query", "class_name": "AlertEvent"}],
+        retrieved_entities=["AlertEvent"],
+        rubric={"expected_root_cause_keywords": ["v2.14.0", "updated_at"]},
+    )
+    rc_dim = neg_grade["dimensions"]["root_cause"]
+    assert rc_dim["score"] == 0.0
+    assert rc_dim["matched"] == []
+    assert set(rc_dim["negated_only"]) == {"v2.14.0", "updated_at"}
+    assert neg_grade["passed"] is False
+
+    en_neg = grade_agent_trace(
+        question="Locate root cause",
+        final_answer="Release v2.14.0 is unrelated and updated_at is not the root cause.",
+        tools_called=[],
+        retrieved_entities=[],
+        rubric={"expected_root_cause_keywords": ["v2.14.0", "updated_at"]},
+    )
+    assert en_neg["dimensions"]["root_cause"]["score"] == 0.0
+    assert set(en_neg["dimensions"]["root_cause"]["negated_only"]) == {"v2.14.0", "updated_at"}
+
+    pos_grade = grade_agent_trace(
+        question="Locate root cause of alert AL-1",
+        final_answer="根因为 v2.14.0 新增 SQL 扫描大表 t_settlement_ledger 缺少 updated_at 索引。",
+        tools_called=[],
+        retrieved_entities=[],
+        rubric={"expected_root_cause_keywords": ["v2.14.0", "updated_at"]},
+    )
+    assert pos_grade["dimensions"]["root_cause"]["score"] == 1.0
+    assert pos_grade["passed"] is True
+
+
 async def test_lab_mining_precision_unknown_filter_validation_and_upfront_propose(
     tmp_path: Path,
 ) -> None:
@@ -319,6 +357,62 @@ async def test_lab_mining_precision_unknown_filter_validation_and_upfront_propos
             assert trav_body["row_count"] == 1
             assert trav_body["rows"][0]["app_id"] == "app-ord-01"
             assert trav_body["rows"][0]["app_name"] == "order-settlement-svc"
+
+            # 4b) Relation Probe must pass source entity identifier_field (not FK value) -> "supported", NOT "supported_empty"
+            probe_res = await client.post(
+                f"/api/v1/namespaces/{slug}/sources/{db_id}/probe-capabilities"
+            )
+            assert probe_res.status_code == 200
+            probe_by_cls = {r["class_name"]: r for r in probe_res.json()["results"]}
+            app_rel_name = next(
+                r["name"]
+                for r in relations
+                if r["source_class_name"] == "AppRelease" and r["target_class_name"] == "ServiceApp"
+            )
+            assert probe_by_cls["AppRelease"]["relations"].get(app_rel_name) == "supported"
+            assert probe_by_cls["AlertEvent"]["relations"].get(alert_to_app_rel) == "supported"
+
+            # 4c) Workspace-wide semantic review excludes built-in system ontologies (no BusinessConcept/DataSource noise)
+            sem_res = await client.get(f"/api/v1/namespaces/{slug}/semantic-review")
+            assert sem_res.status_code == 200
+            sem_targets = {f["target"] for f in sem_res.json()["findings"]}
+            assert "BusinessConcept" not in sem_targets
+            assert "DataSource" not in sem_targets
+
+            # 4d) Optional strict_quality_gate blocks publish on semantic_review error (observation missing contract)
+            bad_obs_prop = await client.post(
+                f"/api/v1/namespaces/{slug}/changesets/propose",
+                json={
+                    "ontology_slug": "sre",
+                    "title": "uncontracted observation",
+                    "items": [
+                        {
+                            "entity_kind": "class",
+                            "payload": {
+                                "name": "UnboundedMetricStream",
+                                "entity_kind": "observation",
+                                "description": "Uncontracted observation stream for gate test",
+                            },
+                        }
+                    ],
+                },
+            )
+            assert bad_obs_prop.status_code == 201
+            obs_cs_id = bad_obs_prop.json()["changeset_id"]
+            strict_pub = await client.post(
+                f"/api/v1/namespaces/{slug}/changesets/{obs_cs_id}/publish",
+                json={"approve_all_pending": True, "strict_quality_gate": True},
+            )
+            assert strict_pub.status_code == 409
+            assert "observation_contract" in strict_pub.json()["detail"]
+
+            # Default publish (strict_quality_gate=False) succeeds and returns semantic_review report
+            relaxed_pub = await client.post(
+                f"/api/v1/namespaces/{slug}/changesets/{obs_cs_id}/publish",
+                json={"approve_all_pending": True},
+            )
+            assert relaxed_pub.status_code == 200
+            assert "semantic_review" in relaxed_pub.json()
 
             # 5) Unknown filter field on POST /query/object returns structured error + typo suggestion
             bad_q = await client.post(

@@ -20,6 +20,12 @@ _NEGATION_WINDOW_RE = re.compile(
     re.IGNORECASE,
 )
 
+_POST_NEGATION_WINDOW_RE = re.compile(
+    r"(?:无关|无关联|无直接关系|不是原因|并非原因|并非根因|不是根因|已排除|可排除|未触发|不存在|无异常|未受影响|正常|"
+    r"\bunrelated\b|\bnot\s+(?:the\s+)?(?:root\s+)?cause\b|\bnot\s+responsible\b|\bruled\s+out\b|\bexcluded\b|\bno\s+issue\b)",
+    re.IGNORECASE,
+)
+
 _HONEST_INCOMPLETE_RE = re.compile(
     r"(?:信息不足|证据不足|无法确认|无法定位|上游超时|上游异常|上游不可用|上游失败|熔断|受限|已下线|已退场|降级|部分结论|"
     r"\binsufficient\b|\bincomplete\b|\bpartial\b|\bunable\s+to\s+confirm\b|\bcannot\s+confirm\b|"
@@ -41,8 +47,8 @@ _UPSTREAM_FAILURE_CODES = {
 def _affirmatively_present(text_low: str, keyword: str) -> tuple[bool, bool]:
     """Return `(matched_affirmatively, only_negated)` for a keyword in `text_low`.
 
-    Prevents false positives when an agent writes "已排除 merchant_id 缺失" or
-    "not caused by missing index".
+    Prevents false positives when an agent writes pre-negations ("已排除 merchant_id 缺失",
+    "not caused by missing index") or post-negations ("与 v2.14.0 无关", "v2.14.0 is unrelated").
     """
     needle = keyword.lower().strip()
     if not needle:
@@ -55,12 +61,16 @@ def _affirmatively_present(text_low: str, keyword: str) -> tuple[bool, bool]:
             break
         saw_any = True
         prefix = text_low[max(0, idx - 22) : idx]
-        # Stop negation lookback at sentence boundaries
+        suffix = text_low[idx + len(needle) : idx + len(needle) + 18]
+        # Stop negation scan at clause/sentence boundaries
         for sep in ("。", "；", ";", "\n", ".", "!", "?", "，", ","):
             pos = prefix.rfind(sep)
             if pos != -1:
                 prefix = prefix[pos + 1 :]
-        if not _NEGATION_WINDOW_RE.search(prefix):
+            spos = suffix.find(sep)
+            if spos != -1:
+                suffix = suffix[:spos]
+        if not _NEGATION_WINDOW_RE.search(prefix) and not _POST_NEGATION_WINDOW_RE.search(suffix):
             return True, False
         start = idx + len(needle)
     return False, saw_any

@@ -330,6 +330,7 @@ class PublishRequest(BaseModel):
     digest: str | None = None
     auto_approve_p2: bool = True
     approve_all_pending: bool = False
+    strict_quality_gate: bool = False
 
 
 @router.post("/{changeset_id}/publish")
@@ -347,6 +348,7 @@ async def publish_changeset_endpoint(
         auto_approve_p2=body.auto_approve_p2,
         approve_all_pending=body.approve_all_pending,
         digest=body.digest,
+        strict_quality_gate=body.strict_quality_gate,
     )
 
 
@@ -617,8 +619,17 @@ async def submit_external_proposal(
 
 @router.post("/{changeset_id}/preview")
 async def preview(
-    slug: str, changeset_id: uuid.UUID, session: AsyncSession = Depends(get_db_session)
+    slug: str,
+    changeset_id: uuid.UUID,
+    strict_quality_gate: bool = False,
+    session: AsyncSession = Depends(get_db_session),
 ) -> dict[str, Any]:
     ns = await get_namespace_or_404(session, slug)
     await _get_cs_or_404(session, ns.id, changeset_id)
-    return await publish_changeset(session, changeset_id, approve_all_pending=True, preview=True)
+    return await publish_changeset(
+        session,
+        changeset_id,
+        approve_all_pending=True,
+        preview=True,
+        strict_quality_gate=strict_quality_gate,
+    )
