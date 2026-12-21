@@ -181,10 +181,13 @@ async def test_retrieval_trace_routing_and_eval_auto_generation(tmp_path: Path) 
                 "onto_resolve",
                 "onto_schema_discover",
                 "onto_schema_show",
+                "onto_schema_wiki",
                 "onto_query_object",
                 "onto_query_relation",
                 "onto_query_operator",
                 "onto_query_metric",
+                "onto_playbook_search",
+                "onto_playbook_show",
                 "onto_retrieve",
                 "onto_report_trace",
             } == tool_names

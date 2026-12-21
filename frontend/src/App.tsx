@@ -46,6 +46,9 @@ const LivingGraphView = lazy(() =>
 const GovernanceCenter = lazy(() =>
   import("./components/GovernanceCenter").then((m) => ({ default: m.GovernanceCenter })),
 );
+const PlaybooksView = lazy(() =>
+  import("./components/PlaybooksView").then((m) => ({ default: m.PlaybooksView })),
+);
 
 type ActiveView =
   | "inbox"
@@ -60,6 +63,7 @@ type ActiveView =
   | "review"
   | "ontologies"
   | "metrics"
+  | "playbooks"
   | "sources"
   | "playground"
   | "serving"
@@ -79,6 +83,7 @@ const VIEW_META: Record<ActiveView, { group: string; label: string }> = {
   review: { group: "本体挖掘", label: "变更评审" },
   ontologies: { group: "本体图谱", label: "本体目录" },
   metrics: { group: "本体图谱", label: "指标口径" },
+  playbooks: { group: "本体图谱", label: "场景手册" },
   sources: { group: "配置", label: "数据源" },
   playground: { group: "本体评测", label: "检索验证" },
   serving: { group: "配置", label: "Agent 接入" },
@@ -422,7 +427,7 @@ export function App() {
     {
       label: "本体",
       items: [
-        { key: "live", icon: Network, visible: admin, tabs: ["live", "ontologies", "metrics"],
+        { key: "live", icon: Network, visible: admin, tabs: ["live", "ontologies", "metrics", "playbooks"],
           badge: driftHasChanges ? "漂移" : undefined },
         { key: "mine", icon: ScanSearch, visible: builder, badge: pendingCount,
           tabs: admin ? ["mine", "review"] : undefined },
@@ -779,6 +784,22 @@ export function App() {
               onJumpToMining={() => navigate("mine")}
               onJumpToSources={() => navigate("sources")}
               onJumpToPlayground={() => navigate("playground")}
+              onBanner={setStatusBanner}
+            />
+          )}
+
+          {/* View 0b: 场景手册与概念 Wiki */}
+          {view === "playbooks" && activeNs && (
+            <PlaybooksView
+              key={`pb-${activeNs}`}
+              namespaceSlug={activeNs}
+              onJumpToReview={async (csId) => {
+                if (csId) {
+                  setActiveCsId(csId);
+                  await refreshChangeset(csId);
+                }
+                navigate("review");
+              }}
               onBanner={setStatusBanner}
             />
           )}

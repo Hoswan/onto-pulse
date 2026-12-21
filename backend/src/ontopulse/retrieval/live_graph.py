@@ -235,6 +235,10 @@ async def build_living_graph(
                     class_primary_table.setdefault(cls.id, t_name)
 
     # 5. Build Metric Nodes & Metric -> Class Lineage (`measures` edges)
+    from ontopulse.retrieval.playbooks import get_wiki_pointers_bulk
+
+    wiki_bulk = await get_wiki_pointers_bulk(session, namespace_id)
+
     metric_nodes: list[dict[str, Any]] = []
     lineage_edges: list[dict[str, Any]] = []
     dependent_metrics_by_class: dict[uuid.UUID, list[dict[str, Any]]] = {}
@@ -380,6 +384,7 @@ async def build_living_graph(
                 "execution_mode": execution_mode,
                 "live_error": live_error,
                 "pulsed_at": pulsed_at,
+                "wiki": wiki_bulk.get(("metric", m.name.lower()), []),
             }
         )
 
@@ -529,6 +534,7 @@ async def build_living_graph(
                 "last_used_at": cls_last_used,
                 "dependent_metrics": dependent_metrics_by_class.get(cls.id, []),
                 "operators": operators_by_class.get(cls.id, []),
+                "wiki": wiki_bulk.get(("object", cls.name.lower()), []),
             }
         )
 
@@ -548,6 +554,7 @@ async def build_living_graph(
                 "cardinality": rel.cardinality,
                 "join_hint": rel.join_hint,
                 "description": rel.description,
+                "wiki": wiki_bulk.get(("relation", rel.name.lower()), []),
             }
         )
 

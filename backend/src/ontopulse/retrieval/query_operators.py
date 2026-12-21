@@ -208,7 +208,16 @@ async def describe_query_operator(
             ),
         }
 
+    from ontopulse.retrieval.playbooks import get_wiki_pointers_for_target
+
     qname = operator_qualified_name(op, bound_cls)
+    wiki_ptrs = await get_wiki_pointers_for_target(
+        session,
+        namespace_id,
+        "operator",
+        qname,
+        aliases=[op.name, *(op.aliases or [])],
+    )
     return {
         "found": True,
         "kind": "operator",
@@ -223,6 +232,7 @@ async def describe_query_operator(
         "query_contract": op.query_contract_json or {},
         "aliases": op.aliases or [],
         "retire_at": op.retire_at.isoformat() if op.retire_at else None,
+        "wiki": wiki_ptrs,
         "example_command": _build_operator_example(op, bound_cls),
     }
 

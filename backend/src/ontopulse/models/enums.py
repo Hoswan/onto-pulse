@@ -247,3 +247,30 @@ class ClassEntityKind(StrEnum):
     ENTITY = "entity"
     OBSERVATION = "observation"
 
+
+class DocKind(StrEnum):
+    WIKI = "wiki"
+    PLAYBOOK = "playbook"
+
+
+class DocOrigin(StrEnum):
+    MANUAL = "manual"
+    EXTRACTED = "extracted"
+    SYNTHESIZED = "synthesized"
+    TRACE_MINED = "trace_mined"
+
+
+class DocTargetKind(StrEnum):
+    OBJECT = "object"
+    RELATION = "relation"
+    OPERATOR = "operator"
+    METRIC = "metric"
+    ACTION = "action"
+
+
+class DocBindingRole(StrEnum):
+    PRIMARY_WIKI = "primary_wiki"
+    REFERENCE_WIKI = "reference_wiki"
+    PLAYBOOK_USES = "playbook_uses"
+
+

@@ -29,13 +29,13 @@ def record_object(name: str) -> None:
 
 
 READ = re.compile(
-    r"GET (schema/(views|discover|show/[^/]+|operator/[^/]+|action/[^/]+)|operators|semantic-review)"
+    r"GET (schema/(views|discover|show/[^/]+|operator/.+|action/[^/]+|wiki/.+)|operators|playbooks(/[^/]+)?|wikis|semantic-review)"
 )
 CONSUME = re.compile(
-    r"POST (retrieve/(search|traverse|ask|sql)|resolve|query/(object|relation|operator|metric)|mcp|traces)"
+    r"POST (retrieve/(search|traverse|ask|sql)|resolve|query/(object|relation|operator|metric)|playbooks/search|mcp|traces)"
 )
 TASK = re.compile(
-    r"GET (ontologies|sources|sources/[a-f0-9-]+/assets|changesets|evaluations/scenarios|operators|semantic-review)|POST (changesets/propose|evaluations/runs|evaluations/traces/grade|query/(relation|operator|metric))"
+    r"GET (ontologies|sources|sources/[a-f0-9-]+/assets|changesets|evaluations/scenarios|operators|playbooks(/[^/]+)?|wikis|schema/wiki/.+|semantic-review)|POST (changesets/propose|evaluations/runs|evaluations/traces/grade|query/(relation|operator|metric)|playbooks/(search|distill))"
 )
 DAEMON = re.compile(
     r"GET runtimes|POST (runtimes/register|runtimes/[a-f0-9-]+/heartbeat|tasks/claim)"

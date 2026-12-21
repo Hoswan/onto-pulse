@@ -274,6 +274,9 @@ class Ontology(Base):
     query_operators: Mapped[list["OntologyQueryOperator"]] = relationship(
         back_populates="ontology", cascade="all, delete-orphan"
     )
+    knowledge_docs: Mapped[list["KnowledgeDoc"]] = relationship(
+        back_populates="ontology", cascade="all, delete-orphan"
+    )
 
 
 class OntologyClass(Base):
@@ -590,6 +593,117 @@ class OntologyQueryOperator(Base):
     )
 
     ontology: Mapped["Ontology"] = relationship(back_populates="query_operators")
+
+
+class KnowledgeDoc(Base):
+    """Whole-document governed Playbook (procedural scenario guide) or Concept Wiki (semantic reference)."""
+
+    __tablename__ = "knowledge_docs"
+    __table_args__ = (
+        UniqueConstraint("namespace_id", "slug", name="uq_kdoc_ns_slug"),
+        Index("ix_kdoc_ns_kind_status", "namespace_id", "kind", "status"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    namespace_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("namespaces.id", ondelete="CASCADE"), nullable=False
+    )
+    ontology_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("ontologies.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    slug: Mapped[str] = mapped_column(String(128), nullable=False)
+    # "playbook" (procedural scenario guide) | "wiki" (concept reference attached to ontology elements)
+    kind: Mapped[str] = mapped_column(String(32), default="wiki", server_default="wiki", nullable=False)
+    # "manual" | "extracted" | "synthesized" | "trace_mined"
+    origin: Mapped[str] = mapped_column(
+        String(32), default="manual", server_default="manual", nullable=False
+    )
+    title: Mapped[str] = mapped_column(String(256), nullable=False)
+    summary: Mapped[str] = mapped_column(Text, default="", server_default="", nullable=False)
+    content_markdown: Mapped[str] = mapped_column(Text, default="", server_default="", nullable=False)
+    # Playbook-specific intent routing & semi-structured steps
+    when_to_use: Mapped[str] = mapped_column(Text, default="", server_default="", nullable=False)
+    triggers: Mapped[list[str]] = mapped_column(
+        JSONB, default=list, server_default="[]", nullable=False
+    )
+    steps_json: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSONB, default=list, server_default="[]", nullable=False
+    )
+    view_slugs: Mapped[list[str]] = mapped_column(
+        JSONB, default=list, server_default="[]", nullable=False
+    )
+    # Source provenance & drift tracking
+    source_url: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    source_asset_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("physical_assets.id", ondelete="SET NULL"), nullable=True
+    )
+    source_anchors: Mapped[list[str]] = mapped_column(
+        JSONB, default=list, server_default="[]", nullable=False
+    )
+    content_hash: Mapped[str] = mapped_column(
+        String(64), default="", server_default="", nullable=False
+    )
+    is_stale: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default="false", nullable=False
+    )
+    stale_reason: Mapped[str] = mapped_column(Text, default="", server_default="", nullable=False)
+    human_pinned: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default="false", nullable=False
+    )
+    status: Mapped[str] = mapped_column(
+        String(32), default=LifecycleStatus.PUBLISHED, server_default="published", nullable=False
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
+    )
+
+    ontology: Mapped["Ontology"] = relationship(back_populates="knowledge_docs")
+    bindings: Mapped[list["KnowledgeBinding"]] = relationship(
+        back_populates="doc", cascade="all, delete-orphan"
+    )
+
+
+class KnowledgeBinding(Base):
+    """Links a Playbook or Concept Wiki to Objects, Relations, Query Operators, Metrics, or Actions."""
+
+    __tablename__ = "knowledge_bindings"
+    __table_args__ = (
+        UniqueConstraint(
+            "namespace_id",
+            "doc_id",
+            "target_kind",
+            "target_name",
+            "binding_role",
+            name="uq_kbinding_doc_target",
+        ),
+        Index("ix_kbinding_ns_target", "namespace_id", "target_kind", "target_name"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    namespace_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("namespaces.id", ondelete="CASCADE"), nullable=False
+    )
+    doc_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("knowledge_docs.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    # "object" | "relation" | "operator" | "metric" | "action"
+    target_kind: Mapped[str] = mapped_column(String(32), nullable=False)
+    target_name: Mapped[str] = mapped_column(String(256), nullable=False)
+    # "primary_wiki" | "reference_wiki" | "playbook_uses"
+    binding_role: Mapped[str] = mapped_column(
+        String(32), default="primary_wiki", server_default="primary_wiki", nullable=False
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+    doc: Mapped["KnowledgeDoc"] = relationship(back_populates="bindings")
 
 
 # ---------------------------------------------------------------------------

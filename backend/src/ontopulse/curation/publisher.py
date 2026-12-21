@@ -25,6 +25,8 @@ from ontopulse.models.orm import (
     CrossSourceConflict,
     GovernedMetric,
     GroundingLink,
+    KnowledgeBinding,
+    KnowledgeDoc,
     Namespace,
     Ontology,
     OntologyAction,
@@ -172,7 +174,14 @@ async def _apply_changeset(
         ).all()
     }
     for it in actionable:
-        if it.entity_kind != "conflict" and not it.payload_json.get("name"):
+        if it.entity_kind in ("playbook", "wiki"):
+            if not (
+                it.payload_json.get("title")
+                or it.payload_json.get("name")
+                or it.payload_json.get("slug")
+            ):
+                raise HTTPException(422, f"{it.entity_kind} 提案缺少标题或名称")
+        elif it.entity_kind != "conflict" and not it.payload_json.get("name"):
             raise HTTPException(422, "提案缺少名称")
         for spec in [
             *it.payload_json.get("groundings", []),
@@ -227,6 +236,8 @@ async def _apply_changeset(
     rules_published = 0
     metrics_published = 0
     operators_published = 0
+    playbooks_published = 0
+    wikis_published = 0
     groundings_published = 0
 
     # Pass 1: Upsert Classes, Properties & GroundingLinks
@@ -648,6 +659,121 @@ async def _apply_changeset(
             it.entity_id = op_row.id
             operators_published += 1
 
+    # Pass 5: Upsert Governed Playbooks & Concept Wikis + Bindings
+    from ontopulse.retrieval.playbooks import (
+        VALID_DOC_ORIGINS,
+        _normalize_bindings,
+        doc_content_hash,
+        slugify_doc_name,
+    )
+
+    for it in actionable:
+        if it.entity_kind not in ("playbook", "wiki"):
+            continue
+        p = dict(it.payload_json or {})
+        doc_kind = it.entity_kind
+        title = str(p.get("title") or p.get("name") or p.get("slug") or "").strip()
+        slug_val = slugify_doc_name(str(p.get("slug") or p.get("name") or title), prefix=doc_kind)
+        content_md = str(p.get("content_markdown") or p.get("content") or "")
+        summary = str(p.get("summary") or "")
+        origin = str(p.get("origin") or ("extracted" if doc_kind == "playbook" else "synthesized")).lower()
+        if origin not in VALID_DOC_ORIGINS:
+            origin = "manual"
+        pinned = bool(p.get("human_pinned", it.decision_dossier.get("human_pinned", False)))
+        source_asset_id_val: uuid.UUID | None = None
+        if p.get("source_asset_id"):
+            try:
+                source_asset_id_val = uuid.UUID(str(p["source_asset_id"]))
+            except ValueError:
+                source_asset_id_val = None
+
+        prior_doc = await session.scalar(
+            select(KnowledgeDoc).where(
+                KnowledgeDoc.namespace_id == cs.namespace_id,
+                KnowledgeDoc.slug == slug_val,
+            )
+        )
+        digest_val = doc_content_hash(content_md, title=title, summary=summary)
+        if prior_doc is None:
+            doc_row = KnowledgeDoc(
+                namespace_id=cs.namespace_id,
+                ontology_id=onto.id,
+                slug=slug_val,
+                kind=doc_kind,
+                origin=origin,
+                title=title,
+                summary=summary,
+                content_markdown=content_md,
+                when_to_use=str(p.get("when_to_use") or ""),
+                triggers=[str(t).strip() for t in (p.get("triggers") or []) if str(t).strip()],
+                steps_json=list(p.get("steps") or p.get("steps_json") or []),
+                view_slugs=[str(v).strip() for v in (p.get("view_slugs") or []) if str(v).strip()],
+                source_url=str(p["source_url"]).strip() if p.get("source_url") else None,
+                source_asset_id=source_asset_id_val,
+                source_anchors=[str(a).strip() for a in (p.get("source_anchors") or []) if str(a).strip()],
+                content_hash=digest_val,
+                is_stale=False,
+                stale_reason="",
+                human_pinned=pinned,
+                status=LifecycleStatus.PUBLISHED,
+            )
+            session.add(doc_row)
+        else:
+            doc_row = prior_doc
+            # Respect human_pinned unless explicitly amended/pinned by human decision
+            if not (prior_doc.human_pinned and it.decision_status != DecisionStatus.AMENDED and not pinned):
+                doc_row.ontology_id = onto.id
+                doc_row.kind = doc_kind
+                doc_row.origin = origin
+                doc_row.title = title
+                doc_row.summary = summary
+                doc_row.content_markdown = content_md
+                if "when_to_use" in p:
+                    doc_row.when_to_use = str(p.get("when_to_use") or "")
+                if "triggers" in p:
+                    doc_row.triggers = [str(t).strip() for t in (p.get("triggers") or []) if str(t).strip()]
+                if "steps" in p or "steps_json" in p:
+                    doc_row.steps_json = list(p.get("steps") or p.get("steps_json") or [])
+                if "view_slugs" in p:
+                    doc_row.view_slugs = [str(v).strip() for v in (p.get("view_slugs") or []) if str(v).strip()]
+                if "source_url" in p:
+                    doc_row.source_url = str(p["source_url"]).strip() if p.get("source_url") else None
+                if source_asset_id_val is not None:
+                    doc_row.source_asset_id = source_asset_id_val
+                if "source_anchors" in p:
+                    doc_row.source_anchors = [
+                        str(a).strip() for a in (p.get("source_anchors") or []) if str(a).strip()
+                    ]
+                doc_row.content_hash = digest_val
+                doc_row.is_stale = False
+                doc_row.stale_reason = ""
+                doc_row.human_pinned = pinned or bool(doc_row.human_pinned)
+                doc_row.status = LifecycleStatus.PUBLISHED
+        await session.flush()
+
+        raw_bindings = p.get("bindings")
+        if raw_bindings is not None:
+            default_role = "playbook_uses" if doc_kind == "playbook" else "primary_wiki"
+            norm_b = _normalize_bindings(raw_bindings, default_role=default_role)
+            await session.execute(delete(KnowledgeBinding).where(KnowledgeBinding.doc_id == doc_row.id))
+            for b in norm_b:
+                session.add(
+                    KnowledgeBinding(
+                        namespace_id=cs.namespace_id,
+                        doc_id=doc_row.id,
+                        target_kind=b["target_kind"],
+                        target_name=b["target_name"],
+                        binding_role=b["binding_role"],
+                    )
+                )
+            await session.flush()
+
+        it.entity_id = doc_row.id
+        if doc_kind == "playbook":
+            playbooks_published += 1
+        else:
+            wikis_published += 1
+
     await session.flush()
     samples = []
     for it in actionable:
@@ -705,6 +831,8 @@ async def _apply_changeset(
         "rules_published": rules_published,
         "metrics_published": metrics_published,
         "operators_published": operators_published,
+        "playbooks_published": playbooks_published,
+        "wikis_published": wikis_published,
         "groundings_published": groundings_published,
         "safe_metadata_only": safe_metadata_only,
         "w3c_valid": w3c_report.validation.valid,

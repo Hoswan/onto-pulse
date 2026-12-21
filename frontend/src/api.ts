@@ -7,10 +7,12 @@ import type {
   EvalRun,
   EvalScenario,
   ExecutionRecipe,
+  KnowledgeDocDetail,
   LivingGraphResponse,
   Namespace,
   OntologyInfo,
   OntologyViewInfo,
+  TargetWikiResponse,
   W3CExport,
 } from "./types";
 
@@ -360,4 +362,83 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ class_name: className || null, persist: true }),
     }),
+
+  listPlaybooks: (slug: string, params?: { view?: string; about?: string; include_drafts?: boolean }) => {
+    const qs = new URLSearchParams();
+    if (params?.view) qs.set("view", params.view);
+    if (params?.about) qs.set("about", params.about);
+    if (params?.include_drafts) qs.set("include_drafts", "true");
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return req<{ playbooks: KnowledgeDocDetail[]; count: number }>(`/namespaces/${slug}/playbooks${suffix}`);
+  },
+  searchPlaybooks: (slug: string, query: string, view?: string) =>
+    req<{ playbooks: KnowledgeDocDetail[]; count: number; hint: string }>(
+      `/namespaces/${slug}/playbooks/search`,
+      { method: "POST", body: JSON.stringify({ query, view: view || null, limit: 10 }) },
+    ),
+  getPlaybook: (slug: string, docSlug: string) =>
+    req<{ found: boolean; playbook: KnowledgeDocDetail | null }>(`/namespaces/${slug}/playbooks/${encodeURIComponent(docSlug)}`),
+  saveKnowledgeDoc: (
+    slug: string,
+    body: {
+      kind: "playbook" | "wiki";
+      slug?: string;
+      title: string;
+      summary?: string;
+      content_markdown: string;
+      when_to_use?: string;
+      triggers?: string[];
+      bindings?: Array<{ target_kind: string; target_name: string; binding_role?: string }>;
+      source_url?: string | null;
+      human_pinned?: boolean;
+    },
+  ) =>
+    req<{ ok: boolean; doc: KnowledgeDocDetail }>(`/namespaces/${slug}/playbooks`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  patchKnowledgeDoc: (
+    slug: string,
+    docSlug: string,
+    body: {
+      title?: string;
+      summary?: string;
+      content_markdown?: string;
+      when_to_use?: string;
+      triggers?: string[];
+      human_pinned?: boolean;
+      clear_stale?: boolean;
+    },
+  ) =>
+    req<{ ok: boolean; doc: KnowledgeDocDetail }>(
+      `/namespaces/${slug}/playbooks/${encodeURIComponent(docSlug)}`,
+      { method: "PATCH", body: JSON.stringify(body) },
+    ),
+  distillPlaybooks: (slug: string, minSteps = 2) =>
+    req<{
+      traces_scanned: number;
+      eligible_traces: number;
+      playbooks_proposed: number;
+      changeset_id: string | null;
+      message?: string;
+    }>(`/namespaces/${slug}/playbooks/distill`, {
+      method: "POST",
+      body: JSON.stringify({ min_steps: minSteps, include_analyzed: true }),
+    }),
+  listWikis: (
+    slug: string,
+    params?: { target_kind?: string; origin?: string; stale_only?: boolean; search?: string },
+  ) => {
+    const qs = new URLSearchParams();
+    if (params?.target_kind) qs.set("target_kind", params.target_kind);
+    if (params?.origin) qs.set("origin", params.origin);
+    if (params?.stale_only) qs.set("stale_only", "true");
+    if (params?.search) qs.set("search", params.search);
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return req<{ wikis: KnowledgeDocDetail[]; count: number }>(`/namespaces/${slug}/wikis${suffix}`);
+  },
+  getTargetWiki: (slug: string, targetRef: string, kind = "auto") =>
+    req<TargetWikiResponse>(
+      `/namespaces/${slug}/schema/wiki/${encodeURIComponent(targetRef)}?kind=${encodeURIComponent(kind)}`,
+    ),
 };

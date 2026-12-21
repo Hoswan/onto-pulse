@@ -225,6 +225,8 @@ class TraceCreate(BaseModel):
     answer: str = ""
     tier_used: str = ""
     sql_executed: str | None = None
+    tools_called: list[dict[str, Any]] = Field(default_factory=list)
+    retrieved_entities: list[str] = Field(default_factory=list)
     feedback_signal: str = "neutral"
     correction_note: str = ""
     agent_name: str = "external-agent"
@@ -245,6 +247,8 @@ async def submit_agent_trace(
         answer=body.answer,
         tier_used=body.tier_used,
         sql_executed=body.sql_executed,
+        tools_called=body.tools_called,
+        retrieved_entities=body.retrieved_entities,
         feedback_signal=body.feedback_signal,
         correction_note=body.correction_note,
         agent_name=body.agent_name,

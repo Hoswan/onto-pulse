@@ -16,6 +16,7 @@ import {
   AlertTriangle,
   ArrowRight,
   BarChart3,
+  BookOpen,
   Boxes,
   Clock,
   Database,
@@ -28,6 +29,7 @@ import {
 import { api } from "../api";
 import type {
   EvolutionEvent,
+  KnowledgeDocDetail,
   LivingClassNode,
   LivingGraphResponse,
   LivingMetricNode,
@@ -537,6 +539,71 @@ export function LivingGraphView({
     [graph, selectedNodeId]
   );
 
+  const [selectedWiki, setSelectedWiki] = useState<KnowledgeDocDetail | null>(null);
+  const [wikiLoading, setWikiLoading] = useState(false);
+  const [wikiEditing, setWikiEditing] = useState(false);
+  const [wikiDraft, setWikiDraft] = useState("");
+  const [wikiSaving, setWikiSaving] = useState(false);
+
+  const wikiTargetKind = selectedClass ? "object" : selectedMetric ? "metric" : null;
+  const wikiTargetName = selectedClass ? selectedClass.name : selectedMetric ? selectedMetric.name : null;
+
+  useEffect(() => {
+    setWikiEditing(false);
+    if (!namespaceSlug || !wikiTargetKind || !wikiTargetName) {
+      setSelectedWiki(null);
+      return;
+    }
+    let alive = true;
+    setWikiLoading(true);
+    void api
+      .getTargetWiki(namespaceSlug, wikiTargetName, wikiTargetKind)
+      .then((res) => {
+        if (!alive) return;
+        setSelectedWiki(res.primary_wiki || null);
+        setWikiDraft(res.primary_wiki?.content_markdown || "");
+      })
+      .catch(() => {
+        if (alive) setSelectedWiki(null);
+      })
+      .finally(() => {
+        if (alive) setWikiLoading(false);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [namespaceSlug, wikiTargetKind, wikiTargetName]);
+
+  const handleSaveInlineWiki = async () => {
+    if (!wikiTargetKind || !wikiTargetName || !wikiDraft.trim()) return;
+    setWikiSaving(true);
+    try {
+      if (selectedWiki) {
+        const res = await api.patchKnowledgeDoc(namespaceSlug, selectedWiki.slug, {
+          content_markdown: wikiDraft,
+          human_pinned: true,
+        });
+        setSelectedWiki(res.doc);
+      } else {
+        const res = await api.saveKnowledgeDoc(namespaceSlug, {
+          kind: "wiki",
+          title: `${wikiTargetName} 概念说明`,
+          summary: `${wikiTargetName} 人工维护概念说明`,
+          content_markdown: wikiDraft,
+          bindings: [{ target_kind: wikiTargetKind, target_name: wikiTargetName, binding_role: "primary_wiki" }],
+          human_pinned: true,
+        });
+        setSelectedWiki(res.doc);
+      }
+      setWikiEditing(false);
+      onBanner?.(`已保存并锁定「${wikiTargetName}」概念 Wiki`);
+    } catch (err) {
+      onBanner?.(err instanceof Error ? err.message : "保存 Wiki 失败");
+    } finally {
+      setWikiSaving(false);
+    }
+  };
+
   if (loading && !graph) {
     return (
       <div className="empty-state">
@@ -859,6 +926,78 @@ export function LivingGraphView({
                 </div>
               )}
 
+              <div className="inspector-section">
+                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 6 }}>
+                  <div className="inspector-sec-label" style={{ margin: 0, display: "flex", alignItems: "center", gap: 5 }}>
+                    <BookOpen size={13} /> 概念 Wiki
+                    {selectedWiki && (
+                      <span className="tag" style={{ fontSize: 10.5 }}>
+                        {selectedWiki.origin === "extracted"
+                          ? "文档提炼"
+                          : selectedWiki.origin === "synthesized"
+                            ? "自动生成"
+                            : "人工维护"}
+                      </span>
+                    )}
+                    {selectedWiki?.is_stale && (
+                      <span className="tag" style={{ fontSize: 10.5, color: "#b45309" }}>待复核</span>
+                    )}
+                  </div>
+                  <button
+                    className="btn btn-ghost"
+                    style={{ fontSize: 11.5, padding: "2px 8px", height: 24 }}
+                    onClick={() => {
+                      if (!wikiEditing) {
+                        setWikiDraft(
+                          selectedWiki?.content_markdown ||
+                            `# ${selectedMetric.name} 指标口径说明\n\n${selectedMetric.description || ""}\n`,
+                        );
+                      }
+                      setWikiEditing((v) => !v);
+                    }}
+                  >
+                    {wikiEditing ? "取消" : selectedWiki ? "编辑" : "补充 Wiki"}
+                  </button>
+                </div>
+                {wikiEditing ? (
+                  <div style={{ display: "grid", gap: 6 }}>
+                    <textarea
+                      className="input mono"
+                      style={{ minHeight: 150, fontSize: 12, lineHeight: 1.5 }}
+                      value={wikiDraft}
+                      onChange={(e) => setWikiDraft(e.target.value)}
+                    />
+                    <button
+                      className="btn btn-primary"
+                      disabled={wikiSaving}
+                      onClick={() => void handleSaveInlineWiki()}
+                    >
+                      保存并人工锁定
+                    </button>
+                  </div>
+                ) : wikiLoading ? (
+                  <div style={{ fontSize: 12, color: "var(--ink-muted)" }}>正在加载概念 Wiki…</div>
+                ) : selectedWiki ? (
+                  <pre
+                    className="code-block"
+                    style={{
+                      fontSize: 12,
+                      whiteSpace: "pre-wrap",
+                      fontFamily: "var(--font-sans)",
+                      lineHeight: 1.55,
+                      maxHeight: 220,
+                      overflowY: "auto",
+                    }}
+                  >
+                    {selectedWiki.content_markdown}
+                  </pre>
+                ) : (
+                  <div style={{ fontSize: 12, color: "var(--ink-muted)" }}>
+                    暂无概念 Wiki，点击右上角「补充 Wiki」或重新触发挖掘即可自动生成。
+                  </div>
+                )}
+              </div>
+
               <div className="inspector-footer">
                 <button className="btn btn-primary" style={{ width: "100%" }} onClick={onJumpToPlayground}>
                   <Search size={14} strokeWidth={1.5} /> 在检索验证中测试此指标
@@ -908,6 +1047,80 @@ export function LivingGraphView({
                   <p className="inspector-desc">{selectedClass.description}</p>
                 </div>
               )}
+
+              {/* Concept Wiki (Human + Agent Readable Full Reference) */}
+              <div className="inspector-section">
+                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 6 }}>
+                  <div className="inspector-sec-label" style={{ margin: 0, display: "flex", alignItems: "center", gap: 5 }}>
+                    <BookOpen size={13} /> 概念 Wiki
+                    {selectedWiki && (
+                      <span className="tag" style={{ fontSize: 10.5 }}>
+                        {selectedWiki.origin === "extracted"
+                          ? "文档提炼"
+                          : selectedWiki.origin === "synthesized"
+                            ? "自动生成"
+                            : "人工维护"}
+                      </span>
+                    )}
+                    {selectedWiki?.human_pinned && <span className="tag" style={{ fontSize: 10.5 }}>已锁定</span>}
+                    {selectedWiki?.is_stale && (
+                      <span className="tag" style={{ fontSize: 10.5, color: "#b45309" }}>待复核</span>
+                    )}
+                  </div>
+                  <button
+                    className="btn btn-ghost"
+                    style={{ fontSize: 11.5, padding: "2px 8px", height: 24 }}
+                    onClick={() => {
+                      if (!wikiEditing) {
+                        setWikiDraft(
+                          selectedWiki?.content_markdown ||
+                            `# ${selectedClass.display_name || selectedClass.name} 概念说明\n\n${selectedClass.description || ""}\n`,
+                        );
+                      }
+                      setWikiEditing((v) => !v);
+                    }}
+                  >
+                    {wikiEditing ? "取消" : selectedWiki ? "编辑" : "补充 Wiki"}
+                  </button>
+                </div>
+                {wikiEditing ? (
+                  <div style={{ display: "grid", gap: 6 }}>
+                    <textarea
+                      className="input mono"
+                      style={{ minHeight: 160, fontSize: 12, lineHeight: 1.5 }}
+                      value={wikiDraft}
+                      onChange={(e) => setWikiDraft(e.target.value)}
+                    />
+                    <button
+                      className="btn btn-primary"
+                      disabled={wikiSaving}
+                      onClick={() => void handleSaveInlineWiki()}
+                    >
+                      保存并人工锁定
+                    </button>
+                  </div>
+                ) : wikiLoading ? (
+                  <div style={{ fontSize: 12, color: "var(--ink-muted)" }}>正在加载概念 Wiki…</div>
+                ) : selectedWiki ? (
+                  <pre
+                    className="code-block"
+                    style={{
+                      fontSize: 12,
+                      whiteSpace: "pre-wrap",
+                      fontFamily: "var(--font-sans)",
+                      lineHeight: 1.55,
+                      maxHeight: 240,
+                      overflowY: "auto",
+                    }}
+                  >
+                    {selectedWiki.content_markdown}
+                  </pre>
+                ) : (
+                  <div style={{ fontSize: 12, color: "var(--ink-muted)" }}>
+                    暂无概念 Wiki，点击右上角「补充 Wiki」或重新触发挖掘即可自动生成。
+                  </div>
+                )}
+              </div>
 
               {/* Impact Analysis: Downstream Governed Metrics */}
               <div className="inspector-section">

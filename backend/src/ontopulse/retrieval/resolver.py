@@ -283,6 +283,19 @@ async def discover_catalog(
         ).all()
     )
 
+    from ontopulse.retrieval.playbooks import get_wiki_pointers_bulk, list_playbooks
+
+    wiki_bulk = await get_wiki_pointers_bulk(session, namespace_id)
+    pb_res = await list_playbooks(session, namespace_id, view_slug=view_slug)
+
+    for obj_item in objects_out:
+        obj_item["has_wiki"] = bool(wiki_bulk.get(("object", obj_item["name"].lower())))
+    for op_item in operators_out:
+        op_item["has_wiki"] = bool(
+            wiki_bulk.get(("operator", op_item["qualified_name"].lower()))
+            or wiki_bulk.get(("operator", op_item["name"].lower()))
+        )
+
     out: dict[str, Any] = {
         "ontologies": [
             {
@@ -311,6 +324,7 @@ async def discover_catalog(
                 "synonyms": m.synonyms or [],
                 "unit": m.unit,
                 "summary": (m.description or "")[:120],
+                "has_wiki": bool(wiki_bulk.get(("metric", m.name.lower()))),
             }
             for m in metrics
         ],
@@ -320,8 +334,19 @@ async def discover_catalog(
                 "display_name": a.display_name or a.name,
                 "summary": (a.description or "")[:120],
                 "requires_confirmation": a.requires_confirmation,
+                "has_wiki": bool(wiki_bulk.get(("action", a.name.lower()))),
             }
             for a in actions
+        ],
+        "playbooks": [
+            {
+                "slug": pb["slug"],
+                "title": pb["title"],
+                "when_to_use": pb["when_to_use"],
+                "step_count": pb["step_count"],
+                "is_stale": pb["is_stale"],
+            }
+            for pb in pb_res["playbooks"]
         ],
         "verified_experiences_count": len(verified_recipes),
     }
@@ -369,6 +394,8 @@ async def show_schema_entity(
         )
         if action is None:
             return {"found": False, "kind": "action", "name": name, "message": f"未找到已发布业务动作：{name}"}
+        from ontopulse.retrieval.playbooks import get_wiki_pointers_for_target
+
         return {
             "found": True,
             "kind": "action",
@@ -382,6 +409,7 @@ async def show_schema_entity(
             "submission_checks": [
                 c["label"] for c in action.policy_json.get("policy", {}).get("conditions", [])
             ],
+            "wiki": await get_wiki_pointers_for_target(session, namespace_id, "action", action.name),
             "example_command": f"ontopulse exec plan {action.name}",
         }
 
@@ -578,6 +606,17 @@ async def show_schema_entity(
                 for a in cls_actions
             ],
         }
+        from ontopulse.retrieval.playbooks import get_wiki_pointers_bulk
+
+        wiki_bulk = await get_wiki_pointers_bulk(session, namespace_id)
+        result["wiki"] = wiki_bulk.get(("object", cls.name.lower()), [])
+        for rel_item in result["relations"]:
+            rel_item["has_wiki"] = bool(wiki_bulk.get(("relation", rel_item["name"].lower())))
+        for op_item in result["operators"]:
+            op_item["has_wiki"] = bool(
+                wiki_bulk.get(("operator", op_item["qualified_name"].lower()))
+                or wiki_bulk.get(("operator", op_item["name"].lower()))
+            )
         if include_groundings:
             g_links = list(
                 (
@@ -616,6 +655,8 @@ async def show_schema_entity(
         None,
     )
     if metric is not None:
+        from ontopulse.retrieval.playbooks import get_wiki_pointers_for_target
+
         out: dict[str, Any] = {
             "found": True,
             "kind": "metric",
@@ -624,6 +665,7 @@ async def show_schema_entity(
             "unit": metric.unit,
             "time_grain": metric.time_grain,
             "description": metric.description,
+            "wiki": await get_wiki_pointers_for_target(session, namespace_id, "metric", metric.name),
         }
         if include_groundings:
             out["sql_expression"] = metric.sql_expression
@@ -655,6 +697,8 @@ async def show_schema_entity(
         )
     )
     if action is not None:
+        from ontopulse.retrieval.playbooks import get_wiki_pointers_for_target
+
         return {
             "found": True,
             "kind": "action",
@@ -668,6 +712,7 @@ async def show_schema_entity(
             "submission_checks": [
                 c["label"] for c in action.policy_json.get("policy", {}).get("conditions", [])
             ],
+            "wiki": await get_wiki_pointers_for_target(session, namespace_id, "action", action.name),
             "example_command": f"ontopulse exec plan {action.name}",
         }
 
@@ -2321,10 +2366,29 @@ async def resolve_intent(
             doc_hits.append((ov, ch))
     doc_hits.sort(key=lambda x: -x[0])
 
+    from ontopulse.retrieval.playbooks import match_playbooks_for_intent
+
+    matched_playbooks = await match_playbooks_for_intent(
+        session, namespace_id, intent, domain=domain, limit=3
+    )
+
     return {
         "resolution": "context_pack",
         "fast_path": False,
         "latency_ms": int((time.monotonic() - t0) * 1000),
+        "matched_playbooks": [
+            {
+                "slug": pb["slug"],
+                "title": pb["title"],
+                "summary": pb["summary"],
+                "when_to_use": pb["when_to_use"],
+                "step_count": pb["step_count"],
+                "is_stale": pb["is_stale"],
+                "relevance_score": pb.get("relevance_score", 0.0),
+                "command": f"ontopulse playbook show {pb['slug']}",
+            }
+            for pb in matched_playbooks
+        ],
         "objects": [
             {
                 "name": e["name"],

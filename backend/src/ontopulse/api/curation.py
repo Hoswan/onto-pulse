@@ -353,7 +353,9 @@ async def publish_changeset_endpoint(
 
 
 class ExternalProposalItem(BaseModel):
-    entity_kind: str = Field(..., pattern=r"^(class|relation|rule|metric|conflict|recipe|operator)$")
+    entity_kind: str = Field(
+        ..., pattern=r"^(class|relation|rule|metric|conflict|recipe|operator|playbook|wiki)$"
+    )
     operation: str = "upsert"
     domain_tag: str = "general"
     triage_bucket: str = TriageBucket.P1_CORE
@@ -401,7 +403,14 @@ async def submit_external_proposal(
         )
 
     for item in body.items:
-        if item.entity_kind != "conflict" and not str(item.payload.get("name", "")).strip():
+        if item.entity_kind in ("playbook", "wiki"):
+            title_or_name = str(
+                item.payload.get("title") or item.payload.get("name") or item.payload.get("slug") or ""
+            ).strip()
+            if not title_or_name:
+                raise HTTPException(422, f"{item.entity_kind} 提案需要提供 payload.title 或 payload.slug")
+            item.payload.setdefault("name", title_or_name)
+        elif item.entity_kind != "conflict" and not str(item.payload.get("name", "")).strip():
             raise HTTPException(422, "每个提案都需要提供 payload.name")
         if item.entity_kind == "recipe":
             from ontopulse.retrieval.plans import validate_graph
@@ -504,6 +513,21 @@ async def submit_external_proposal(
             bk = str(p.get("binding_kind") or "rest_api").lower()
             if bk not in ("rest_api", "mcp_tool", "sql"):
                 validation_errors.append(f"{prefix}: `binding_kind` 仅支持 rest_api / mcp_tool / sql")
+        elif it.entity_kind in ("playbook", "wiki"):
+            if not str(p.get("content_markdown") or p.get("content") or "").strip():
+                validation_errors.append(f"{prefix}: 缺少必填正文 `content_markdown`")
+            raw_bindings = p.get("bindings")
+            if raw_bindings is not None and not isinstance(raw_bindings, list):
+                validation_errors.append(f"{prefix}: `bindings` 须为数组")
+            elif isinstance(raw_bindings, list):
+                for bi, b in enumerate(raw_bindings):
+                    tk = str((b or {}).get("target_kind") or (b or {}).get("kind") or "").lower()
+                    if tk == "class":
+                        tk = "object"
+                    if tk not in ("object", "relation", "operator", "metric", "action"):
+                        validation_errors.append(
+                            f"{prefix}.bindings[{bi}]: `target_kind` 仅支持 object / relation / operator / metric / action"
+                        )
     if validation_errors:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,

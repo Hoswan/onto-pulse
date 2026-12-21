@@ -156,6 +156,41 @@ def build_parser() -> argparse.ArgumentParser:
         help="L2 inspect full parameter schema, risk level, and guardrails of a write Action",
     )
     p_sact.add_argument("action_name", help="Action name")
+    p_swiki = sub_schema.add_parser(
+        "wiki",
+        help="L2 read full untruncated Concept Wiki for an Object, Relation, Operator, Metric, or Action",
+    )
+    p_swiki.add_argument("target_ref", help="Object, Relation, <Object>.<operator>, Metric, or Action name")
+    p_swiki.add_argument(
+        "--kind",
+        default="auto",
+        choices=["auto", "object", "relation", "operator", "metric", "action"],
+        help="Explicit target kind",
+    )
+
+    # --- 2b. Scenario Playbooks (whole-document procedural guides): playbook ---
+    p_pb = sub.add_parser(
+        "playbook",
+        help="Whole-document scenario Playbooks: `playbook list`, `playbook search`, `playbook show`, `playbook distill`",
+    )
+    sub_pb = p_pb.add_subparsers(dest="playbook_cmd", required=True)
+    p_pblist = sub_pb.add_parser("list", help="List published Playbook cards (compact)")
+    p_pblist.add_argument("--view", default=None, help="Filter by semantic View slug")
+    p_pblist.add_argument("--about", default=None, help="Filter by bound Object/Operator/Action name")
+    p_pbsearch = sub_pb.add_parser(
+        "search", help="Search whole-document Playbooks by symptom or business scenario"
+    )
+    p_pbsearch.add_argument("query", help="Scenario description or keywords")
+    p_pbsearch.add_argument("--view", default=None, help="Optional semantic View filter")
+    p_pbsearch.add_argument("--limit", type=int, default=5, help="Max Playbook cards")
+    p_pbshow = sub_pb.add_parser("show", help="Read complete untruncated Playbook Markdown & steps")
+    p_pbshow.add_argument("slug", help="Playbook slug")
+    p_pbdist = sub_pb.add_parser(
+        "distill",
+        help="Living Graph: distill verified multi-step AgentTraces into reviewable Playbook proposals",
+    )
+    p_pbdist.add_argument("--ontology", default=None, help="Target ontology slug")
+    p_pbdist.add_argument("--min-steps", type=int, default=2, help="Minimum tool calls per trace")
 
     # --- 3. L2 Read-Only Data Access: query (object / relation / operator / metric / ask) ---
     p_query = sub.add_parser(
@@ -614,6 +649,48 @@ def main(argv: list[str] | None = None) -> int:
             res = api_request(prof, "GET", f"/namespaces/{ws}/schema/action/{args.action_name}")
             _emit(res, as_json=args.as_json, compact=args.compact, fields=args.fields)
             return 0 if res.get("found", True) else 1
+        if args.schema_cmd == "wiki":
+            res = api_request(
+                prof,
+                "GET",
+                f"/namespaces/{ws}/schema/wiki/{args.target_ref}",
+                params={"kind": args.kind},
+            )
+            _emit(res, as_json=args.as_json, compact=args.compact, fields=args.fields)
+            return 0 if res.get("found", True) else 1
+
+    if args.cmd == "playbook":
+        if args.playbook_cmd == "list":
+            pb_params: dict[str, Any] = {}
+            if args.view:
+                pb_params["view"] = args.view
+            if args.about:
+                pb_params["about"] = args.about
+            res = api_request(prof, "GET", f"/namespaces/{ws}/playbooks", params=pb_params or None)
+            _emit(res, as_json=args.as_json, compact=args.compact, fields=args.fields)
+            return 0
+        if args.playbook_cmd == "search":
+            res = api_request(
+                prof,
+                "POST",
+                f"/namespaces/{ws}/playbooks/search",
+                json_body={"query": args.query, "view": args.view, "limit": args.limit},
+            )
+            _emit(res, as_json=args.as_json, compact=args.compact, fields=args.fields)
+            return 0
+        if args.playbook_cmd == "show":
+            res = api_request(prof, "GET", f"/namespaces/{ws}/playbooks/{args.slug}")
+            _emit(res, as_json=args.as_json, compact=args.compact, fields=args.fields)
+            return 0 if res.get("found", True) else 1
+        if args.playbook_cmd == "distill":
+            res = api_request(
+                prof,
+                "POST",
+                f"/namespaces/{ws}/playbooks/distill",
+                json_body={"ontology_slug": args.ontology, "min_steps": args.min_steps},
+            )
+            _emit(res, as_json=args.as_json, compact=args.compact, fields=args.fields)
+            return 0
 
     if args.cmd == "query":
         if args.query_cmd == "relation":

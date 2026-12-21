@@ -253,6 +253,7 @@ export interface LivingClassNode {
     required_inputs: string[];
     capability_status: string | null;
   }>;
+  wiki?: WikiPointer[];
 }
 
 export interface LivingMetricNode {
@@ -285,6 +286,7 @@ export interface LivingMetricNode {
   execution_mode: string | null;
   live_error: string | null;
   pulsed_at: string | null;
+  wiki?: WikiPointer[];
 }
 
 export interface LivingEdge {
@@ -296,6 +298,7 @@ export interface LivingEdge {
   cardinality: string;
   join_hint: string;
   description?: string;
+  wiki?: WikiPointer[];
 }
 
 export interface EvolutionEvent {
@@ -403,4 +406,63 @@ export interface OntologyViewInfo {
   description: string;
   class_names: string[];
 }
+
+export interface WikiPointer {
+  slug: string;
+  title: string;
+  summary: string;
+  origin: "manual" | "extracted" | "synthesized" | "trace_mined";
+  binding_role: string;
+  is_stale: boolean;
+  stale_reason: string;
+  human_pinned: boolean;
+  source_url: string | null;
+}
+
+export interface KnowledgeBindingInfo {
+  target_kind: "object" | "relation" | "operator" | "metric" | "action";
+  target_name: string;
+  binding_role: string;
+}
+
+export interface PlaybookStep {
+  step: number;
+  title: string;
+  tool?: string;
+  command_hint?: string;
+  guidance?: string;
+}
+
+export interface KnowledgeDocDetail {
+  id: string;
+  slug: string;
+  kind: "playbook" | "wiki";
+  origin: "manual" | "extracted" | "synthesized" | "trace_mined";
+  title: string;
+  summary: string;
+  content_markdown: string;
+  when_to_use: string;
+  triggers: string[];
+  view_slugs: string[];
+  step_count: number;
+  steps?: PlaybookStep[];
+  bindings: KnowledgeBindingInfo[];
+  source_url: string | null;
+  source_anchors: string[];
+  is_stale: boolean;
+  stale_reason: string;
+  human_pinned: boolean;
+  status: string;
+  updated_at: string | null;
+}
+
+export interface TargetWikiResponse {
+  found: boolean;
+  target_kind: string;
+  target_name: string;
+  primary_wiki: KnowledgeDocDetail | null;
+  reference_wikis: KnowledgeDocDetail[];
+  error?: string;
+}
+
 

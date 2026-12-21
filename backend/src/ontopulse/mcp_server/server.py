@@ -224,6 +224,49 @@ PROGRESSIVE_MCP_TOOL_SPECS: list[dict[str, Any]] = [
         },
     },
     {
+        "name": "onto_playbook_search",
+        "description": "[L0/L1 Playbook] Search whole-document scenario Playbooks by intent/symptom. Returns compact Playbook cards (never fragmented chunks). Follow up with onto_playbook_show to read the complete Playbook.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string"},
+                "view": {"type": "string"},
+                "limit": {"type": "integer", "default": 5, "maximum": 20},
+            },
+            "required": ["query"],
+        },
+    },
+    {
+        "name": "onto_playbook_show",
+        "description": "[L1 Playbook Full] Read the complete, untruncated Markdown, structured steps, and bound ontology elements of a Playbook by slug.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "slug": {"type": "string"},
+            },
+            "required": ["slug"],
+        },
+    },
+    {
+        "name": "onto_schema_wiki",
+        "description": "[L1 Concept Wiki Full] Read the complete, untruncated Concept Wiki for an Object, Relation, Query Operator, Metric, or Action on demand (use after noticing wiki pointers in onto_schema_show).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "name": {
+                    "type": "string",
+                    "description": "Object, Relation, `<Object>.<operator>`, Metric, or Action name/alias",
+                },
+                "kind": {
+                    "type": "string",
+                    "enum": ["auto", "object", "relation", "operator", "metric", "action"],
+                    "default": "auto",
+                },
+            },
+            "required": ["name"],
+        },
+    },
+    {
         "name": "onto_retrieve",
         "description": "[L2 Read Fallback] Ask a natural-language question routed across governed metrics, ontology queries, and documents. Use detail='summary' (default) to save tokens or 'full' for execution trace.",
         "inputSchema": {
@@ -245,12 +288,14 @@ PROGRESSIVE_MCP_TOOL_SPECS: list[dict[str, Any]] = [
     REQUEST_SPEC,
     {
         "name": "onto_report_trace",
-        "description": "[Feedback] Report a verified experience or correction note into onto-pulse's governed learning loop.",
+        "description": "[Feedback] Report a verified experience, multi-step tool trace (for Playbook distillation), or correction note into onto-pulse's governed learning loop.",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "question": {"type": "string"},
                 "answer": {"type": "string"},
+                "tools_called": {"type": "array", "items": {"type": "object"}},
+                "retrieved_entities": {"type": "array", "items": {"type": "string"}},
                 "feedback_signal": {"type": "string", "default": "positive"},
                 "correction_note": {"type": "string"},
                 "agent_name": {"type": "string", "default": "mcp-client"},
@@ -434,6 +479,29 @@ async def dispatch_mcp_tool(
             grant=grant,
             max_rows=int(arguments.get("max_rows", 100)),
         )
+    if tool_name == "onto_playbook_search":
+        from ontopulse.retrieval.playbooks import search_playbooks
+
+        return await search_playbooks(
+            session,
+            ns.id,
+            query=str(arguments.get("query") or ""),
+            view_slug=arguments.get("view"),
+            limit=int(arguments.get("limit", 5)),
+        )
+    if tool_name == "onto_playbook_show":
+        from ontopulse.retrieval.playbooks import show_playbook
+
+        return await show_playbook(session, ns.id, slug=str(arguments["slug"]))
+    if tool_name == "onto_schema_wiki":
+        from ontopulse.retrieval.playbooks import get_wiki_full_for_target
+
+        return await get_wiki_full_for_target(
+            session,
+            ns.id,
+            target_ref=str(arguments["name"]),
+            target_kind=str(arguments.get("kind", "auto")),
+        )
     if tool_name == "onto_report_trace":
         tr = await record_agent_trace(
             session,
@@ -441,6 +509,8 @@ async def dispatch_mcp_tool(
             question=str(arguments["question"]),
             answer=str(arguments.get("answer", "")),
             sql_executed=arguments.get("sql_executed"),
+            tools_called=arguments.get("tools_called"),
+            retrieved_entities=arguments.get("retrieved_entities"),
             feedback_signal=str(arguments.get("feedback_signal", "neutral")),
             correction_note=str(arguments.get("correction_note", "")),
             agent_name=str(arguments.get("agent_name", "mcp-client")),
@@ -739,11 +809,44 @@ def create_mcp_server() -> MCPServer:
         )
 
     @mcp.tool()
+    async def onto_playbook_search(
+        namespace_slug: str,
+        query: str,
+        view: str | None = None,
+        limit: int = 5,
+    ) -> str:
+        """Search whole-document scenario Playbooks by intent/symptom (never returns fragmented chunks)."""
+        return await _run_with_session(
+            "onto_playbook_search",
+            {"namespace_slug": namespace_slug, "query": query, "view": view, "limit": limit},
+        )
+
+    @mcp.tool()
+    async def onto_playbook_show(namespace_slug: str, slug: str) -> str:
+        """Read complete, untruncated Playbook Markdown, structured steps, and bound ontology elements."""
+        return await _run_with_session(
+            "onto_playbook_show",
+            {"namespace_slug": namespace_slug, "slug": slug},
+        )
+
+    @mcp.tool()
+    async def onto_schema_wiki(
+        namespace_slug: str, name: str, kind: str = "auto"
+    ) -> str:
+        """Read complete, untruncated Concept Wiki for an Object, Relation, Operator, Metric, or Action."""
+        return await _run_with_session(
+            "onto_schema_wiki",
+            {"namespace_slug": namespace_slug, "name": name, "kind": kind},
+        )
+
+    @mcp.tool()
     async def onto_report_trace(
         namespace_slug: str,
         question: str,
         answer: str = "",
         sql_executed: str | None = None,
+        tools_called: list[dict[str, Any]] | None = None,
+        retrieved_entities: list[str] | None = None,
         feedback_signal: str = "neutral",
         correction_note: str = "",
         agent_name: str = "mcp-client",
@@ -757,6 +860,8 @@ def create_mcp_server() -> MCPServer:
                 "question": question,
                 "answer": answer,
                 "sql_executed": sql_executed,
+                "tools_called": tools_called,
+                "retrieved_entities": retrieved_entities,
                 "feedback_signal": feedback_signal,
                 "correction_note": correction_note,
                 "agent_name": agent_name,

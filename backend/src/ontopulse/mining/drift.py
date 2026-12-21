@@ -112,6 +112,16 @@ async def detect_namespace_drift(
         reason="关联的底层表、接口或工具已下线或发生漂移，请重新验证该经验",
     )
 
+    # Auto-mark Playbooks & Concept Wikis referencing broken/inactive assets as stale
+    from ontopulse.retrieval.playbooks import mark_drifted_docs_stale
+
+    stale_docs_marked = await mark_drifted_docs_stale(
+        session,
+        namespace_id,
+        inactive_asset_ids,
+        reason="关联的底层文档、表或接口资产已下线或发生变更，请复核内容",
+    )
+
     drifts: list[dict[str, Any]] = [
         *[{"type": "broken_grounding", **b} for b in broken_groundings],
         *[{"type": "ungrounded_new_asset", **u} for u in ungrounded_new_assets],
@@ -125,6 +135,7 @@ async def detect_namespace_drift(
         "ungrounded_new_assets_count": len(ungrounded_new_assets),
         "changed_sources_count": len(changed_sources),
         "stale_recipes_marked": stale_recipes_marked,
+        "stale_docs_marked": stale_docs_marked,
         "broken_groundings": broken_groundings,
         "ungrounded_new_assets": ungrounded_new_assets,
         "changed_sources": changed_sources,

@@ -109,6 +109,25 @@ async def run_ontology_mining(
         user_prompt=prompt,
     )
 
+    from ontopulse.mining.knowledge import enrich_mining_with_playbooks_and_wikis
+
+    doc_stats = await enrich_mining_with_playbooks_and_wikis(
+        session=session,
+        namespace_id=namespace_id,
+        assets=assets,
+        chunks=chunks,
+        bundle=bundle,
+    )
+    bundle.stats.update(
+        {
+            "playbooks_mined": doc_stats["playbooks_mined"],
+            "wikis_mined": doc_stats["wikis_mined"],
+            "wikis_upgraded": doc_stats["wikis_upgraded"],
+            "proposals_total": len(bundle.proposals),
+            "conflicts_total": len(bundle.conflicts),
+        }
+    )
+
     p0_count = sum(
         1 for p in bundle.proposals if p.triage_bucket == TriageBucket.P0_CONFLICT
     ) + len(bundle.conflicts)

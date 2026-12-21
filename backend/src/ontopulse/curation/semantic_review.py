@@ -238,9 +238,83 @@ async def run_semantic_review(
                 }
             )
 
+    # Rule 8: Playbook & Concept Wiki binding & staleness hygiene
+    from ontopulse.models.orm import GovernedMetric, KnowledgeDoc, OntologyAction
+
+    docs = list(
+        (
+            await session.scalars(
+                select(KnowledgeDoc)
+                .where(
+                    KnowledgeDoc.namespace_id == namespace_id,
+                    KnowledgeDoc.status == LifecycleStatus.PUBLISHED,
+                )
+                .options(selectinload(KnowledgeDoc.bindings))
+            )
+        ).all()
+    )
+    rel_names = {r.name for r in relations}
+    op_names: set[str] = set()
+    for op in active_ops:
+        op_names.add(op.name)
+        if op.bound_class_id and op.bound_class_id in active_class_ids:
+            op_names.add(f"{active_class_ids[op.bound_class_id].name}.{op.name}")
+    metric_names = {
+        m.name
+        for m in (
+            await session.scalars(
+                select(GovernedMetric).where(
+                    GovernedMetric.namespace_id == namespace_id,
+                    GovernedMetric.status == LifecycleStatus.PUBLISHED,
+                )
+            )
+        ).all()
+    }
+    action_names = {
+        a.name
+        for a in (
+            await session.scalars(
+                select(OntologyAction).where(
+                    OntologyAction.namespace_id == namespace_id,
+                    OntologyAction.status == LifecycleStatus.PUBLISHED,
+                )
+            )
+        ).all()
+    }
+    known_by_kind = {
+        "object": active_class_names,
+        "relation": rel_names,
+        "operator": op_names,
+        "metric": metric_names,
+        "action": action_names,
+    }
+    for doc in docs:
+        if doc.is_stale:
+            findings.append(
+                {
+                    "rule": "stale_knowledge_doc",
+                    "severity": "warning",
+                    "target_kind": doc.kind,
+                    "target": doc.slug,
+                    "message": f"{'场景手册' if doc.kind == 'playbook' else '概念 Wiki'} `{doc.slug}` 已标记过期：{doc.stale_reason or '底层资产或绑定已变更'}。",
+                }
+            )
+        for b in doc.bindings or []:
+            known = known_by_kind.get(b.target_kind)
+            if known is not None and b.target_name not in known:
+                findings.append(
+                    {
+                        "rule": "dangling_doc_binding",
+                        "severity": "warning",
+                        "target_kind": doc.kind,
+                        "target": doc.slug,
+                        "message": f"{'场景手册' if doc.kind == 'playbook' else '概念 Wiki'} `{doc.slug}` 绑定了不存在或已退场的 {b.target_kind} `{b.target_name}`。",
+                    }
+                )
+
     errors = [f for f in findings if f["severity"] == "error"]
     warnings = [f for f in findings if f["severity"] == "warning"]
-    total_checked = len(active_classes) + len(relations) + len(active_ops) + len(views)
+    total_checked = len(active_classes) + len(relations) + len(active_ops) + len(views) + len(docs)
     score = round(
         max(0.0, 1.0 - (len(errors) * 0.2 + len(warnings) * 0.05) / max(1, total_checked)), 3
     )
@@ -252,6 +326,8 @@ async def run_semantic_review(
             "relations": len(relations),
             "operators": len(active_ops),
             "views": len(views),
+            "playbooks": sum(1 for d in docs if d.kind == "playbook"),
+            "wikis": sum(1 for d in docs if d.kind == "wiki"),
         },
         "error_count": len(errors),
         "warning_count": len(warnings),

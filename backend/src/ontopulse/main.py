@@ -16,6 +16,7 @@ from ontopulse.api import (
     mining,
     namespaces,
     ontologies,
+    playbooks,
     retrieval,
     runtimes,
     sources,
@@ -81,6 +82,7 @@ def create_app() -> FastAPI:
     app.include_router(mining.router)
     app.include_router(curation.router)
     app.include_router(retrieval.router)
+    app.include_router(playbooks.router)
     app.include_router(governance.router)
     app.include_router(runtimes.router)
     app.include_router(jobs.router)

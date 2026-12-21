@@ -28,6 +28,7 @@ async def basis(session: AsyncSession, onto: Ontology) -> dict[str, Any]:
 
 # Only these fixed internal names are interpolated. Values are always bound parameters.
 _CLASSES = "SELECT id FROM ontology_classes WHERE ontology_id=:oid"
+_KDOCS = "SELECT id FROM knowledge_docs WHERE ontology_id=:oid"
 _SCOPES = {
     "ontology_classes": "ontology_id=:oid",
     "ontology_properties": f"class_id IN ({_CLASSES})",
@@ -37,6 +38,8 @@ _SCOPES = {
     "ontology_query_operators": "ontology_id=:oid",
     "ontology_actions": "ontology_id=:oid",
     "execution_recipes": "ontology_id=:oid",
+    "knowledge_docs": "ontology_id=:oid",
+    "knowledge_bindings": f"doc_id IN ({_KDOCS})",
 }
 _SCOPES["grounding_links"] = (
     "target_id IN ("
@@ -80,6 +83,8 @@ async def restore(session: AsyncSession, onto: Ontology, version: int) -> None:
     payload = dict(rev.payload)
     payload.setdefault("ontology_query_operators", [])
     payload.setdefault("ontology_actions", [])
+    payload.setdefault("knowledge_docs", [])
+    payload.setdefault("knowledge_bindings", [])
     for action in payload["ontology_actions"]:
         action.setdefault("policy_json", {})
     for row in payload["execution_recipes"] + payload["governed_metrics"]:

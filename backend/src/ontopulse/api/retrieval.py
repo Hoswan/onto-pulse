@@ -488,11 +488,12 @@ async def _handle_mcp_jsonrpc(
                 },
                 "capabilities": {"tools": {}, "resources": {}},
                 "instructions": (
-                    "Follow progressive disclosure: start with `onto_resolve` (L0 fast-path), "
-                    "then `onto_schema_discover` -> `onto_schema_show` (to inspect object properties, "
-                    "relations, read-only operators, and write actions), then read via `onto_query_object` / "
-                    "`onto_query_relation` / `onto_query_operator` / `onto_query_metric`. Only use "
-                    "`onto_exec_action` for controlled state-changing writes (always preview with dry_run first)."
+                    "Follow progressive disclosure: start with `onto_resolve` (L0 fast-path). "
+                    "If `matched_playbooks` are returned, call `onto_playbook_show` to read the complete scenario Playbook before acting. "
+                    "Use `onto_schema_discover` -> `onto_schema_show` to inspect objects, relations, read-only operators, actions, and wiki pointers; "
+                    "call `onto_schema_wiki` when you need full concept definitions or edge-case semantics. "
+                    "Read data via `onto_query_object` / `onto_query_relation` / `onto_query_operator` / `onto_query_metric`. "
+                    "Only use `onto_exec_action` for controlled state-changing writes (always preview with dry_run first)."
                 ),
             },
         }
