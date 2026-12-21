@@ -646,6 +646,15 @@ def main(argv: list[str] | None = None) -> int:
             _emit(describe_out, as_json=args.as_json, compact=args.compact, fields=args.fields)
             return 0
         # Default: protocol-transparent object query `ontopulse query <ClassName> --attr[:op] val`
+        if args.source_ids is not None and "id" not in extra_kv:
+            raw_id = args.source_ids
+            if "," in raw_id:
+                extra_kv["id"] = [p.strip() for p in raw_id.split(",") if p.strip()]
+            else:
+                try:
+                    extra_kv["id"] = int(raw_id)
+                except ValueError:
+                    extra_kv["id"] = raw_id
         f_list = [f.strip() for f in args.fields.split(",") if f.strip()] if args.fields else None
         res = api_request(
             prof,

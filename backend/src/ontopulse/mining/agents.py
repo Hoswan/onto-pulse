@@ -77,8 +77,34 @@ def sql_type_to_xsd(sql_type: str) -> str:
     return "xsd:string"
 
 
+_NON_ENTITY_HEADING_RE = re.compile(
+    r"(?:排障|排查|口径|指标|告警数|公式|规则|流程|步骤|手册|说明|规范|SOP|"
+    r"\brunbook\b|\bplaybook\b|\btroubleshooting\b|\bmetric\b|\bkpi\b|\balert\s*count\b)",
+    re.IGNORECASE,
+)
+
+
+def _is_entity_heading(heading_leaf: str, has_english_hint: bool) -> bool:
+    """True iff a Markdown heading describes an entity definition rather than a runbook/KPI section."""
+    leaf = heading_leaf.strip()
+    if not leaf or len(leaf) > 40:
+        return False
+    if _NON_ENTITY_HEADING_RE.search(leaf):
+        return False
+    return not (re.match(r"^\d+[\.\s、]", leaf) and not has_english_hint)
+
+
 def _camel_class_name(raw_name: str) -> str:
-    stem = raw_name.lower()
+    cleaned = raw_name.strip()
+    # Preserve already-clean PascalCase identifiers (e.g. AppLog, AlertEvent, OrderItem)
+    if (
+        cleaned
+        and cleaned[0].isupper()
+        and any(ch.islower() for ch in cleaned)
+        and re.fullmatch(r"[A-Za-z][A-Za-z0-9]*", cleaned)
+    ):
+        return cleaned
+    stem = cleaned.lower()
     for p in _TABLE_PREFIXES:
         if stem.startswith(p) and len(stem) > len(p):
             stem = stem[len(p) :]
@@ -88,7 +114,7 @@ def _camel_class_name(raw_name: str) -> str:
     elif stem.endswith("s") and not stem.endswith("ss") and len(stem) > 2:
         stem = stem[:-1]
     parts = [p for p in re.split(r"[_\-\s]+", stem) if p]
-    return "".join(p.capitalize() for p in parts) or raw_name.capitalize()
+    return "".join(p.capitalize() for p in parts) or cleaned.capitalize()
 
 
 def _infer_domain(name: str, extra_text: str = "") -> str:
@@ -422,7 +448,9 @@ async def run_multi_agent_synthesis(
         if doc_hits:
             confidence = min(confidence + 0.06, 0.98)
             top_doc = doc_hits[0]
-            display_name = top_doc["heading"].split(">")[-1].strip()
+            cand_heading = top_doc["heading"].split(">")[-1].strip()
+            if _is_entity_heading(cand_heading, bool(top_doc.get("english_hint"))):
+                display_name = cand_heading
             if not description:
                 description = top_doc["snippet"][:200]
             evidences.append(
@@ -672,6 +700,31 @@ async def run_multi_agent_synthesis(
             )
         )
 
+        pk_candidates = list(tbl.metadata_json.get("primary_key") or [])
+        if not pk_candidates:
+            pk_candidates = [
+                c.name for c in tbl_cols if c.metadata_json.get("is_primary_key")
+            ]
+        if not pk_candidates and tbl_cols:
+            tbl_tail = tbl.name.lower().split("_")[-1]
+            tbl_sing = tbl_tail[:-1] if tbl_tail.endswith("s") and len(tbl_tail) > 2 else tbl_tail
+            inferred_id = next(
+                (
+                    c.name
+                    for c in tbl_cols
+                    if c.name.lower() in ("id", f"{tbl_sing}_id", f"{tbl.name.lower()}_id")
+                ),
+                None,
+            )
+            if not inferred_id:
+                inferred_id = next(
+                    (c.name for c in tbl_cols if c.name.lower().endswith("_id")),
+                    tbl_cols[0].name,
+                )
+            if inferred_id:
+                pk_candidates = [inferred_id]
+        primary_key_col = pk_candidates[0] if pk_candidates else ""
+
         bundle.proposals.append(
             MinedProposal(
                 operation="create",
@@ -684,6 +737,8 @@ async def run_multi_agent_synthesis(
                     "display_name": display_name,
                     "description": description or rationale,
                     "domain_tag": domain_tag,
+                    "entity_kind": "entity",
+                    "identifier_field": primary_key_col or None,
                     "synonyms": list({tbl.name, *([matched_orm.name] if matched_orm else [])}),
                     "properties": prop_specs,
                     "groundings": [
@@ -693,7 +748,7 @@ async def run_multi_agent_synthesis(
                             "mapping_spec": {
                                 "table": tbl.name,
                                 "qualified_table": tbl.qualified_name,
-                                "primary_key": (tbl.metadata_json.get("primary_key") or ["id"])[0],
+                                "primary_key": primary_key_col or "id",
                             },
                         },
                         *(
@@ -724,6 +779,7 @@ async def run_multi_agent_synthesis(
 
     # --- Mine Semantic Relations from Explicit FKs, Implicit FKs, and SQL JOINs ---
     seen_relations: set[tuple[str, str, str]] = set()
+    seen_rel_names: set[str] = set()
 
     def _add_relation(
         src_tbl_short: str,
@@ -735,6 +791,7 @@ async def run_multi_agent_synthesis(
         rationale: str,
         open_q: list[str] | None = None,
         cardinality: RelationCardinality = RelationCardinality.MANY_TO_ONE,
+        resolution_spec: dict[str, Any] | None = None,
     ) -> None:
         src_cls = table_to_class.get(src_tbl_short.lower())
         dst_cls = table_to_class.get(dst_tbl_short.lower())
@@ -744,22 +801,33 @@ async def run_multi_agent_synthesis(
         if key in seen_relations:
             return
         seen_relations.add(key)
+        # Ensure unique IRI/name across the ontology so multiple source tables referencing
+        # the same target class never overwrite each other during publish.
+        final_rel_name = rel_name
+        if final_rel_name in seen_rel_names:
+            src_field = str((resolution_spec or {}).get("source_field") or "")
+            suffix = _camel_class_name(src_field) if src_field else src_cls
+            final_rel_name = f"{src_cls}_{rel_name}_{suffix}" if not rel_name.startswith(src_cls) else f"{rel_name}By{suffix}"
+        seen_rel_names.add(final_rel_name)
         bucket = TriageBucket.P1_CORE if (open_q or confidence < 0.9) else TriageBucket.P2_BATCH
+        rel_payload: dict[str, Any] = {
+            "iri": f"{base_iri}{final_rel_name}",
+            "name": final_rel_name,
+            "source_class_name": src_cls,
+            "target_class_name": dst_cls,
+            "cardinality": cardinality.value,
+            "description": rationale,
+            "join_hint": join_hint,
+        }
+        if resolution_spec:
+            rel_payload["resolution_spec_json"] = resolution_spec
         bundle.proposals.append(
             MinedProposal(
                 operation="create",
                 entity_kind="relation",
                 domain_tag=_infer_domain(f"{src_cls} {dst_cls}"),
                 triage_bucket=bucket,
-                payload={
-                    "iri": f"{base_iri}{rel_name}",
-                    "name": rel_name,
-                    "source_class_name": src_cls,
-                    "target_class_name": dst_cls,
-                    "cardinality": cardinality.value,
-                    "description": rationale,
-                    "join_hint": join_hint,
-                },
+                payload=rel_payload,
                 dossier=DecisionDossier(
                     rationale=rationale,
                     confidence=round(confidence, 2),
@@ -771,6 +839,7 @@ async def run_multi_agent_synthesis(
 
     # 1. Explicit Foreign Keys
     for tbl in tables:
+        src_cls_name = table_to_class.get(tbl.name.lower()) or _camel_class_name(tbl.name)
         for col_name, fk in (tbl.metadata_json.get("foreign_keys") or {}).items():
             ref_tbl = str(fk.get("referred_table", "")).split(".")[-1]
             ref_col = str(fk.get("referred_column", "id"))
@@ -779,7 +848,7 @@ async def run_multi_agent_synthesis(
                 _add_relation(
                     tbl.name,
                     ref_tbl,
-                    f"belongsTo{dst_cls}",
+                    f"{src_cls_name}BelongsTo{dst_cls}",
                     f"{tbl.name}.{col_name} = {ref_tbl}.{ref_col}",
                     0.96,
                     [
@@ -789,7 +858,12 @@ async def run_multi_agent_synthesis(
                             summary=f"物理外键约束 `{tbl.name}.{col_name} -> {ref_tbl}.{ref_col}`",
                         )
                     ],
-                    f"基于数据库显式外键约束建立 `{table_to_class.get(tbl.name.lower())}` 指向 `{dst_cls}` 的关联关系。",
+                    f"基于数据库显式外键约束建立 `{src_cls_name}` 指向 `{dst_cls}` 的关联关系。",
+                    resolution_spec={
+                        "strategy": "foreign_key",
+                        "source_field": col_name,
+                        "target_field": ref_col,
+                    },
                 )
 
     # 2. Implicit Foreign Keys
@@ -798,12 +872,13 @@ async def run_multi_agent_synthesis(
         src_col = str(ifk.metadata_json.get("source_column", ""))
         dst_tbl = str(ifk.metadata_json.get("target_table", "")).split(".")[-1]
         dst_col = str(ifk.metadata_json.get("target_column", "id"))
+        src_cls_name = table_to_class.get(src_tbl.lower()) or _camel_class_name(src_tbl)
         dst_cls = table_to_class.get(dst_tbl.lower())
         if dst_cls:
             _add_relation(
                 src_tbl,
                 dst_tbl,
-                f"references{dst_cls}",
+                f"{src_cls_name}References{dst_cls}",
                 f"{src_tbl}.{src_col} = {dst_tbl}.{dst_col}",
                 float(ifk.stats_json.get("confidence", 0.82)),
                 [
@@ -817,6 +892,11 @@ async def run_multi_agent_synthesis(
                 open_q=[
                     f"请确认 `{src_tbl}.{src_col} = {dst_tbl}.{dst_col}` 是否为正式业务关联且无孤儿脏数据？"
                 ],
+                resolution_spec={
+                    "strategy": "foreign_key",
+                    "source_field": src_col,
+                    "target_field": dst_col,
+                },
             )
 
     # 3. SQL / dbt Model JOINs & WHERE Filter Business Rules

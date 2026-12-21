@@ -262,6 +262,7 @@ class RestApiConnector(BaseConnector):
                     source_anchor=anchor,
                     description=summary,
                     metadata={
+                        "declarative": True,
                         "base_url": base_url,
                         "method": method_up,
                         "path": path_str,

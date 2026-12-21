@@ -119,16 +119,46 @@ async def sync_data_source(session: AsyncSession, data_source_id: uuid.UUID) -> 
         scan_result = await asyncio.to_thread(connector.scan)
     except Exception as exc:
         now_err = datetime.now(UTC)
+        prev_summary = dict(source.last_change_summary_json or {})
+        consecutive = int(prev_summary.get("consecutive_failures") or 0) + 1
+        base_interval = max(int(source.sync_interval_minutes or 5), 5)
+        backoff_minutes = min(24 * 60, base_interval * (2 ** min(consecutive, 6)))
+        auto_paused = consecutive >= 5 and source.auto_sync_enabled
+
         source.sync_status = SyncStatus.ERROR
         source.last_sync_error = str(exc)
-        source.next_sync_at = compute_next_sync_at(
-            source.auto_sync_enabled, source.sync_interval_minutes, now_err
-        )
+        if auto_paused:
+            source.auto_sync_enabled = False
+            source.next_sync_at = None
+        else:
+            source.next_sync_at = (
+                now_err + timedelta(minutes=backoff_minutes) if source.auto_sync_enabled else None
+            )
+        source.last_change_summary_json = {
+            **prev_summary,
+            "consecutive_failures": consecutive,
+            "backoff_minutes": backoff_minutes,
+            "auto_paused": auto_paused,
+            "last_error_at": now_err.isoformat(),
+        }
         await session.flush()
         from ontopulse.worker.alerts import enqueue
 
-        await enqueue(session, source.namespace_id, "来源扫描失败", source.name)
-        logger.error("source_scan_failed", source_id=str(source.id), error=str(exc))
+        await enqueue(
+            session,
+            source.namespace_id,
+            "来源连续失败已自动暂停" if auto_paused else "来源扫描失败",
+            f"{source.name}（连续失败 {consecutive} 次）",
+        )
+        await session.flush()
+        logger.error(
+            "source_scan_failed",
+            source_id=str(source.id),
+            consecutive_failures=consecutive,
+            backoff_minutes=backoff_minutes,
+            auto_paused=auto_paused,
+            error=str(exc),
+        )
         raise
 
     # Load existing assets for idempotent upsert + semantic delta tracking
@@ -322,6 +352,8 @@ async def sync_data_source(session: AsyncSession, data_source_id: uuid.UUID) -> 
         "chunks_added": chunks_added,
         "chunks_modified": chunks_modified,
         "has_meaningful_changes": has_meaningful_changes,
+        "consecutive_failures": 0,
+        "auto_paused": False,
         "checked_at": now.isoformat(),
     }
 

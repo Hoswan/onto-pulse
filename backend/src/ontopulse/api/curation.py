@@ -458,6 +458,52 @@ async def submit_external_proposal(
                     ),
                 )
 
+    # Upfront item payload validation so field mistakes (e.g. source_class vs source_class_name) fail fast at propose time
+    from ontopulse.curation.publisher import _parse_retire_at
+
+    validation_errors: list[str] = []
+    for idx, it in enumerate(body.items):
+        p = dict(it.payload or {})
+        prefix = f"items[{idx}] ({it.entity_kind})"
+        if it.entity_kind != "conflict" and not str(p.get("name") or "").strip():
+            validation_errors.append(f"{prefix}: 缺少必填字段 `name`")
+        if "retire_at" in p and p.get("retire_at") not in (None, ""):
+            try:
+                _parse_retire_at(p.get("retire_at"))
+            except HTTPException:
+                validation_errors.append(f"{prefix}: `retire_at` 须为合法的 RFC3339 时间戳")
+        if it.entity_kind == "class":
+            ek = str(p.get("entity_kind") or "entity").lower()
+            if ek not in ("entity", "observation"):
+                validation_errors.append(f"{prefix}: `entity_kind` 仅支持 entity 或 observation")
+        elif it.entity_kind == "relation":
+            if not p.get("source_class_name"):
+                hint = (
+                    "（检测到 `source_class`，请改用 `source_class_name`）"
+                    if p.get("source_class")
+                    else ""
+                )
+                validation_errors.append(f"{prefix}: 缺少必填字段 `source_class_name`{hint}")
+            if not p.get("target_class_name"):
+                hint = (
+                    "（检测到 `target_class`，请改用 `target_class_name`）"
+                    if p.get("target_class")
+                    else ""
+                )
+                validation_errors.append(f"{prefix}: 缺少必填字段 `target_class_name`{hint}")
+        elif it.entity_kind == "metric":
+            if not str(p.get("sql_expression") or "").strip():
+                validation_errors.append(f"{prefix}: 指标缺少必填字段 `sql_expression`")
+        elif it.entity_kind == "recipe":
+            steps = p.get("steps") or p.get("steps_json")
+            if not isinstance(steps, list) or not steps:
+                validation_errors.append(f"{prefix}: 计算方案缺少非空 `steps` 步骤列表")
+    if validation_errors:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="提案校验未通过：" + "；".join(validation_errors[:5]),
+        )
+
     resolved_buckets: list[tuple[ExternalProposalItem, str]] = []
     for it in body.items:
         bucket = (

@@ -97,6 +97,7 @@ async def enqueue_due_source_scans(
                 "trigger": "scheduled_auto",
                 "auto_drift": True,
             },
+            max_attempts=1,
         )
         enqueued.append(job)
 

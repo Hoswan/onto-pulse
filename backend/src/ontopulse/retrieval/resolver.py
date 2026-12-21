@@ -656,6 +656,54 @@ async def query_ontology_object(
             )
         ).all()
     )
+
+    # Reject unknown filter fields (prevents silent CLI flag misuse like --url / --filter / typos)
+    if predicates and cls.properties:
+        known_fields: set[str] = {p.name for p in cls.properties}
+        if cls.identifier_field:
+            known_fields.add(cls.identifier_field)
+        qc = dict(cls.query_contract_json or {})
+        for req_f in qc.get("required_inputs") or []:
+            known_fields.add(str(req_f))
+        for grp in qc.get("required_input_groups") or []:
+            if isinstance(grp, dict):
+                for gf in grp.get("fields") or []:
+                    known_fields.add(str(gf))
+        for gl in g_links:
+            mspec = dict(gl.mapping_spec or {})
+            for pk in mspec.get("param_map") or {}:
+                known_fields.add(str(pk))
+            for pname in _PATH_PARAM_RE.findall(str(mspec.get("path") or "")):
+                known_fields.add(pname)
+            if mspec.get("body_template") is not None:
+                for bvar in re.findall(r"\{\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*\}\}", str(mspec["body_template"])):
+                    known_fields.add(bvar)
+        known_low = {f.lower() for f in known_fields}
+        unknown_fields = [p.field for p in predicates if p.field.lower() not in known_low]
+        if unknown_fields:
+            import difflib
+
+            from ontopulse.connectors.errors import ConnectorErrorCode, StructuredError
+
+            bad = unknown_fields[0]
+            close = difflib.get_close_matches(bad, sorted(known_fields), n=3, cutoff=0.45)
+            hint = (
+                f"你是想输入 {', '.join('--' + c for c in close)} 吗？"
+                if close
+                else f"请运行 `ontopulse query {cls.name} --describe` 查看可用字段。"
+            )
+            err = StructuredError(
+                error_code=ConnectorErrorCode.INVALID_FILTER_OPERATOR,
+                error=f"对象「{cls.name}」不存在过滤字段 `{bad}`",
+                detail=f"Unknown filter field(s) {unknown_fields} for class '{cls.name}'. Known: {sorted(known_fields)}",
+                suggestion=hint,
+            )
+            return {
+                **err.to_dict(),
+                "class_name": cls.name,
+                "unknown_fields": unknown_fields,
+                "available_fields": sorted(known_fields),
+            }
     asset_ids = [g.asset_id for g in g_links]
     assets_map = (
         {

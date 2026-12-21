@@ -109,6 +109,19 @@ class DuckDbConnector(BaseConnector):
                 )
             )
 
+            # Preload declared DuckDB PRIMARY KEY constraints (DESCRIBE SELECT * drops key metadata)
+            declared_pks: dict[str, list[str]] = {}
+            try:
+                pk_rows = conn.execute(
+                    "SELECT table_name, constraint_column_names "
+                    "FROM duckdb_constraints() WHERE constraint_type = 'PRIMARY KEY'"
+                ).fetchall()
+                for tname, cnames in pk_rows:
+                    if tname and cnames:
+                        declared_pks[str(tname).lower()] = [str(c) for c in cnames]
+            except Exception:
+                pass
+
             for logical_name, sql_ref in tables:
                 tbl_qname = f"{path_label}.{logical_name}"
                 short_name = logical_name.split(".")[-1]
@@ -116,20 +129,10 @@ class DuckDbConnector(BaseConnector):
                 row_count = int(row_count_res[0]) if row_count_res else 0
 
                 desc_rows = conn.execute(f"DESCRIBE SELECT * FROM {sql_ref}").fetchall()
-
-                result.assets.append(
-                    DiscoveredAsset(
-                        kind=AssetKind.TABLE,
-                        name=short_name,
-                        qualified_name=tbl_qname,
-                        parent_qualified_name=db_qname,
-                        source_anchor=f"duckdb:{tbl_qname}",
-                        metadata={"sql_ref": sql_ref},
-                        stats={"row_count": row_count, "column_count": len(desc_rows)},
-                    )
-                )
+                table_pk_cols = list(declared_pks.get(short_name.lower()) or [])
 
                 col_records: list[dict[str, Any]] = []
+                col_assets: list[DiscoveredAsset] = []
                 for col_name, col_type, nullable, key_flag, default_val, _extra in desc_rows:
                     q_col = _quote_duck(col_name)
                     col_stats: dict[str, Any] = {}
@@ -167,7 +170,12 @@ class DuckDbConnector(BaseConnector):
                         except Exception as exc:
                             col_stats["profile_warning"] = str(exc)
 
-                    is_pk = str(key_flag or "").upper() == "PRI"
+                    is_pk = (
+                        str(key_flag or "").upper() == "PRI"
+                        or col_name in table_pk_cols
+                    )
+                    if is_pk and col_name not in table_pk_cols:
+                        table_pk_cols.append(col_name)
                     col_records.append(
                         {
                             "name": col_name,
@@ -176,7 +184,7 @@ class DuckDbConnector(BaseConnector):
                             "stats": col_stats,
                         }
                     )
-                    result.assets.append(
+                    col_assets.append(
                         DiscoveredAsset(
                             kind=AssetKind.COLUMN,
                             name=col_name,
@@ -193,6 +201,49 @@ class DuckDbConnector(BaseConnector):
                         )
                     )
 
+                # If no physical PK declared, infer identifier from exact id / <entity>_id / unique first *_id column
+                if not table_pk_cols and col_records:
+                    short_tail = short_name.lower().split("_")[-1]
+                    short_sing = short_tail[:-1] if short_tail.endswith("s") and len(short_tail) > 2 else short_tail
+                    inferred_pk = next(
+                        (
+                            c["name"]
+                            for c in col_records
+                            if c["name"].lower() in ("id", f"{short_sing}_id", f"{short_name.lower()}_id")
+                        ),
+                        None,
+                    )
+                    if not inferred_pk:
+                        first_c = col_records[0]
+                        st = first_c.get("stats") or {}
+                        if (
+                            first_c["name"].lower().endswith("_id")
+                            and st.get("null_ratio", 0.0) == 0.0
+                            and st.get("sample_size", 0) > 0
+                            and st.get("distinct_count", 0) == st.get("sample_size", 0)
+                        ):
+                            inferred_pk = first_c["name"]
+                    if inferred_pk:
+                        table_pk_cols = [inferred_pk]
+                        for c_rec in col_records:
+                            if c_rec["name"] == inferred_pk:
+                                c_rec["is_pk"] = True
+                        for c_ast in col_assets:
+                            if c_ast.name == inferred_pk:
+                                c_ast.metadata["is_primary_key"] = True
+
+                result.assets.append(
+                    DiscoveredAsset(
+                        kind=AssetKind.TABLE,
+                        name=short_name,
+                        qualified_name=tbl_qname,
+                        parent_qualified_name=db_qname,
+                        source_anchor=f"duckdb:{tbl_qname}",
+                        metadata={"sql_ref": sql_ref, "primary_key": table_pk_cols},
+                        stats={"row_count": row_count, "column_count": len(desc_rows)},
+                    )
+                )
+                result.assets.extend(col_assets)
                 table_columns_map[tbl_qname] = col_records
 
             implicit_fks = infer_implicit_fks(table_columns_map, set(), "duckdb")

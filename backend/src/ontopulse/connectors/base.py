@@ -113,9 +113,21 @@ def infer_implicit_fks(
     stem_to_table: dict[str, list[tuple[str, str]]] = {}
     for tbl_qname, cols in table_columns.items():
         short_name = tbl_qname.split(".")[-1]
+        short_stripped = _strip_table_prefix(short_name)
+        tail_token = short_stripped.split("_")[-1] if "_" in short_stripped else short_stripped
         pk_cols = [c["name"] for c in cols if c.get("is_pk")]
         target_pk = pk_cols[0] if pk_cols else next(
-            (c["name"] for c in cols if c["name"].lower() in ("id", f"{_singularize(short_name)}_id")),
+            (
+                c["name"]
+                for c in cols
+                if c["name"].lower()
+                in (
+                    "id",
+                    f"{_singularize(short_name)}_id",
+                    f"{_singularize(short_stripped)}_id",
+                    f"{_singularize(tail_token)}_id",
+                )
+            ),
             None,
         )
         if not target_pk:
@@ -124,20 +136,33 @@ def infer_implicit_fks(
         stems = {
             short_name.lower(),
             _singularize(short_name),
-            _strip_table_prefix(short_name),
-            _singularize(_strip_table_prefix(short_name)),
+            short_stripped,
+            _singularize(short_stripped),
+            tail_token.lower(),
+            _singularize(tail_token),
         }
+        # If the PK itself is `<stem>_id` (e.g. service_apps.app_id -> "app"), register that stem
+        pk_low = target_pk.lower()
+        if pk_low.endswith("_id") and pk_low != "id":
+            pk_stem = pk_low[:-3]
+            stems.add(pk_stem)
+            stems.add(_singularize(pk_stem))
         for stem in stems:
-            stem_to_table.setdefault(stem, []).append((tbl_qname, target_pk))
+            if stem:
+                stem_to_table.setdefault(stem, []).append((tbl_qname, target_pk))
 
     discovered: list[DiscoveredAsset] = []
     seen_pairs: set[tuple[str, str, str, str]] = set()
 
     for src_tbl, cols in table_columns.items():
+        src_pk_names = {c["name"].lower() for c in cols if c.get("is_pk")}
         for col in cols:
             col_name: str = col["name"]
             col_lower = col_name.lower()
             if not col_lower.endswith("_id") or col_lower == "id":
+                continue
+            # Do not treat a table's own primary key as an outgoing FK to another table with the same PK stem
+            if col_lower in src_pk_names and len(src_pk_names) == 1:
                 continue
 
             stem = col_lower[:-3]

@@ -18,6 +18,8 @@ async def enqueue_job(
     namespace_id: uuid.UUID,
     job_type: JobType,
     payload: dict[str, Any],
+    *,
+    max_attempts: int | None = None,
 ) -> BackgroundJob:
     """Insert a new queued job inside the caller's transaction."""
     job = BackgroundJob(
@@ -28,6 +30,8 @@ async def enqueue_job(
         progress_pct=0,
         payload_json=payload,
     )
+    if max_attempts is not None:
+        job.max_attempts = max(1, int(max_attempts))
     session.add(job)
     await session.flush()
     return job
