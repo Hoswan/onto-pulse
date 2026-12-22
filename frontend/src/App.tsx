@@ -2,13 +2,15 @@ import { useCallback, useEffect, useMemo, useState, useRef, Suspense, lazy } fro
 import {
   Activity,
   ListChecks,
-  ChevronDown,
   Database,
   GitPullRequest,
   Inbox,
   Workflow,
   KeyRound,
+  Moon,
   ScanSearch,
+  Search,
+  Sun,
   Network,
   PanelLeftClose,
   PanelLeftOpen,
@@ -25,6 +27,8 @@ import { Alerts, PlatformAccess } from "./components/Operations";
 import { ActionInbox } from "./components/ActionInbox";
 import { ActionDefinitions } from "./components/ActionDefinitions";
 import { AddSourceModal } from "./components/AddSourceModal";
+import { CommandPalette } from "./components/CommandPalette";
+import { WorkspacePicker } from "./components/WorkspacePicker";
 import type { GovernanceSection } from "./components/GovernanceCenter";
 
 import { PlaygroundPanel } from "./components/PlaygroundPanel";
@@ -85,7 +89,7 @@ const VIEW_META: Record<
   scenarios: { group: "本体评测", groupEn: "Evaluation", label: "评测场景", labelEn: "Scenarios" },
   live: { group: "本体", groupEn: "Ontology", label: "本体图谱", labelEn: "Ontology Graph" },
   review: { group: "本体挖掘", groupEn: "Mining", label: "变更评审", labelEn: "Review Workbench" },
-  ontologies: { group: "本体图谱", groupEn: "Ontology Graph", label: "本体目录", labelEn: "Catalog" },
+  ontologies: { group: "本体图谱", groupEn: "Ontology Graph", label: "本体版本", labelEn: "Ontologies" },
   metrics: { group: "本体图谱", groupEn: "Ontology Graph", label: "指标口径", labelEn: "Metrics" },
   playbooks: { group: "本体图谱", groupEn: "Ontology Graph", label: "场景手册", labelEn: "Playbooks" },
   sources: { group: "配置", groupEn: "Configure", label: "数据源", labelEn: "Data Sources" },
@@ -105,6 +109,39 @@ export function App() {
   currentSpace.current = activeNs;
   const [loadedSpace, setLoadedSpace] = useState("");
   const [view, setView] = useState<ActiveView>("desk");
+  const [theme, setTheme] = useState<"light" | "dark">(() => {
+    try {
+      return localStorage.getItem("ontopulse-theme") === "dark" ? "dark" : "light";
+    } catch {
+      return "light";
+    }
+  });
+  const [cmdkOpen, setCmdkOpen] = useState(false);
+  const [graphFocusTarget, setGraphFocusTarget] = useState<{
+    kind: "object" | "metric" | "operator";
+    name: string;
+  } | null>(null);
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    try {
+      localStorage.setItem("ontopulse-theme", theme);
+    } catch {
+      // ignore storage errors
+    }
+  }, [theme]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setCmdkOpen((v) => !v);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
+
   const [oidc, setOidc] = useState(false);
   useEffect(() => {
     void api
@@ -434,8 +471,16 @@ export function App() {
     {
       label: tr("本体", "Ontology"),
       items: [
-        { key: "live", icon: Network, visible: admin, tabs: ["live", "ontologies", "metrics", "playbooks"],
-          badge: driftHasChanges ? tr("漂移", "Drift") : undefined },
+        {
+          key: "live",
+          icon: Network,
+          visible: admin,
+          tabs: ["live", "ontologies", "metrics", "playbooks"],
+          badge:
+            driftHasChanges && ontologies.some((o) => o.kind === "induced" && o.status === "published")
+              ? tr("漂移", "Drift")
+              : undefined,
+        },
         { key: "mine", icon: ScanSearch, visible: builder, badge: pendingCount,
           tabs: admin ? ["mine", "review"] : undefined },
         { key: "review", icon: GitPullRequest, visible: role === "steward", badge: pendingCount },
@@ -452,6 +497,18 @@ export function App() {
       ],
     },
   ];
+  const switchWorkspace = (slug: string) => {
+    setStatusBanner("");
+    setSources([]);
+    setChangesets([]);
+    setCsDetail(null);
+    setActiveCsId("");
+    setSelectedItemId(null);
+    setOntologies([]);
+    setEvalRuns([]);
+    setLoadedSpace("");
+    setActiveNs(slug);
+  };
   const parent = groups.flatMap((g) => g.items)
     .find((item) => item.visible && (item.key === view || item.tabs?.includes(view)));
   const tabs = platform ? platformViews : parent?.tabs;
@@ -460,7 +517,7 @@ export function App() {
     view === "eval" || view === "scenarios" || view === "settings";
   const needsSpace = !activeNs && view !== "desk" && view !== "mine";
   const tabLabels: Partial<Record<ActiveView, string>> = {
-    live: tr("图谱视图", "Graph"),
+    live: tr("探索器", "Explorer"),
     mine: tr("挖掘与发布", "Mine & Publish"),
     eval: tr("评测结果", "Eval Runs"),
   };
@@ -524,7 +581,7 @@ export function App() {
           </button>
         </div>
 
-        {/* Workspace Switcher */}
+        {/* Searchable Workspace Switcher */}
         <div className="sidebar-ns">
           {sidebarCollapsed ? (
             <button
@@ -544,48 +601,14 @@ export function App() {
               </span>
             </button>
           ) : (
-            <>
-              {namespaces.length > 0 && (
-                <div className="workspace-picker">
-                  <select
-                    className="ns-select"
-                    aria-label={tr("切换工作空间", "Switch workspace")}
-                    title={activeNsObj ? `${activeNsObj.name} · ${activeNsObj.slug}` : undefined}
-                    value={activeNs}
-                    onChange={(e) => {
-                      setStatusBanner("");
-                      setSources([]);
-                      setChangesets([]);
-                      setCsDetail(null);
-                      setActiveCsId("");
-                      setSelectedItemId(null);
-                      setOntologies([]);
-                      setEvalRuns([]);
-                      setLoadedSpace("");
-                      setActiveNs(e.target.value);
-                    }}
-                  >
-                    {namespaces.map((ns) => (
-                      <option key={ns.id} value={ns.slug}>
-                        {ns.name} · {ns.slug}
-                      </option>
-                    ))}
-                  </select>
-                  <ChevronDown size={16} aria-hidden="true" />
-                </div>
-              )}
-              <button
-                className="btn btn-ghost btn-icon"
-                style={{ flexShrink: 0 }}
-                disabled={busy}
-                hidden={!admin}
-                onClick={handleCreateNamespace}
-                title={tr("新建工作空间", "New workspace")}
-                aria-label={tr("新建工作空间", "New workspace")}
-              >
-                <Plus size={16} strokeWidth={1.5} />
-              </button>
-            </>
+            <WorkspacePicker
+              namespaces={namespaces}
+              activeSlug={activeNs}
+              canCreate={admin}
+              disabled={busy}
+              onSelect={switchWorkspace}
+              onCreate={handleCreateNamespace}
+            />
           )}
         </div>
 
@@ -601,6 +624,7 @@ export function App() {
                 {visible.map(({ key, icon: Icon, badge }) => {
                   const title = viewLabel(key);
                   const active = parent?.key === key;
+                  const isAlertBadge = typeof badge === "string" && (badge.includes("漂移") || badge.includes("Drift") || badge.includes("未通过") || badge.includes("failed"));
                   return (
                     <button
                       key={key}
@@ -611,9 +635,13 @@ export function App() {
                       title={sidebarCollapsed ? title : undefined}
                       onClick={() => navigate(key)}
                     >
-                      <Icon size={17} strokeWidth={1.65} />
+                      <Icon size={16} strokeWidth={1.6} />
                       <span className="sidebar-item-label">{sidebarCollapsed && key === "serving" ? "Agent" : title}</span>
-                      {!sidebarCollapsed && !!badge && <span className="sidebar-item-count">{badge}</span>}
+                      {!sidebarCollapsed && !!badge && (
+                        <span className={`sidebar-item-count ${isAlertBadge ? "is-alert" : ""}`}>
+                          {badge}
+                        </span>
+                      )}
                     </button>
                   );
                 })}
@@ -622,16 +650,35 @@ export function App() {
           })}
         </nav>
 
-        {/* Account, language switcher, and platform settings */}
+        {/* Theme switcher, language switcher, account, and platform settings */}
         <div className="sidebar-footer">
-          <LanguageSwitcher compact={sidebarCollapsed} />
+          <div className="sidebar-footer-prefs">
+            <LanguageSwitcher compact={sidebarCollapsed} />
+            <button
+              type="button"
+              className="sidebar-theme-btn"
+              onClick={() => setTheme((t) => (t === "dark" ? "light" : "dark"))}
+              title={
+                theme === "dark"
+                  ? tr("切换至浅色主题", "Switch to light theme")
+                  : tr("切换至深色主题", "Switch to dark theme")
+              }
+              aria-label={
+                theme === "dark"
+                  ? tr("切换至浅色主题", "Switch to light theme")
+                  : tr("切换至深色主题", "Switch to dark theme")
+              }
+            >
+              {theme === "dark" ? <Sun size={15} strokeWidth={1.6} /> : <Moon size={15} strokeWidth={1.6} />}
+            </button>
+          </div>
           {identity?.actor !== "local" && (
             <button
               title={tr("退出登录", "Sign out")}
               className="sidebar-item"
               onClick={() => api.logout().then(() => location.reload())}
             >
-              <KeyRound size={16} />
+              <KeyRound size={16} strokeWidth={1.6} />
               {!sidebarCollapsed && tr("退出登录", "Sign out")}
             </button>
           )}
@@ -642,7 +689,7 @@ export function App() {
               onClick={() => navigate(admin ? "settings" : role === "steward" ? "audit" : "alerts")}
               title={tr("平台设置", "Platform Settings")}
             >
-              <Settings size={16} />
+              <Settings size={16} strokeWidth={1.6} />
               {!sidebarCollapsed && <span className="sidebar-item-label">{tr("平台设置", "Platform Settings")}</span>}
             </button>
           )}
@@ -669,13 +716,25 @@ export function App() {
           </div>
 
           <div className="context-actions">
+            {activeNs && (
+              <button
+                type="button"
+                className="cmdk-trigger"
+                onClick={() => setCmdkOpen(true)}
+                title={tr("全局快速检索与跳转 (⌘K / Ctrl+K)", "Quick jump across objects, metrics & views (⌘K / Ctrl+K)")}
+              >
+                <Search size={13} strokeWidth={1.6} />
+                <span className="cmdk-trigger-text">{tr("快速跳转…", "Jump to…")}</span>
+                <kbd className="keycap">⌘K</kbd>
+              </button>
+            )}
             {view === "sources" && (
               <button
-                className="btn btn-primary"
+                className="btn btn-primary btn-sm"
                 disabled={busy || !activeNs}
                 onClick={() => setShowAddSource(true)}
               >
-                <Plus size={15} strokeWidth={1.5} /> {tr("添加数据源", "Add Source")}
+                <Plus size={14} strokeWidth={1.6} /> {tr("添加数据源", "Add Source")}
               </button>
             )}
             {activeNs && (
@@ -686,7 +745,7 @@ export function App() {
                 title={tr("刷新工作区", "Refresh workspace")}
                 aria-label={tr("刷新工作区", "Refresh workspace")}
               >
-                <RefreshCw size={15} strokeWidth={1.5} />
+                <RefreshCw size={15} strokeWidth={1.6} />
               </button>
             )}
           </div>
@@ -787,6 +846,8 @@ export function App() {
             <LivingGraphView
               key={activeNs}
               namespaceSlug={activeNs}
+              initialFocusTarget={graphFocusTarget}
+              onClearInitialFocus={() => setGraphFocusTarget(null)}
               onJumpToReview={async (csId) => {
                 if (csId) {
                   setActiveCsId(csId);
@@ -1119,6 +1180,20 @@ export function App() {
           }}
         />
       )}
+
+      <CommandPalette
+        open={cmdkOpen}
+        onClose={() => setCmdkOpen(false)}
+        namespaceSlug={activeNs}
+        namespaces={namespaces}
+        onNavigateView={(v) => navigate(v as ActiveView)}
+        onSelectWorkspace={switchWorkspace}
+        onJumpToOntologyItem={(kind, name) => {
+          setGraphFocusTarget({ kind, name });
+          navigate("live");
+        }}
+        onJumpToPlaybook={() => navigate("playbooks")}
+      />
     </div>
   );
 }

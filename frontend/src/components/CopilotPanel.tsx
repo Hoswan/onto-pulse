@@ -1,7 +1,8 @@
-import { Fragment, useState } from "react";
+import { useState } from "react";
 import { Database, MessageSquare, Send } from "lucide-react";
 import { useI18n } from "../i18n";
 import type { ChangesetDetail, ChangesetItem } from "../types";
+import { MarkdownText } from "./MarkdownText";
 
 interface Props {
   detail: ChangesetDetail;
@@ -9,15 +10,6 @@ interface Props {
   busy: boolean;
   isPublished?: boolean;
   onSendChat: (message: string) => Promise<void>;
-}
-
-/** Clean up raw emoji prefixes and render inline **bold** and `code` cleanly. */
-function cleanLineText(raw: string): string {
-  return raw
-    .replace(/^(?:[-•]|\*)\s+/, "• ")
-    .replace(/[✅❌🔍⚠️🚀✨💡📊🔥]/g, "")
-    .replace(/\s{2,}/g, " ")
-    .trim();
 }
 
 function stripDuplicatedProbeText(text: string, hasStructuredProbes: boolean): string {
@@ -31,32 +23,7 @@ function stripDuplicatedProbeText(text: string, hasStructuredProbes: boolean): s
 
 function renderFormattedText(text: string, hasStructuredProbes = false) {
   const effective = stripDuplicatedProbeText(text, hasStructuredProbes);
-  const lines = effective.split("\n").filter((l) => l.trim().length > 0);
-  return lines.map((line, li) => {
-    const cleaned = cleanLineText(line);
-    const tokens = cleaned.split(/(\*\*[^*]+\*\*|`[^`]+`)/g);
-    return (
-      <p key={li} className="chat-line">
-        {tokens.map((tok, ti) => {
-          if (tok.startsWith("**") && tok.endsWith("**")) {
-            return (
-              <strong key={ti} style={{ fontWeight: 600 }}>
-                {tok.slice(2, -2)}
-              </strong>
-            );
-          }
-          if (tok.startsWith("`") && tok.endsWith("`")) {
-            return (
-              <code key={ti} className="chat-inline-code">
-                {tok.slice(1, -1)}
-              </code>
-            );
-          }
-          return <Fragment key={ti}>{tok}</Fragment>;
-        })}
-      </p>
-    );
-  });
+  return <MarkdownText content={effective} compact />;
 }
 
 function renderProbeData(data: unknown) {
@@ -198,10 +165,10 @@ export function CopilotPanel({ detail, selectedItem, busy, isPublished = false, 
           placeholder={
             focusTitle
               ? tr(
-                  `围绕「${focusTitle.slice(0, 18)}」追问证据或查数…`,
-                  `Ask for evidence or live probe on "${focusTitle.slice(0, 18)}"…`,
+                  `针对「${focusTitle.slice(0, 12)}」提问或查数…`,
+                  `Ask or probe "${focusTitle.slice(0, 14)}"…`,
                 )
-              : tr("追问判断依据、现场查数或直接下达决策…", "Ask for rationale, run a live probe, or issue a decision…")
+              : tr("追问依据或现场查数…", "Ask for evidence or probe data…")
           }
           value={input}
           onChange={(e) => setInput(e.target.value)}

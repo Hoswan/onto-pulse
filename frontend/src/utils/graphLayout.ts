@@ -106,14 +106,16 @@ export function layoutOntologyGraph(
 
   if (connectedNodes.length > 0) {
     const g = new dagre.graphlib.Graph({ multigraph: true });
+    const isCompact = connectedNodes.length <= 6;
+    const isSmall = connectedNodes.length <= 10;
     g.setGraph({
       rankdir: direction,
       ranker: "network-simplex",
-      nodesep: 72,
-      ranksep: direction === "TB" ? 76 : 230,
-      edgesep: 40,
-      marginx: 40,
-      marginy: 40,
+      nodesep: isCompact ? 50 : isSmall ? 56 : 68,
+      ranksep: direction === "TB" ? 72 : isCompact ? 124 : isSmall ? 148 : 188,
+      edgesep: 28,
+      marginx: 24,
+      marginy: 24,
     });
     g.setDefaultEdgeLabel(() => ({}));
 

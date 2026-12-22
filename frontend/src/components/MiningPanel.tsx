@@ -206,13 +206,13 @@ export function MiningPanel({
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
             <button
               type="button"
-              className="btn btn-primary btn-sm"
+              className="btn btn-sm"
               onClick={() => void copyText("setup", setupCmd)}
             >
               {copiedKey === "setup" ? <Check size={13} /> : <Copy size={13} />}
               {copiedKey === "setup"
-                ? tr("已复制 Setup + Daemon 命令", "Copied setup & daemon commands")
-                : tr("复制 ontopulse setup + daemon 命令", "Copy `ontopulse setup` + daemon")}
+                ? tr("已复制初始化命令", "Copied setup & daemon commands")
+                : tr("复制 setup + daemon 命令", "Copy setup & daemon commands")}
             </button>
             <button
               type="button"
@@ -222,11 +222,11 @@ export function MiningPanel({
               {copiedKey === "prompt" ? <Check size={13} /> : <Copy size={13} />}
               {copiedKey === "prompt"
                 ? tr("已复制 Agent 挖掘指令", "Copied Agent mining prompt")
-                : tr("复制 Coding Agent 挖掘指令 (onto-mine)", "Copy Coding Agent Prompt (onto-mine)")}
+                : tr("复制 Coding Agent 提示词", "Copy Coding Agent Prompt")}
             </button>
             {settings && (
               <button type="button" className="btn btn-ghost btn-sm" onClick={settings}>
-                {tr("前往配置 Agent Runtime", "Configure Agent Runtime")} <ArrowRight size={13} />
+                {tr("配置 Agent Runtime", "Configure Agent Runtime")} <ArrowRight size={13} />
               </button>
             )}
           </div>

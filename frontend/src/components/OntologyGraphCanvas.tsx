@@ -352,13 +352,14 @@ export function OntologyGraphCanvas({ items, selectedItemId, onSelectItem }: Pro
         edges={edges}
         nodeTypes={nodeTypes}
         fitView
-        fitViewOptions={{ padding: 0.2, maxZoom: 0.96 }}
+        minZoom={0.2}
+        fitViewOptions={{ padding: 0.25, maxZoom: 0.92 }}
         onNodeClick={(_, node) => onSelectItem(node.id)}
         onEdgeClick={(_, edge) => onSelectItem(edge.id)}
         onNodeMouseEnter={(_, node) => setHoveredId(node.id)}
         onNodeMouseLeave={() => setHoveredId(null)}
       >
-        <Background gap={24} size={1} color="rgba(23, 23, 23, 0.08)" />
+        <Background gap={24} size={1} color="var(--border-hairline)" />
         <Controls showInteractive={false} />
       </ReactFlow>
     </div>
