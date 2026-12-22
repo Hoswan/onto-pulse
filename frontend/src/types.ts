@@ -291,12 +291,24 @@ export interface LivingMetricNode {
 
 export interface LivingEdge {
   id: string;
+  relation_id?: string;
+  ontology_slug?: string;
   kind: "relation" | "measures";
   source: string;
   target: string;
+  source_class_name?: string;
+  source_display_name?: string;
+  target_class_name?: string;
+  target_display_name?: string;
   label: string;
+  display_name?: string;
+  display_name_en?: string;
+  inverse_name?: string | null;
   cardinality: string;
   join_hint: string;
+  resolution_spec?: Record<string, unknown>;
+  aliases?: string[];
+  human_pinned?: boolean;
   description?: string;
   wiki?: WikiPointer[];
 }

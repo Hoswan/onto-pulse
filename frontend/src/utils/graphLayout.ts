@@ -111,11 +111,11 @@ export function layoutOntologyGraph(
     g.setGraph({
       rankdir: direction,
       ranker: "network-simplex",
-      nodesep: isCompact ? 50 : isSmall ? 56 : 68,
-      ranksep: direction === "TB" ? 72 : isCompact ? 124 : isSmall ? 148 : 188,
-      edgesep: 28,
-      marginx: 24,
-      marginy: 24,
+      nodesep: isCompact ? 58 : isSmall ? 64 : 74,
+      ranksep: direction === "TB" ? 88 : isCompact ? 168 : isSmall ? 186 : 210,
+      edgesep: 34,
+      marginx: 28,
+      marginy: 28,
     });
     g.setDefaultEdgeLabel(() => ({}));
 

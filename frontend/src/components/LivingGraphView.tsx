@@ -14,8 +14,6 @@ import {
 import "@xyflow/react/dist/style.css";
 import {
   Activity,
-  BarChart3,
-  BookOpen,
   Boxes,
   Clock,
   Compass,
@@ -25,7 +23,6 @@ import {
   Lock,
   Network,
   RefreshCw,
-  Search,
   ShieldAlert,
   Table2,
 } from "lucide-react";
@@ -40,9 +37,10 @@ import type {
   LivingMetricNode,
 } from "../types";
 import { layoutOntologyGraph, type LayoutEdgeSpec, type LayoutNodeSpec } from "../utils/graphLayout";
-import { MarkdownText } from "./MarkdownText";
 import { OntologyCatalogView } from "./OntologyCatalogView";
 import { OntologyDomainMatrixView } from "./OntologyDomainMatrixView";
+import { formatRelationTitle, OntologyInspector } from "./OntologyInspector";
+import { OntologyRelationEdge, type OntologyRelationEdgeData } from "./OntologyRelationEdge";
 
 type ExplorerMode = "focus_graph" | "catalog_table" | "domain_matrix";
 type GraphFilter = "all" | "classes" | "metrics" | "drifted";
@@ -288,6 +286,10 @@ const livingNodeTypes = {
   livingMetric: LivingMetricFlowNode,
 };
 
+const livingEdgeTypes = {
+  ontologyRelation: OntologyRelationEdge,
+};
+
 function computeEgoSubgraphIds(
   centerId: string,
   allEdges: LivingEdge[],
@@ -335,7 +337,6 @@ export function LivingGraphView({
   onBanner,
 }: Props) {
   const { tr, lang } = useI18n();
-  const locale = lang === "en" ? "en-US" : "zh-CN";
   const [portrait, setPortrait] = useState(() => window.matchMedia("(max-width: 600px)").matches);
   useEffect(() => {
     const media = window.matchMedia("(max-width: 600px)");
@@ -356,8 +357,19 @@ export function LivingGraphView({
   const [domainFilter, setDomainFilter] = useState<string>("__all__");
   const [ontologyScope, setOntologyScope] = useState<string>("__default__");
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
+  const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
+  const [inspectorExpanded, setInspectorExpanded] = useState(false);
   const [focusCenterId, setFocusCenterId] = useState<string | null>(null);
   const [hoveredNodeId, setHoveredNodeId] = useState<string | null>(null);
+
+  const handleSelectNode = useCallback((nodeId: string) => {
+    setSelectedEdgeId(null);
+    setSelectedNodeId(nodeId);
+  }, []);
+
+  const handleSelectEdge = useCallback((edgeId: string) => {
+    setSelectedEdgeId(edgeId);
+  }, []);
 
   const pickDefaultOntologySlug = useCallback((data: LivingGraphResponse | null): string => {
     if (!data || data.ontologies.length === 0) return "__all__";
@@ -638,16 +650,31 @@ export function LivingGraphView({
       })),
     ];
 
-    const rfEdges: Edge[] = visibleEdges.map((e) => {
+    // Group parallel edges between the same unordered node pair so multi-edges separate cleanly
+    const pairBuckets = new Map<string, string[]>();
+    for (const e of visibleEdges) {
+      const pk = e.source < e.target ? `${e.source}::${e.target}` : `${e.target}::${e.source}`;
+      const list = pairBuckets.get(pk) ?? [];
+      list.push(e.id);
+      pairBuckets.set(pk, list);
+    }
+
+    const rfEdges: Edge<OntologyRelationEdgeData>[] = visibleEdges.map((e) => {
       const route = edgeRoutes.get(e.id);
       const isMeasures = e.kind === "measures";
-      const isFocused = focusId !== null && (e.source === focusId || e.target === focusId);
-      const dimmed = isDense && focusId !== null && !isFocused;
-      const showLabel = !isDense || isFocused;
-      const shortLabel = isMeasures
-        ? e.label
-        : `${e.label.length > 22 ? `${e.label.slice(0, 21)}…` : e.label} · ${e.cardinality}`;
-      const strokeColor = isFocused
+      const isSelected = e.id === selectedEdgeId;
+      const isFocused =
+        isSelected || (focusId !== null && (e.source === focusId || e.target === focusId));
+      const dimmed = isDense && !isSelected && focusId !== null && !isFocused;
+      const showLabel = !isDense || isFocused || isSelected;
+      const pk = e.source < e.target ? `${e.source}::${e.target}` : `${e.target}::${e.source}`;
+      const bucket = pairBuckets.get(pk) ?? [e.id];
+      const parallelIndex = Math.max(0, bucket.indexOf(e.id));
+      const parallelCount = bucket.length;
+
+      const strokeColor = isSelected
+        ? "#2563eb"
+        : isFocused
         ? "#2563eb"
         : isMeasures
         ? "#60a5fa"
@@ -657,44 +684,44 @@ export function LivingGraphView({
 
       return {
         id: e.id,
-        type: route?.edgeType ?? "smoothstep",
+        type: "ontologyRelation",
         source: e.source,
         sourceHandle: route?.sourceHandle ?? "src-right",
         target: e.target,
         targetHandle: route?.targetHandle ?? "tgt-left",
-        pathOptions: { borderRadius: 12, offset: 20 },
-        zIndex: isFocused ? 30 : isMeasures ? 10 : 8,
-        label: showLabel ? shortLabel : undefined,
+        zIndex: isSelected ? 40 : isFocused ? 30 : isMeasures ? 10 : 8,
+        data: {
+          displayLabel: formatRelationTitle(e, lang),
+          rawName: e.label,
+          cardinality: e.cardinality,
+          description: e.description,
+          isMeasures,
+          isSelected,
+          isFocused,
+          isDimmed: dimmed,
+          showLabel,
+          edgeStyleKind: route?.edgeType ?? "smoothstep",
+          parallelIndex,
+          parallelCount,
+          onSelectEdge: handleSelectEdge,
+        },
         style: {
           stroke: strokeColor,
-          strokeWidth: isFocused ? 2 : 1.35,
+          strokeWidth: isSelected ? 2.4 : isFocused ? 2 : 1.35,
           strokeDasharray: isMeasures ? "5 4" : undefined,
-          opacity: dimmed ? 0.32 : 0.9,
+          opacity: dimmed ? 0.32 : 0.92,
+          cursor: "pointer",
         },
-        labelStyle: {
-          fontSize: 11,
-          fontWeight: 500,
-          fill: isFocused || isMeasures ? "var(--accent)" : "var(--ink-secondary)",
-          fontFamily: isMeasures ? "var(--font-sans)" : "var(--font-mono)",
-        },
-        labelBgStyle: {
-          fill: "var(--bg-surface)",
-          fillOpacity: 0.96,
-          stroke: isFocused || isMeasures ? "rgba(37,99,235,0.28)" : "var(--border-strong)",
-          strokeWidth: 1,
-        },
-        labelBgPadding: [7, 3],
-        labelBgBorderRadius: 6,
         markerEnd: {
           type: MarkerType.ArrowClosed,
-          color: isFocused ? "#2563eb" : isMeasures ? "#60a5fa" : "#8b92a1",
+          color: isSelected || isFocused ? "#2563eb" : isMeasures ? "#60a5fa" : "#8b92a1",
           width: 14,
           height: 14,
         },
       };
     });
 
-    const key = `${portrait}-${namespaceSlug}-${activeScopeSlug}-${filter}-${hopDepth}-${effectiveCenterId || ""}-${visibleClasses.length}-${visibleMetrics.length}-${visibleEdges.length}`;
+    const key = `${portrait}-${inspectorExpanded}-${namespaceSlug}-${activeScopeSlug}-${filter}-${hopDepth}-${effectiveCenterId || ""}-${visibleClasses.length}-${visibleMetrics.length}-${visibleEdges.length}`;
     return { nodes: rfNodes, edges: rfEdges, layoutKey: key, hiddenByEgoCount: hiddenCount };
   }, [
     graph,
@@ -706,19 +733,27 @@ export function LivingGraphView({
     activeScopeSlug,
     filter,
     selectedNodeId,
+    selectedEdgeId,
     hoveredNodeId,
     namespaceSlug,
     portrait,
+    inspectorExpanded,
     measured,
+    lang,
+    handleSelectEdge,
   ]);
 
+  const selectedEdge = useMemo(
+    () => (selectedEdgeId ? graph?.edges.find((e) => e.id === selectedEdgeId) || null : null),
+    [graph, selectedEdgeId],
+  );
   const selectedClass = useMemo(
-    () => graph?.classes.find((c) => c.id === selectedNodeId) || null,
-    [graph, selectedNodeId],
+    () => (selectedEdge ? null : graph?.classes.find((c) => c.id === selectedNodeId) || null),
+    [graph, selectedNodeId, selectedEdge],
   );
   const selectedMetric = useMemo(
-    () => graph?.metrics.find((m) => m.id === selectedNodeId) || null,
-    [graph, selectedNodeId],
+    () => (selectedEdge ? null : graph?.metrics.find((m) => m.id === selectedNodeId) || null),
+    [graph, selectedNodeId, selectedEdge],
   );
 
   const selectedClassRelations = useMemo(() => {
@@ -735,15 +770,18 @@ export function LivingGraphView({
         const peerId = outgoing ? e.target : e.source;
         const peer = byId.get(peerId);
         return {
+          edge: e,
           id: e.id,
           label: e.label,
+          displayTitle: formatRelationTitle(e, lang),
           cardinality: e.cardinality,
           outgoing,
           peerId,
           peerName: peer?.name || peerId,
+          peerDisplayName: peer?.display_name || peer?.name || peerId,
         };
       });
-  }, [selectedClass, graph]);
+  }, [selectedClass, graph, lang]);
 
   const [selectedWiki, setSelectedWiki] = useState<KnowledgeDocDetail | null>(null);
   const [wikiLoading, setWikiLoading] = useState(false);
@@ -751,8 +789,20 @@ export function LivingGraphView({
   const [wikiDraft, setWikiDraft] = useState("");
   const [wikiSaving, setWikiSaving] = useState(false);
 
-  const wikiTargetKind = selectedClass ? "object" : selectedMetric ? "metric" : null;
-  const wikiTargetName = selectedClass
+  const wikiTargetKind = selectedEdge
+    ? selectedEdge.kind === "relation"
+      ? "relation"
+      : null
+    : selectedClass
+    ? "object"
+    : selectedMetric
+    ? "metric"
+    : null;
+  const wikiTargetName = selectedEdge
+    ? selectedEdge.kind === "relation"
+      ? selectedEdge.label
+      : null
+    : selectedClass
     ? selectedClass.name
     : selectedMetric
     ? selectedMetric.name
@@ -822,6 +872,7 @@ export function LivingGraphView({
   };
 
   const openFocusOnNode = useCallback((nodeId: string) => {
+    setSelectedEdgeId(null);
     setSelectedNodeId(nodeId);
     setFocusCenterId(nodeId);
     setExplorerMode("focus_graph");
@@ -1056,7 +1107,7 @@ export function LivingGraphView({
       </div>
 
       {/* Main Split: Active Explorer View + Right Inspector */}
-      <div className="living-main-split">
+      <div className={`living-main-split ${explorerMode !== "focus_graph" ? "is-catalog-mode" : ""}`}>
         <div className="living-canvas-pane">
           {explorerMode === "focus_graph" && (
             <>
@@ -1087,6 +1138,7 @@ export function LivingGraphView({
                 nodes={nodes}
                 edges={edges}
                 nodeTypes={livingNodeTypes}
+                edgeTypes={livingEdgeTypes}
                 onNodesChange={(changes) => {
                   const sizes = changes.filter((change) => change.type === "dimensions");
                   if (!sizes.length) return;
@@ -1100,7 +1152,8 @@ export function LivingGraphView({
                 minZoom={0.18}
                 maxZoom={1.5}
                 fitViewOptions={{ padding: 0.2, maxZoom: 1.05 }}
-                onNodeClick={(_, n) => setSelectedNodeId(n.id)}
+                onNodeClick={(_, n) => handleSelectNode(n.id)}
+                onEdgeClick={(_, e) => handleSelectEdge(e.id)}
                 onNodeDoubleClick={(_, n) => openFocusOnNode(n.id)}
                 onNodeMouseEnter={(_, n) => setHoveredNodeId(n.id)}
                 onNodeMouseLeave={() => setHoveredNodeId(null)}
@@ -1131,7 +1184,7 @@ export function LivingGraphView({
               selectedNodeId={selectedNodeId}
               domainFilter={domainFilter}
               onDomainFilterChange={setDomainFilter}
-              onSelectNode={setSelectedNodeId}
+              onSelectNode={handleSelectNode}
               onOpenFocusGraph={openFocusOnNode}
             />
           )}
@@ -1141,7 +1194,7 @@ export function LivingGraphView({
               classes={scopedClasses}
               edges={scopedEdges}
               selectedNodeId={selectedNodeId}
-              onSelectNode={setSelectedNodeId}
+              onSelectNode={handleSelectNode}
               onOpenFocusGraph={openFocusOnNode}
               onFilterDomainInCatalog={(dom) => {
                 setDomainFilter(dom);
@@ -1151,470 +1204,30 @@ export function LivingGraphView({
           )}
         </div>
 
-        {/* Right Inspector Drawer with Sticky Footer */}
-        <aside className="living-inspector">
-          {selectedMetric ? (
-            <>
-              <div className="inspector-scroll">
-                <div className="inspector-head">
-                  <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
-                    <span className="tag tag-accent">{tr("治理指标", "Governed Metric")}</span>
-                    <span className="tag">
-                      {selectedMetric.mined_by === "agent" ? tr("自动挖掘", "Auto-mined") : tr("手动补充", "Manual")}
-                    </span>
-                  </div>
-                  <h2 className="inspector-title mono">{selectedMetric.name}</h2>
-                  {selectedMetric.display_name !== selectedMetric.name && (
-                    <p className="inspector-sub">{selectedMetric.display_name}</p>
-                  )}
-                </div>
-
-                <div className="inspector-live-box">
-                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                    <span style={{ fontSize: 12, color: "var(--ink-muted)" }}>
-                      {tr("当前实时值（直连只读）", "Live value (direct read-only)")}
-                    </span>
-                    <button
-                      className="btn btn-ghost btn-sm"
-                      style={{ height: 24, padding: "0 6px" }}
-                      disabled={pulsing}
-                      onClick={() => void handlePulse()}
-                    >
-                      <RefreshCw size={12} strokeWidth={1.6} /> {tr("刷新", "Refresh")}
-                    </button>
-                  </div>
-                  <div className="inspector-live-num tabular">
-                    {selectedMetric.live_value !== null && selectedMetric.live_value !== undefined
-                      ? formatMetricValue(selectedMetric.live_value, locale)
-                      : tr("未核验", "Not verified")}
-                    {selectedMetric.unit && (
-                      <span className="inspector-live-unit">{selectedMetric.unit}</span>
-                    )}
-                  </div>
-                  {selectedMetric.execution_mode && (
-                    <div className="tabular" style={{ fontSize: 11.5, color: "var(--ink-muted)" }}>
-                      {tr(
-                        `执行引擎：${selectedMetric.execution_mode} · ${selectedMetric.latency_ms} ms`,
-                        `Engine: ${selectedMetric.execution_mode} · ${selectedMetric.latency_ms} ms`,
-                      )}
-                    </div>
-                  )}
-                  {selectedMetric.live_error && (
-                    <div style={{ fontSize: 12, color: "var(--sem-negative)", marginTop: 4 }}>
-                      {selectedMetric.live_error}
-                    </div>
-                  )}
-                </div>
-
-                <div className="inspector-section">
-                  <div className="inspector-sec-label">{tr("业务语义与同义词", "Definition & Synonyms")}</div>
-                  <MarkdownText
-                    content={
-                      selectedMetric.description ||
-                      tr("已发布的治理指标口径。", "Published governed metric definition.")
-                    }
-                    compact
-                  />
-                  {selectedMetric.synonyms.length > 0 && (
-                    <div className="inspector-chips" style={{ marginTop: 8 }}>
-                      {selectedMetric.synonyms.map((syn) => (
-                        <span key={syn} className="tag">
-                          {syn}
-                        </span>
-                      ))}
-                    </div>
-                  )}
-                </div>
-
-                <div className="inspector-section">
-                  <div className="inspector-sec-label">{tr("依赖对象（血缘）", "Dependent Objects")}</div>
-                  {selectedMetric.dependent_class_ids.length > 0 ? (
-                    <div className="inspector-chips">
-                      {selectedMetric.dependent_class_ids.map((cid, i) => (
-                        <button
-                          key={cid}
-                          className="btn btn-sm"
-                          onClick={() => setSelectedNodeId(cid)}
-                        >
-                          <Boxes size={13} strokeWidth={1.6} />
-                          {selectedMetric.dependent_classes[i] || cid}
-                        </button>
-                      ))}
-                    </div>
-                  ) : (
-                    <div style={{ fontSize: 12.5, color: "var(--ink-muted)" }}>
-                      {tr("基于底层物理表聚合", "Aggregated directly from physical tables")}
-                    </div>
-                  )}
-                </div>
-
-                <div className="inspector-section">
-                  <div className="inspector-sec-label">
-                    {tr("只读 SQL 表达式", "Read-Only SQL Expression")}
-                  </div>
-                  <pre className="code-block" style={{ fontSize: 11.5, whiteSpace: "pre-wrap" }}>
-                    {selectedMetric.sql_expression}
-                  </pre>
-                </div>
-
-                <div className="inspector-section">
-                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 6 }}>
-                    <div className="inspector-sec-label" style={{ margin: 0, display: "flex", alignItems: "center", gap: 5 }}>
-                      <BookOpen size={13} /> {tr("概念 Wiki", "Concept Wiki")}
-                      {selectedWiki && (
-                        <span className="tag" style={{ fontSize: 10.5 }}>
-                          {selectedWiki.origin === "extracted"
-                            ? tr("文档提炼", "Extracted")
-                            : selectedWiki.origin === "synthesized"
-                            ? tr("自动生成", "Synthesized")
-                            : tr("人工维护", "Manual")}
-                        </span>
-                      )}
-                    </div>
-                    <button
-                      className="btn btn-ghost"
-                      style={{ fontSize: 11.5, padding: "2px 8px", height: 24 }}
-                      onClick={() => {
-                        if (!wikiEditing) {
-                          setWikiDraft(
-                            selectedWiki?.content_markdown ||
-                              `# ${selectedMetric.name}\n\n${selectedMetric.description || ""}\n`,
-                          );
-                        }
-                        setWikiEditing((v) => !v);
-                      }}
-                    >
-                      {wikiEditing ? tr("取消", "Cancel") : selectedWiki ? tr("编辑", "Edit") : tr("补充 Wiki", "Add Wiki")}
-                    </button>
-                  </div>
-                  {wikiEditing ? (
-                    <div style={{ display: "grid", gap: 6 }}>
-                      <textarea
-                        className="input mono"
-                        style={{ minHeight: 150, fontSize: 12, lineHeight: 1.5 }}
-                        value={wikiDraft}
-                        onChange={(e) => setWikiDraft(e.target.value)}
-                      />
-                      <button
-                        className="btn btn-primary btn-sm"
-                        disabled={wikiSaving}
-                        onClick={() => void handleSaveInlineWiki()}
-                      >
-                        {tr("保存并锁定", "Save & Pin")}
-                      </button>
-                    </div>
-                  ) : wikiLoading ? (
-                    <div style={{ fontSize: 12, color: "var(--ink-muted)" }}>{tr("正在加载概念 Wiki…", "Loading Concept Wiki…")}</div>
-                  ) : selectedWiki ? (
-                    <div className="wiki-rendered-box">
-                      <MarkdownText content={selectedWiki.content_markdown} compact />
-                    </div>
-                  ) : (
-                    <div style={{ fontSize: 12, color: "var(--ink-muted)" }}>
-                      {tr("暂无概念 Wiki。", "No Concept Wiki yet.")}
-                    </div>
-                  )}
-                </div>
-              </div>
-
-              <div className="inspector-sticky-footer">
-                <button className="btn btn-sm" onClick={() => openFocusOnNode(selectedMetric.id)}>
-                  <Compass size={13} strokeWidth={1.6} /> {tr("1 跳血缘", "1-Hop Focus")}
-                </button>
-                <button className="btn btn-primary btn-sm" style={{ flex: 1 }} onClick={onJumpToPlayground}>
-                  <Search size={13} strokeWidth={1.6} /> {tr("在检索验证测试", "Test in Query Lab")}
-                </button>
-              </div>
-            </>
-          ) : selectedClass ? (
-            <>
-              <div className="inspector-scroll">
-                <div className="inspector-head">
-                  <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
-                    <span className="tag">{tr("业务对象", "Object")} · {selectedClass.domain_tag}</span>
-                    <span className="tag mono">v{selectedClass.ontology_version}</span>
-                    {selectedClass.human_pinned && <span className="tag">{tr("人工锁定", "Pinned")}</span>}
-                  </div>
-                  <h2 className="inspector-title">{selectedClass.name}</h2>
-                  {selectedClass.display_name !== selectedClass.name && (
-                    <p className="inspector-sub">{selectedClass.display_name}</p>
-                  )}
-                </div>
-
-                <div className="inspector-kpi-strip tabular">
-                  <div>
-                    <span className="inspector-mini-k">{tr("记录数", "Records")}</span>
-                    <strong className="inspector-mini-v">
-                      {selectedClass.row_count !== null
-                        ? selectedClass.row_count.toLocaleString(locale)
-                        : tr("联邦", "Federated")}
-                    </strong>
-                  </div>
-                  <div>
-                    <span className="inspector-mini-k">{tr("关系数", "Relations")}</span>
-                    <strong className="inspector-mini-v">{selectedClassRelations.length}</strong>
-                  </div>
-                  <div>
-                    <span className="inspector-mini-k">{tr("自动巡检", "Auto-Sync")}</span>
-                    <strong className="inspector-mini-v">
-                      {selectedClass.auto_sync_interval_minutes
-                        ? tr(`${selectedClass.auto_sync_interval_minutes} 分`, `${selectedClass.auto_sync_interval_minutes}m`)
-                        : tr("按需", "On-demand")}
-                    </strong>
-                  </div>
-                </div>
-
-                {selectedClass.description && (
-                  <div className="inspector-section">
-                    <div className="inspector-sec-label">{tr("业务定义", "Business Definition")}</div>
-                    <MarkdownText content={selectedClass.description} compact />
-                  </div>
-                )}
-
-                {/* Connected Relations (1-click hop navigation) */}
-                {selectedClassRelations.length > 0 && (
-                  <div className="inspector-section">
-                    <div className="inspector-sec-label">
-                      {tr(`关联关系（${selectedClassRelations.length}）`, `Relations (${selectedClassRelations.length})`)}
-                    </div>
-                    <div style={{ display: "grid", gap: 5 }}>
-                      {selectedClassRelations.slice(0, 12).map((rel) => (
-                        <button
-                          key={rel.id}
-                          type="button"
-                          className="inspector-rel-row"
-                          onClick={() => openFocusOnNode(rel.peerId)}
-                          title={tr("点击切换焦点到目标对象", "Click to focus on related object")}
-                        >
-                          <span className="inspector-rel-dir">
-                            {rel.outgoing ? "→" : "←"}
-                          </span>
-                          <span className="mono inspector-rel-name">{rel.label}</span>
-                          <span className="mono inspector-rel-peer">{rel.peerName}</span>
-                          <span className="tag mono" style={{ fontSize: 10, height: 18, padding: "0 5px" }}>
-                            {rel.cardinality}
-                          </span>
-                        </button>
-                      ))}
-                      {selectedClassRelations.length > 12 && (
-                        <div style={{ fontSize: 11.5, color: "var(--ink-muted)" }}>
-                          {tr(
-                            `其余 ${selectedClassRelations.length - 12} 条关系可在「域与矩阵」查看`,
-                            `+${selectedClassRelations.length - 12} more relations in Matrix view`,
-                          )}
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                )}
-
-                {/* Concept Wiki (Rendered Markdown) */}
-                <div className="inspector-section">
-                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 6 }}>
-                    <div className="inspector-sec-label" style={{ margin: 0, display: "flex", alignItems: "center", gap: 5 }}>
-                      <BookOpen size={13} /> {tr("概念 Wiki", "Concept Wiki")}
-                      {selectedWiki && (
-                        <span className="tag" style={{ fontSize: 10.5 }}>
-                          {selectedWiki.origin === "extracted"
-                            ? tr("文档提炼", "Extracted")
-                            : selectedWiki.origin === "synthesized"
-                            ? tr("自动生成", "Synthesized")
-                            : tr("人工维护", "Manual")}
-                        </span>
-                      )}
-                      {selectedWiki?.human_pinned && (
-                        <span className="tag" style={{ fontSize: 10.5 }}>{tr("已锁定", "Pinned")}</span>
-                      )}
-                      {selectedWiki?.is_stale && (
-                        <span className="tag tag-warning" style={{ fontSize: 10.5 }}>{tr("待复核", "Stale")}</span>
-                      )}
-                    </div>
-                    <button
-                      className="btn btn-ghost"
-                      style={{ fontSize: 11.5, padding: "2px 8px", height: 24 }}
-                      onClick={() => {
-                        if (!wikiEditing) {
-                          setWikiDraft(
-                            selectedWiki?.content_markdown ||
-                              `# ${selectedClass.display_name || selectedClass.name}\n\n${selectedClass.description || ""}\n`,
-                          );
-                        }
-                        setWikiEditing((v) => !v);
-                      }}
-                    >
-                      {wikiEditing ? tr("取消", "Cancel") : selectedWiki ? tr("编辑", "Edit") : tr("补充 Wiki", "Add Wiki")}
-                    </button>
-                  </div>
-                  {wikiEditing ? (
-                    <div style={{ display: "grid", gap: 6 }}>
-                      <textarea
-                        className="input mono"
-                        style={{ minHeight: 160, fontSize: 12, lineHeight: 1.5 }}
-                        value={wikiDraft}
-                        onChange={(e) => setWikiDraft(e.target.value)}
-                      />
-                      <button
-                        className="btn btn-primary btn-sm"
-                        disabled={wikiSaving}
-                        onClick={() => void handleSaveInlineWiki()}
-                      >
-                        {tr("保存并人工锁定", "Save & Pin")}
-                      </button>
-                    </div>
-                  ) : wikiLoading ? (
-                    <div style={{ fontSize: 12, color: "var(--ink-muted)" }}>{tr("正在加载概念 Wiki…", "Loading Concept Wiki…")}</div>
-                  ) : selectedWiki ? (
-                    <div className="wiki-rendered-box">
-                      <MarkdownText content={selectedWiki.content_markdown} compact />
-                    </div>
-                  ) : (
-                    <div style={{ fontSize: 12, color: "var(--ink-muted)" }}>
-                      {tr("暂无概念 Wiki，点击「补充 Wiki」或运行挖掘即可生成。", 'No Concept Wiki yet. Click "Add Wiki" or run Mining to synthesize one.')}
-                    </div>
-                  )}
-                </div>
-
-                {/* Downstream Governed Metrics */}
-                {selectedClass.dependent_metrics.length > 0 && (
-                  <div className="inspector-section">
-                    <div className="inspector-sec-label">
-                      {tr(
-                        `下游治理指标（${selectedClass.dependent_metrics.length}）`,
-                        `Downstream Metrics (${selectedClass.dependent_metrics.length})`,
-                      )}
-                    </div>
-                    <div style={{ display: "grid", gap: 6 }}>
-                      {selectedClass.dependent_metrics.map((dm) => (
-                        <button
-                          key={dm.metric_id}
-                          className="inspector-impact-card"
-                          onClick={() => setSelectedNodeId(dm.node_id)}
-                        >
-                          <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                            <BarChart3 size={14} strokeWidth={1.6} color="var(--accent)" />
-                            <span className="mono" style={{ fontWeight: 500 }}>
-                              {dm.name}
-                            </span>
-                          </div>
-                          <span className="tabular mono" style={{ fontSize: 12, color: "var(--ink-secondary)" }}>
-                            {dm.live_value !== null && dm.live_value !== undefined
-                              ? `${formatMetricValue(dm.live_value, locale)} ${dm.unit}`.trim()
-                              : dm.unit || tr("查看", "View")}
-                          </span>
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                )}
-
-                {/* Bound Read-Only Query Operators */}
-                {(selectedClass.operators?.length ?? 0) > 0 && (
-                  <div className="inspector-section">
-                    <div className="inspector-sec-label">
-                      {tr(
-                        `只读查询算子（${selectedClass.operators?.length}）`,
-                        `Read-Only Query Operators (${selectedClass.operators?.length})`,
-                      )}
-                    </div>
-                    <div style={{ display: "grid", gap: 6 }}>
-                      {selectedClass.operators?.map((op) => (
-                        <div
-                          key={op.id}
-                          className="inspector-anchor-row"
-                          style={{ flexDirection: "column", alignItems: "flex-start", gap: 4 }}
-                        >
-                          <div style={{ display: "flex", alignItems: "center", gap: 6, width: "100%", justifyContent: "space-between" }}>
-                            <span className="mono" style={{ fontWeight: 500, fontSize: 12.5 }}>
-                              {op.qualified_name}
-                            </span>
-                            <span className="tag">{op.binding_kind}</span>
-                          </div>
-                          {op.description && (
-                            <div style={{ fontSize: 12, color: "var(--ink-secondary)" }}>
-                              {op.description}
-                            </div>
-                          )}
-                          {op.required_inputs.length > 0 && (
-                            <div className="mono" style={{ fontSize: 11, color: "var(--ink-muted)" }}>
-                              {tr("必填参数：", "Required: ")}
-                              {op.required_inputs.join(", ")}
-                            </div>
-                          )}
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                )}
-
-                {/* Properties */}
-                <div className="inspector-section">
-                  <div className="inspector-sec-label">
-                    {tr(`属性定义（${selectedClass.properties.length}）`, `Properties (${selectedClass.properties.length})`)}
-                  </div>
-                  <div style={{ display: "grid", gap: 5 }}>
-                    {selectedClass.properties.map((pr) => (
-                      <div key={pr.name} className="inspector-prop-item">
-                        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                          <span className="mono" style={{ fontSize: 12.5, fontWeight: 500 }}>
-                            {pr.name}
-                            {pr.is_pii && (
-                              <span className="pii-mini" title={tr("敏感 PII 字段", "Sensitive PII field")}>
-                                <ShieldAlert size={10} strokeWidth={1.8} /> PII
-                              </span>
-                            )}
-                          </span>
-                          <span className="mono" style={{ fontSize: 11, color: "var(--ink-muted)" }}>
-                            {pr.xsd_type.replace("xsd:", "")}
-                          </span>
-                        </div>
-                        {pr.description && (
-                          <div style={{ fontSize: 12, color: "var(--ink-secondary)", marginTop: 2 }}>
-                            <MarkdownText content={pr.description} compact />
-                          </div>
-                        )}
-                      </div>
-                    ))}
-                  </div>
-                </div>
-
-                {/* Physical Groundings */}
-                {selectedClass.groundings.length > 0 && (
-                  <div className="inspector-section">
-                    <div className="inspector-sec-label">{tr("物理数据源映射", "Physical Data Groundings")}</div>
-                    <div style={{ display: "grid", gap: 5 }}>
-                      {selectedClass.groundings.map((g, i) => (
-                        <div key={i} className="inspector-anchor-row">
-                          <span className="living-source-pill">
-                            {SOURCE_BADGE_MAP[g.source_kind] || g.link_type}
-                          </span>
-                          <span className="mono" style={{ fontSize: 11.5, color: "var(--ink-secondary)" }}>
-                            {g.source_anchor || g.asset_name}
-                          </span>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                )}
-              </div>
-
-              <div className="inspector-sticky-footer">
-                <button className="btn btn-sm" onClick={() => openFocusOnNode(selectedClass.id)}>
-                  <Compass size={13} strokeWidth={1.6} /> {tr("设为焦点中心", "Focus 1-Hop")}
-                </button>
-                <button className="btn btn-primary btn-sm" style={{ flex: 1 }} onClick={onJumpToPlayground}>
-                  <Search size={13} strokeWidth={1.6} /> {tr("在检索验证测试", "Test in Query Lab")}
-                </button>
-              </div>
-            </>
-          ) : (
-            <div style={{ padding: 24, color: "var(--ink-muted)", fontSize: 13 }}>
-              {tr(
-                "选择任意业务对象或指标查看属性、关联关系、只读算子与概念 Wiki。",
-                "Select any object or metric to inspect properties, relations, operators, and its Concept Wiki.",
-              )}
-            </div>
-          )}
-        </aside>
+        {/* Wide, Tabbed, Expandable Right Inspector Drawer */}
+        <OntologyInspector
+          selectedClass={selectedClass}
+          selectedMetric={selectedMetric}
+          selectedEdge={selectedEdge}
+          classes={graph.classes}
+          selectedClassRelations={selectedClassRelations}
+          selectedWiki={selectedWiki}
+          wikiLoading={wikiLoading}
+          wikiEditing={wikiEditing}
+          wikiDraft={wikiDraft}
+          wikiSaving={wikiSaving}
+          pulsing={pulsing}
+          expanded={inspectorExpanded}
+          onToggleExpanded={() => setInspectorExpanded((v) => !v)}
+          onSetWikiEditing={setWikiEditing}
+          onSetWikiDraft={setWikiDraft}
+          onSaveInlineWiki={() => void handleSaveInlineWiki()}
+          onSelectNode={handleSelectNode}
+          onSelectEdge={handleSelectEdge}
+          onOpenFocusOnNode={openFocusOnNode}
+          onPulse={() => void handlePulse()}
+          onJumpToPlayground={onJumpToPlayground}
+        />
       </div>
 
       {/* Bottom Compact Activity Strip */}
