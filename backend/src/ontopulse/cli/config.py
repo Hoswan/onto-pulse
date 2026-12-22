@@ -24,6 +24,7 @@ class CliProfile:
     task_token: str = ""
     task_id: str = ""
     profile_name: str = "default"
+    language: str = ""
 
 
 def _profile_path(profile: str = "default") -> Path:
@@ -50,14 +51,17 @@ def save_profile(
     workspace: str,
     grant_key: str = "",
     profile: str = "default",
+    language: str = "",
 ) -> Path:
     path = _profile_path(profile)
     path.parent.mkdir(parents=True, exist_ok=True)
-    payload = {
+    payload: dict[str, Any] = {
         "server_url": server_url.rstrip("/"),
         "workspace": workspace,
         "grant_key": grant_key,
     }
+    if language:
+        payload["language"] = language
     path.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
     with contextlib.suppress(OSError):
         path.chmod(0o600)
@@ -70,12 +74,14 @@ def load_profile(
     server_url: str | None = None,
     workspace: str | None = None,
     grant_key: str | None = None,
+    language: str | None = None,
 ) -> CliProfile:
     """Resolve CLI profile with Multica-style task-env precedence when running inside a daemon task."""
     env_task_token = os.environ.get("ONTOPULSE_TASK_TOKEN", "").strip()
     env_task_id = os.environ.get("ONTOPULSE_TASK_ID", "").strip()
     env_server = os.environ.get("ONTOPULSE_SERVER_URL", "").strip()
     env_workspace = os.environ.get("ONTOPULSE_WORKSPACE", "").strip()
+    env_lang = os.environ.get("ONTOPULSE_LANG", "").strip()
     env_key = "" if env_task_token else os.environ.get("ONTOPULSE_GRANT_KEY", "").strip()
 
     # Inside a daemon-dispatched agent task, do not load human profile secrets implicitly
@@ -95,6 +101,7 @@ def load_profile(
     final_key = (
         grant_key if grant_key is not None else (env_key or str(saved.get("grant_key") or ""))
     )
+    final_lang = (language or env_lang or str(saved.get("language") or "")).strip()
 
     return CliProfile(
         server_url=final_url,
@@ -103,6 +110,7 @@ def load_profile(
         task_token=env_task_token,
         task_id=env_task_id,
         profile_name=profile,
+        language=final_lang,
     )
 
 
@@ -112,6 +120,8 @@ def build_headers(prof: CliProfile) -> dict[str, str]:
         headers["Authorization"] = f"Bearer {prof.task_token}"
     elif prof.grant_key:
         headers["X-Grant-Key"] = prof.grant_key
+    if prof.language:
+        headers["Accept-Language"] = prof.language
     return headers
 
 

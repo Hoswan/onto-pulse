@@ -19,6 +19,7 @@ import {
   XCircle,
 } from "lucide-react";
 import { api } from "../api";
+import { useI18n } from "../i18n";
 import type {
   AgentRuntimeInfo,
   AgentTaskInfo,
@@ -32,68 +33,68 @@ import type {
 
 export type GovernanceSection = "ontologies" | "metrics" | "serving" | "eval" | "scenarios" | "settings";
 
-const EVAL_ROUTE_LABEL: Record<string, string> = {
-  tier1_governed_metric: "治理指标直算",
-  tier2_recipe: "跨源计算方案",
-  tier2_ontology_sql: "本体联邦 SQL",
-  tier2_federated_api: "联邦 API 直连",
-  tier2_federated_mcp: "外部 MCP 直连",
-  tier3_agentic_graphrag: "图谱与文档检索",
+const EVAL_ROUTE_LABEL: Record<string, [string, string]> = {
+  tier1_governed_metric: ["治理指标直算", "Governed Metric"],
+  tier2_recipe: ["跨源计算方案", "Cross-Source Recipe"],
+  tier2_ontology_sql: ["本体联邦 SQL", "Ontology Federated SQL"],
+  tier2_federated_api: ["联邦 API 直连", "Federated API"],
+  tier2_federated_mcp: ["外部 MCP 直连", "External MCP"],
+  tier3_agentic_graphrag: ["图谱与文档检索", "Graph & Doc Retrieval"],
 };
 
-const EVAL_ENGINE_LABEL: Record<string, string> = {
-  direct_readonly_postgres: "PostgreSQL 只读直连",
-  direct_readonly_mysql: "MySQL 只读直连",
-  duckdb_federated: "DuckDB 联邦引擎",
-  federated_api: "REST API 直连",
-  federated_mcp: "外部 MCP 直连",
-  graph_and_docs: "本体图谱与文档索引",
+const EVAL_ENGINE_LABEL: Record<string, [string, string]> = {
+  direct_readonly_postgres: ["PostgreSQL 只读直连", "PostgreSQL Read-only Direct"],
+  direct_readonly_mysql: ["MySQL 只读直连", "MySQL Read-only Direct"],
+  duckdb_federated: ["DuckDB 联邦引擎", "DuckDB Federated Engine"],
+  federated_api: ["REST API 直连", "REST API Direct"],
+  federated_mcp: ["外部 MCP 直连", "External MCP Direct"],
+  graph_and_docs: ["本体图谱与文档索引", "Ontology Graph & Doc Index"],
 };
 
-const ASSERTION_TYPE_LABEL: Record<string, string> = {
-  expected_tier: "路由校验",
-  has_data: "非空数据",
-  contains: "包含关键词",
-  not_contains: "排除词",
-  cites_anchor: "引用锚点",
-  tier_equals: "路由匹配",
+const ASSERTION_TYPE_LABEL: Record<string, [string, string]> = {
+  expected_tier: ["路由校验", "Route Check"],
+  has_data: ["非空数据", "Non-empty Data"],
+  contains: ["包含关键词", "Contains"],
+  not_contains: ["排除词", "Not Contains"],
+  cites_anchor: ["引用锚点", "Cites Anchor"],
+  tier_equals: ["路由匹配", "Route Match"],
 };
 
-const RECIPE_TRUST_META: Record<string, { label: string; cls: string }> = {
-  verified: { label: "已认证", cls: "tag-positive" },
-  candidate: { label: "待确认", cls: "tag-warning" },
-  stale: { label: "已漂移失效", cls: "tag-negative" },
+const RECIPE_TRUST_META: Record<string, { labelZh: string; labelEn: string; cls: string }> = {
+  verified: { labelZh: "已认证", labelEn: "Verified", cls: "tag-positive" },
+  candidate: { labelZh: "待确认", labelEn: "Candidate", cls: "tag-warning" },
+  stale: { labelZh: "已漂移失效", labelEn: "Stale / Drifted", cls: "tag-negative" },
 };
 
-const RECIPE_PROTOCOL_LABEL: Record<string, string> = {
-  metric: "治理指标",
-  object_query: "对象查询",
-  sql: "数据库",
-  api_call: "REST API",
-  mcp_call: "外部 MCP",
-  composite: "多协议编排",
+const RECIPE_PROTOCOL_LABEL: Record<string, [string, string]> = {
+  metric: ["治理指标", "Governed Metric"],
+  object_query: ["对象查询", "Object Query"],
+  sql: ["数据库", "Database"],
+  api_call: ["REST API", "REST API"],
+  mcp_call: ["外部 MCP", "External MCP"],
+  composite: ["多协议编排", "Multi-Protocol"],
 };
 
-const RUNTIME_STATUS_META: Record<string, { label: string; dot: string; cls: string }> = {
-  online: { label: "在线空闲", dot: "positive", cls: "tag-positive" },
-  busy: { label: "执行中", dot: "accent", cls: "tag-accent" },
-  offline: { label: "离线", dot: "neutral", cls: "" },
+const RUNTIME_STATUS_META: Record<string, { labelZh: string; labelEn: string; dot: string; cls: string }> = {
+  online: { labelZh: "在线空闲", labelEn: "Online Idle", dot: "positive", cls: "tag-positive" },
+  busy: { labelZh: "执行中", labelEn: "Busy", dot: "accent", cls: "tag-accent" },
+  offline: { labelZh: "离线", labelEn: "Offline", dot: "neutral", cls: "" },
 };
 
-const TASK_TYPE_LABEL: Record<string, string> = {
-  mine_ontology: "本体与指标挖掘",
-  reconcile_drift: "漂移修复提案",
-  eval_diagnose: "评测诊断修复",
-  review_assist: "变更评审辅助",
+const TASK_TYPE_LABEL: Record<string, [string, string]> = {
+  mine_ontology: ["本体与指标挖掘", "Ontology & Metric Mining"],
+  reconcile_drift: ["漂移修复提案", "Drift Reconciliation"],
+  eval_diagnose: ["评测诊断修复", "Eval Diagnosis & Fix"],
+  review_assist: ["变更评审辅助", "Review Assistance"],
 };
 
-const TASK_STATUS_META: Record<string, { label: string; cls: string }> = {
-  queued: { label: "待认领", cls: "tag-warning" },
-  claimed: { label: "已认领", cls: "tag-accent" },
-  running: { label: "执行中", cls: "tag-accent" },
-  completed: { label: "已完成", cls: "tag-positive" },
-  failed: { label: "失败", cls: "tag-negative" },
-  cancelled: { label: "已取消", cls: "" },
+const TASK_STATUS_META: Record<string, { labelZh: string; labelEn: string; cls: string }> = {
+  queued: { labelZh: "待认领", labelEn: "Queued", cls: "tag-warning" },
+  claimed: { labelZh: "已认领", labelEn: "Claimed", cls: "tag-accent" },
+  running: { labelZh: "执行中", labelEn: "Running", cls: "tag-accent" },
+  completed: { labelZh: "已完成", labelEn: "Completed", cls: "tag-positive" },
+  failed: { labelZh: "失败", labelEn: "Failed", cls: "tag-negative" },
+  cancelled: { labelZh: "已取消", labelEn: "Cancelled", cls: "" },
 };
 
 function renderInlineText(text: string) {
@@ -154,6 +155,11 @@ export function GovernanceCenter({
   onRefresh,
   onBanner,
 }: Props) {
+  const { tr, lang } = useI18n();
+  const locale = lang === "en" ? "en-US" : "zh-CN";
+  const sep = tr("、", ", ");
+  const pairLabel = (map: Record<string, [string, string]>, key: string) =>
+    map[key] ? tr(map[key][0], map[key][1]) : key;
   const [busy, setBusy] = useState(false);
 
   // LLM Settings state (fallback / optional)
@@ -300,7 +306,8 @@ export function GovernanceCenter({
   }, [evalRuns, selectedRunId, latest]);
 
   const scopedMcpUrl = `${window.location.origin}/api/v1/namespaces/${namespaceSlug}/mcp`;
-  const effectiveKey = latestApiKey || "<可选：填入下方生成的 X-Grant-Key>";
+  const effectiveKey =
+    latestApiKey || tr("<可选：填入下方生成的 X-Grant-Key>", "<optional: paste generated X-Grant-Key>");
   const hasRealKey = Boolean(latestApiKey);
   const onlineRuntimes = runtimes.filter((r) => r.status === "online" || r.status === "busy");
 
@@ -313,20 +320,35 @@ export function GovernanceCenter({
     { title: string; hint: string; code: string }
   > = {
     cli: {
-      title: "CLI + Portable Skill 接入（Claude Code / Codex / Antigravity / OpenCode 推荐）",
-      hint: "一次安装即赋予本机 Agent 业务指标快路径、动态观测查询与实例级多跳图遍历能力，屏蔽底层存储与接口差异",
-      code: `# 1. 绑定当前工作空间与访问凭证（自动探测并同步本机 Agent Skill）\n${cliSetupCommand}\n\n# 2. 消费侧核心命令（统一对象 + 关系 + 只读查询算子 + 受控写动作）\nontopulse resolve "统计当前核心业务指标" --compact\nontopulse schema views && ontopulse schema discover --view <view_slug>\nontopulse schema show <业务对象名>\nontopulse query object <业务对象名> --id <实例ID> --limit 20\nontopulse query relation <源对象> <关系名> --id <实例ID> --limit 50\nontopulse query operator <对象.算子名> --app_name <应用名> --keyword timeout\nontopulse query metric <指标名>\nontopulse exec plan <业务动作名>`,
+      title: tr(
+        "CLI + Portable Skill 接入（Claude Code / Codex / Antigravity / OpenCode 推荐）",
+        "CLI + Portable Skill Setup (Recommended for Claude Code / Codex / Antigravity / OpenCode)",
+      ),
+      hint: tr(
+        "一次安装即赋予本机 Agent 业务指标快路径、动态观测查询与实例级多跳图遍历能力，屏蔽底层存储与接口差异",
+        "Single setup grants your local agent fast-path governed metrics, live observation queries, and multi-hop instance graph traversal while abstracting underlying storage.",
+      ),
+      code: tr(
+        `# 1. 绑定当前工作空间与访问凭证（自动探测并同步本机 Agent Skill）\n${cliSetupCommand}\n\n# 2. 消费侧核心命令（统一对象 + 关系 + 只读查询算子 + 受控写动作）\nontopulse resolve "统计当前核心业务指标" --compact\nontopulse schema views && ontopulse schema discover --view <view_slug>\nontopulse schema show <业务对象名>\nontopulse query object <业务对象名> --id <实例ID> --limit 20\nontopulse query relation <源对象> <关系名> --id <实例ID> --limit 50\nontopulse query operator <对象.算子名> --app_name <应用名> --keyword timeout\nontopulse query metric <指标名>\nontopulse exec plan <业务动作名>`,
+        `# 1. Bind this workspace and access key (auto-detects & syncs local Agent Skills)\n${cliSetupCommand}\n\n# 2. Core consumer commands (unified objects + relations + read-only operators + governed actions)\nontopulse resolve "Query core business metrics" --compact\nontopulse schema views && ontopulse schema discover --view <view_slug>\nontopulse schema show <ObjectName>\nontopulse query object <ObjectName> --id <instance_id> --limit 20\nontopulse query relation <SourceObject> <RelationName> --id <instance_id> --limit 50\nontopulse query operator <Object.Operator> --app_name <app_name> --keyword timeout\nontopulse query metric <metric_name>\nontopulse exec plan <action_name>`,
+      ),
     },
     claude: {
-      title: "Claude Code MCP 一行命令接入",
-      hint: "在终端执行即可挂载当前工作空间（已预绑定工作空间，按授权展示可用工具）",
+      title: tr("Claude Code MCP 一行命令接入", "Claude Code One-Line MCP Setup"),
+      hint: tr(
+        "在终端执行即可挂载当前工作空间（已预绑定工作空间，按授权展示可用工具）",
+        "Run in your terminal to mount this workspace (pre-bound to workspace; exposes authorized tools only).",
+      ),
       code: hasRealKey
         ? `claude mcp add --transport http onto-pulse-${namespaceSlug} \\\n  "${scopedMcpUrl}" \\\n  --header "X-Grant-Key: ${latestApiKey}"`
         : `claude mcp add --transport http onto-pulse-${namespaceSlug} \\\n  "${scopedMcpUrl}"`,
     },
     cursor: {
       title: "Cursor (.cursor/mcp.json)",
-      hint: "粘贴到项目的 .cursor/mcp.json 即可在 Agent 对话中直接调用企业本体与指标工具",
+      hint: tr(
+        "粘贴到项目的 .cursor/mcp.json 即可在 Agent 对话中直接调用企业本体与指标工具",
+        "Paste into your project's .cursor/mcp.json to call enterprise ontology and metric tools in Cursor chat.",
+      ),
       code: JSON.stringify(
         {
           mcpServers: {
@@ -340,8 +362,11 @@ export function GovernanceCenter({
       ),
     },
     generic: {
-      title: "Dify / Coze / LangGraph 通用 HTTP MCP 配置",
-      hint: "支持标准 JSON-RPC 2.0（initialize / tools/list / tools/call），支持 X-Grant-Key 或 Authorization: Bearer",
+      title: tr("Dify / Coze / LangGraph 通用 HTTP MCP 配置", "Generic HTTP MCP Config (Dify / Coze / LangGraph)"),
+      hint: tr(
+        "支持标准 JSON-RPC 2.0（initialize / tools/list / tools/call），支持 X-Grant-Key 或 Authorization: Bearer",
+        "Supports standard JSON-RPC 2.0 (initialize / tools/list / tools/call) with X-Grant-Key or Authorization: Bearer.",
+      ),
       code: JSON.stringify(
         {
           endpoint: scopedMcpUrl,
@@ -356,11 +381,14 @@ export function GovernanceCenter({
       ),
     },
     curl: {
-      title: "直接通过 REST API 问答（无需 CLI 或 MCP 客户端）",
-      hint: "任意业务系统或自研脚本可直接调用快路径 /resolve 或语义检索接口",
+      title: tr("直接通过 REST API 问答（无需 CLI 或 MCP 客户端）", "Direct REST API Query (No CLI or MCP Client Required)"),
+      hint: tr(
+        "任意业务系统或自研脚本可直接调用快路径 /resolve 或语义检索接口",
+        "Any business service or script can call the fast-path /resolve or semantic retrieval endpoints directly.",
+      ),
       code: `curl -X POST "${window.location.origin}/api/v1/namespaces/${namespaceSlug}/resolve" \\\n  -H "Content-Type: application/json" \\\n${
         hasRealKey ? `  -H "X-Grant-Key: ${latestApiKey}" \\\n` : ""
-      }  -d '{"question": "查询当前核心业务指标"}'`,
+      }  -d '{"question": "${tr("查询当前核心业务指标", "Query current core business metrics")}"}'`,
     },
   };
 
@@ -374,13 +402,16 @@ export function GovernanceCenter({
           <>
             <div className="page-header">
               <div>
-                <h1 className="page-title">本体目录</h1>
+                <h1 className="page-title">{tr("本体目录", "Ontology Catalog")}</h1>
                 <p className="page-subtitle">
-                  管理已发布与草稿本体资产，支持 pyoxigraph 严格校验、无损 W3C OWL 2 / R2RML 导出与 BYOO Turtle 导入
+                  {tr(
+                    "管理已发布与草稿本体资产，支持 pyoxigraph 严格校验、无损 W3C OWL 2 / R2RML 导出与 BYOO Turtle 导入",
+                    "Manage published and draft ontology assets with strict pyoxigraph validation, lossless W3C OWL 2 / R2RML export, and BYOO Turtle import.",
+                  )}
                 </p>
               </div>
               <span className="tabular" style={{ fontSize: 13, color: "var(--ink-muted)" }}>
-                共 {ontologies.length} 套本体
+                {tr(`共 ${ontologies.length} 套本体`, `${ontologies.length} ontologies`)}
               </span>
             </div>
 
@@ -389,11 +420,11 @@ export function GovernanceCenter({
                 <thead>
                   <tr>
                     <th>Slug</th>
-                    <th>名称</th>
-                    <th>来源类型</th>
-                    <th>状态</th>
-                    <th>版本</th>
-                    <th style={{ textAlign: "right" }}>操作</th>
+                    <th>{tr("名称", "Name")}</th>
+                    <th>{tr("来源类型", "Kind")}</th>
+                    <th>{tr("状态", "Status")}</th>
+                    <th>{tr("版本", "Version")}</th>
+                    <th style={{ textAlign: "right" }}>{tr("操作", "Actions")}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -428,7 +459,7 @@ export function GovernanceCenter({
                             }
                           }}
                         >
-                          导出 Turtle / R2RML
+                          {tr("导出 Turtle / R2RML", "Export Turtle / R2RML")}
                         </button>
                       </td>
                     </tr>
@@ -451,17 +482,20 @@ export function GovernanceCenter({
                   >
                     <CheckCircle2 size={16} strokeWidth={1.5} />
                     <span>
-                      W3C 导出结果 · pyoxigraph 严格校验：{w3cExport.validation.valid ? "通过" : "发现问题"}
+                      {tr("W3C 导出结果 · pyoxigraph 严格校验：", "W3C Export · pyoxigraph Validation: ")}
+                      {w3cExport.validation.valid ? tr("通过", "Passed") : tr("发现问题", "Issues Found")}
                     </span>
                   </div>
                   <button
                     className="btn btn-sm"
                     onClick={() => {
                       void navigator.clipboard.writeText(w3cExport.owl_turtle);
-                      onBanner("已复制 OWL 2 Turtle 源码到剪贴板。");
+                      onBanner(
+                        tr("已复制 OWL 2 Turtle 源码到剪贴板。", "OWL 2 Turtle copied to clipboard."),
+                      );
                     }}
                   >
-                    <Copy size={14} strokeWidth={1.5} /> 复制 OWL
+                    <Copy size={14} strokeWidth={1.5} /> {tr("复制 OWL", "Copy OWL")}
                   </button>
                 </div>
                 <pre className="code-block">{w3cExport.owl_turtle}</pre>
@@ -476,15 +510,17 @@ export function GovernanceCenter({
             <div className="card">
               <div className="card-header">
                 <div>
-                  <h2 className="card-title">语义视图（View 子空间）</h2>
+                  <h2 className="card-title">{tr("语义视图（View 子空间）", "Semantic Views (Sub-namespaces)")}</h2>
                   <p className="card-desc">
-                    按业务域或排障场景切分大型本体，Agent 可通过{" "}
-                    <span className="mono">ontopulse schema views</span> 与{" "}
-                    <span className="mono">--view</span> 渐进收敛上下文
+                    {tr("按业务域或排障场景切分大型本体，Agent 可通过 ", "Slice large ontologies by domain or incident scenario so agents progressively narrow context with ")}
+                    <span className="mono">ontopulse schema views</span>
+                    {tr(" 与 ", " and ")}
+                    <span className="mono">--view</span>
+                    {tr(" 渐进收敛上下文", "")}
                   </p>
                 </div>
                 <span className="tabular" style={{ fontSize: 12.5, color: "var(--ink-muted)" }}>
-                  共 {views.length} 个视图
+                  {tr(`共 ${views.length} 个视图`, `${views.length} views`)}
                 </span>
               </div>
 
@@ -493,9 +529,9 @@ export function GovernanceCenter({
                   <thead>
                     <tr>
                       <th>Slug</th>
-                      <th>视图名称</th>
-                      <th>包含对象</th>
-                      <th style={{ width: 64, textAlign: "right" }}>操作</th>
+                      <th>{tr("视图名称", "View Name")}</th>
+                      <th>{tr("包含对象", "Included Classes")}</th>
+                      <th style={{ width: 64, textAlign: "right" }}>{tr("操作", "Actions")}</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -511,7 +547,7 @@ export function GovernanceCenter({
                           )}
                         </td>
                         <td className="mono" style={{ fontSize: 12 }}>
-                          {(v.class_names || []).join(", ") || "全部"}
+                          {(v.class_names || []).join(", ") || tr("全部", "All")}
                         </td>
                         <td style={{ textAlign: "right" }}>
                           <button
@@ -523,7 +559,7 @@ export function GovernanceCenter({
                               try {
                                 await api.deleteView(namespaceSlug, v.slug);
                                 await loadGovernance();
-                                onBanner(`已删除视图 ${v.name}`);
+                                onBanner(tr(`已删除视图 ${v.name}`, `Deleted view ${v.name}`));
                               } finally {
                                 setBusy(false);
                               }
@@ -540,7 +576,7 @@ export function GovernanceCenter({
 
               <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 2fr auto", gap: 8, alignItems: "end" }}>
                 <div className="field">
-                  <label className="field-label">视图 Slug</label>
+                  <label className="field-label">{tr("视图 Slug", "View Slug")}</label>
                   <input
                     className="input mono"
                     placeholder="alert-rca"
@@ -549,16 +585,16 @@ export function GovernanceCenter({
                   />
                 </div>
                 <div className="field">
-                  <label className="field-label">名称</label>
+                  <label className="field-label">{tr("名称", "Name")}</label>
                   <input
                     className="input"
-                    placeholder="告警排障视角"
+                    placeholder={tr("告警排障视角", "Alert RCA View")}
                     value={vName}
                     onChange={(e) => setVName(e.target.value)}
                   />
                 </div>
                 <div className="field">
-                  <label className="field-label">包含对象名（逗号分隔）</label>
+                  <label className="field-label">{tr("包含对象名（逗号分隔）", "Included Class Names (comma-separated)")}</label>
                   <input
                     className="input mono"
                     placeholder="AlertEvent, AppLog, AppMeta, DatabaseTable"
@@ -587,13 +623,13 @@ export function GovernanceCenter({
                       setVDesc("");
                       setVClasses("");
                       await loadGovernance();
-                      onBanner("语义视图已保存。");
+                      onBanner(tr("语义视图已保存。", "Semantic view saved."));
                     } finally {
                       setBusy(false);
                     }
                   }}
                 >
-                  <Plus size={14} strokeWidth={1.5} /> 保存视图
+                  <Plus size={14} strokeWidth={1.5} /> {tr("保存视图", "Save View")}
                 </button>
               </div>
             </div>
@@ -601,14 +637,19 @@ export function GovernanceCenter({
             <div className="card">
               <div className="card-header">
                 <div>
-                  <h2 className="card-title">导入自有本体 (BYOO OWL / Turtle)</h2>
-                  <p className="card-desc">直接导入行业标准本体（如 FIBO、Schema.org 或企业既有 Turtle 文件）</p>
+                  <h2 className="card-title">{tr("导入自有本体 (BYOO OWL / Turtle)", "Import Custom Ontology (BYOO OWL / Turtle)")}</h2>
+                  <p className="card-desc">
+                    {tr(
+                      "直接导入行业标准本体（如 FIBO、Schema.org 或企业既有 Turtle 文件）",
+                      "Import industry-standard ontologies (FIBO, Schema.org) or existing enterprise Turtle files.",
+                    )}
+                  </p>
                 </div>
               </div>
               <div style={{ display: "grid", gap: 12 }}>
                 <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
                   <div className="field">
-                    <label className="field-label">本体 Slug</label>
+                    <label className="field-label">{tr("本体 Slug", "Ontology Slug")}</label>
                     <input
                       className="input mono"
                       placeholder="fibo-core"
@@ -617,17 +658,17 @@ export function GovernanceCenter({
                     />
                   </div>
                   <div className="field">
-                    <label className="field-label">显示名称</label>
+                    <label className="field-label">{tr("显示名称", "Display Name")}</label>
                     <input
                       className="input"
-                      placeholder="金融行业核心本体"
+                      placeholder={tr("金融行业核心本体", "Financial Core Ontology")}
                       value={byooName}
                       onChange={(e) => setByooName(e.target.value)}
                     />
                   </div>
                 </div>
                 <div className="field">
-                  <label className="field-label">Turtle 源码</label>
+                  <label className="field-label">{tr("Turtle 源码", "Turtle Source")}</label>
                   <textarea
                     className="textarea mono"
                     rows={5}
@@ -653,15 +694,20 @@ export function GovernanceCenter({
                         setByooName("");
                         setByooTurtle("");
                         await onRefresh();
-                        onBanner(`已提交导入评审，共 ${String(res.classes_imported)} 个类。`);
+                        onBanner(
+                          tr(
+                            `已提交导入评审，共 ${String(res.classes_imported)} 个类。`,
+                            `Import submitted for review (${String(res.classes_imported)} classes).`,
+                          ),
+                        );
                       } catch (e) {
-                        onBanner(`BYOO 导入失败：${String(e)}`);
+                        onBanner(tr(`BYOO 导入失败：${String(e)}`, `BYOO import failed: ${String(e)}`));
                       } finally {
                         setBusy(false);
                       }
                     }}
                   >
-                    <Upload size={15} strokeWidth={1.5} /> 导入并提交评审
+                    <Upload size={15} strokeWidth={1.5} /> {tr("导入并提交评审", "Import & Submit for Review")}
                   </button>
                 </div>
               </div>
@@ -676,9 +722,12 @@ export function GovernanceCenter({
           <>
             <div className="page-header">
               <div>
-                <h1 className="page-title">指标口径</h1>
+                <h1 className="page-title">{tr("指标口径", "Governed Metrics")}</h1>
                 <p className="page-subtitle">
-                  由系统从 SQL 模型与业务文档自动提取并经「变更评审」发布的标准业务指标，供下游 Agent 与分析场景直接复用
+                  {tr(
+                    "由系统从 SQL 模型与业务文档自动提取并经「变更评审」发布的标准业务指标，供下游 Agent 与分析场景直接复用",
+                    "Standard business metrics automatically extracted from SQL models and business docs, published via Review Workbench for reuse by agents and analytics.",
+                  )}
                 </p>
               </div>
               <div style={{ display: "flex", alignItems: "center", gap: 10, flexShrink: 0 }}>
@@ -686,7 +735,7 @@ export function GovernanceCenter({
                   className="tabular"
                   style={{ fontSize: 13, color: "var(--ink-muted)", whiteSpace: "nowrap" }}
                 >
-                  已发布 {metrics.length} 项
+                  {tr(`已发布 ${metrics.length} 项`, `${metrics.length} published`)}
                 </span>
                 <button
                   className="btn btn-sm"
@@ -694,7 +743,7 @@ export function GovernanceCenter({
                   onClick={() => setShowManualMetricForm((v) => !v)}
                 >
                   <Plus size={14} strokeWidth={1.5} />
-                  {showManualMetricForm ? "收起表单" : "手动补充指标"}
+                  {showManualMetricForm ? tr("收起表单", "Hide Form") : tr("手动补充指标", "Add Metric Manually")}
                 </button>
               </div>
             </div>
@@ -703,16 +752,19 @@ export function GovernanceCenter({
               <div className="card">
                 <div className="card-header">
                   <div>
-                    <h2 className="card-title">手动补充指标</h2>
+                    <h2 className="card-title">{tr("手动补充指标", "Add Metric Manually")}</h2>
                     <p className="card-desc">
-                      常规指标会随多源扫描自动进入「变更评审」并关联本体血缘；仅在需要临时补充未入库口径时手动录入
+                      {tr(
+                        "常规指标会随多源扫描自动进入「变更评审」并关联本体血缘；仅在需要临时补充未入库口径时手动录入",
+                        "Routine metrics are automatically mined and linked to ontology lineage via Review Workbench. Use manual entry only for ad-hoc definitions.",
+                      )}
                     </p>
                   </div>
                 </div>
                 <div style={{ display: "grid", gap: 12 }}>
                   <div style={{ display: "grid", gridTemplateColumns: "1.2fr 1.6fr 100px", gap: 12 }}>
                     <div className="field">
-                      <label className="field-label">指标标识</label>
+                      <label className="field-label">{tr("指标标识", "Metric Identifier")}</label>
                       <input
                         className="input mono"
                         placeholder="active_orders"
@@ -721,16 +773,16 @@ export function GovernanceCenter({
                       />
                     </div>
                     <div className="field">
-                      <label className="field-label">业务同义词（逗号分隔）</label>
+                      <label className="field-label">{tr("业务同义词（逗号分隔）", "Business Synonyms (comma-separated)")}</label>
                       <input
                         className="input"
-                        placeholder="有效订单数, 净订单量"
+                        placeholder={tr("有效订单数, 净订单量", "Active Orders, Net Order Count")}
                         value={mSynonyms}
                         onChange={(e) => setMSynonyms(e.target.value)}
                       />
                     </div>
                     <div className="field">
-                      <label className="field-label">单位</label>
+                      <label className="field-label">{tr("单位", "Unit")}</label>
                       <input
                         className="input"
                         placeholder="USD"
@@ -741,7 +793,9 @@ export function GovernanceCenter({
                   </div>
 
                   <div className="field">
-                    <label className="field-label">只读 SQL 表达式（自动经过只读校验）</label>
+                    <label className="field-label">
+                      {tr("只读 SQL 表达式（自动经过只读校验）", "Read-only SQL Expression (validated automatically)")}
+                    </label>
                     <textarea
                       className="textarea mono"
                       rows={2}
@@ -773,18 +827,23 @@ export function GovernanceCenter({
                           setMSql("");
                           setShowManualMetricForm(false);
                           await loadGovernance();
-                          onBanner("已提交指标定义，请在决策台试算和发布。");
+                          onBanner(
+                            tr(
+                              "已提交指标定义，请在决策台试算和发布。",
+                              "Metric definition submitted. Simulate and publish in Decision Desk.",
+                            ),
+                          );
                         } catch (e) {
-                          onBanner(`指标创建失败：${String(e)}`);
+                          onBanner(tr(`指标创建失败：${String(e)}`, `Failed to create metric: ${String(e)}`));
                         } finally {
                           setBusy(false);
                         }
                       }}
                     >
-                      <Plus size={15} strokeWidth={1.5} /> 提交评审
+                      <Plus size={15} strokeWidth={1.5} /> {tr("提交评审", "Submit for Review")}
                     </button>
                     <button className="btn" onClick={() => setShowManualMetricForm(false)}>
-                      取消
+                      {tr("取消", "Cancel")}
                     </button>
                   </div>
                 </div>
@@ -794,16 +853,19 @@ export function GovernanceCenter({
             <div className="card" style={{ padding: 0, overflow: "hidden" }}>
               {metrics.length === 0 ? (
                 <div style={{ padding: "36px 24px", textAlign: "center", color: "var(--ink-muted)" }}>
-                  暂无已发布的治理指标。执行多源挖掘后，系统会自动从 SQL 与文档提取指标，评审发布后将显示在此处与「本体图谱」中。
+                  {tr(
+                    "暂无已发布的治理指标。执行多源挖掘后，系统会自动从 SQL 与文档提取指标，评审发布后将显示在此处与「本体图谱」中。",
+                    "No published governed metrics yet. Run multi-source mining to extract metrics from SQL and docs; published metrics appear here and in the Ontology Graph.",
+                  )}
                 </div>
               ) : (
                 <table className="table-clean">
                   <thead>
                     <tr>
-                      <th>名称与来源</th>
-                      <th>同义词</th>
-                      <th>只读 SQL</th>
-                      <th style={{ width: 72 }}>单位</th>
+                      <th>{tr("名称与来源", "Name & Origin")}</th>
+                      <th>{tr("同义词", "Synonyms")}</th>
+                      <th>{tr("只读 SQL", "Read-only SQL")}</th>
+                      <th style={{ width: 72 }}>{tr("单位", "Unit")}</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -818,12 +880,14 @@ export function GovernanceCenter({
                             </div>
                             <div style={{ marginTop: 4 }}>
                               <span className={`tag ${isAgent ? "tag-accent" : ""}`}>
-                                {isAgent ? "Agent 自动挖掘" : "手动补充"}
+                                {isAgent
+                                  ? tr("Agent 自动挖掘", "Agent Mined")
+                                  : tr("手动补充", "Manual Entry")}
                               </span>
                             </div>
                           </td>
                           <td style={{ color: "var(--ink-secondary)" }}>
-                            {((m.synonyms as string[]) || []).join("、") || "-"}
+                            {((m.synonyms as string[]) || []).join(sep) || "-"}
                           </td>
                           <td className="mono" style={{ fontSize: 12, color: "var(--ink-secondary)" }}>
                             {String(m.sql_expression)}
@@ -851,38 +915,53 @@ export function GovernanceCenter({
               >
                 <div>
                   <div style={{ fontWeight: 500, fontSize: 14 }}>
-                    多协议历史经验库（快路径复用 · {experiences.length}）
+                    {tr(
+                      `多协议历史经验库（快路径复用 · ${experiences.length}）`,
+                      `Multi-Protocol Recipe Registry (Fast-Path Reuse · ${experiences.length})`,
+                    )}
                   </div>
                   <div style={{ fontSize: 12, color: "var(--ink-muted)", marginTop: 2 }}>
-                    将数据库、REST API、外部 MCP 或多步编排的已验证查询沉淀为可复用经验；命中后消费侧 Agent 1 步直出结果，上游表或接口漂移时自动标记失效
+                    {tr(
+                      "将数据库、REST API、外部 MCP 或多步编排的已验证查询沉淀为可复用经验；命中后消费侧 Agent 1 步直出结果，上游表或接口漂移时自动标记失效",
+                      "Store verified database, REST API, MCP, or multi-step queries as reusable recipes for 1-step agent execution. Automatically invalidated when upstream schemas or APIs drift.",
+                    )}
                   </div>
                 </div>
                 <span className="tag mono tabular">
-                  已认证 {experiences.filter((e) => e.trust_status === "verified").length} / {experiences.length}
+                  {tr(
+                    `已认证 ${experiences.filter((e) => e.trust_status === "verified").length} / ${experiences.length}`,
+                    `Verified ${experiences.filter((e) => e.trust_status === "verified").length} / ${experiences.length}`,
+                  )}
                 </span>
               </div>
               {experiences.length === 0 ? (
                 <div style={{ padding: "28px 24px", textAlign: "center", color: "var(--ink-muted)", fontSize: 13 }}>
-                  暂无已沉淀的历史经验。消费侧 Agent 通过 <code className="mono">ontopulse exec feedback</code> 或{" "}
-                  <code className="mono">onto_report_trace</code> 回传成功路径后将自动入库，审核认证即可加速后续同类问答。
+                  {tr("暂无已沉淀的历史经验。消费侧 Agent 通过 ", "No saved recipes yet. Successful paths reported by consumer agents via ")}
+                  <code className="mono">ontopulse exec feedback</code>
+                  {tr(" 或 ", " or ")}
+                  <code className="mono">onto_report_trace</code>
+                  {tr(
+                    " 回传成功路径后将自动入库，审核认证即可加速后续同类问答。",
+                    " are captured automatically and can be verified to accelerate similar queries.",
+                  )}
                 </div>
               ) : (
                 <table className="table-clean">
                   <thead>
                     <tr>
-                      <th>经验名称与问法</th>
-                      <th style={{ width: 140 }}>覆盖协议</th>
-                      <th style={{ width: 100 }}>状态</th>
-                      <th style={{ width: 84 }}>复用次数</th>
-                      <th style={{ width: 128, textAlign: "right" }}>操作</th>
+                      <th>{tr("经验名称与问法", "Recipe & Question Patterns")}</th>
+                      <th style={{ width: 140 }}>{tr("覆盖协议", "Protocols")}</th>
+                      <th style={{ width: 100 }}>{tr("状态", "Status")}</th>
+                      <th style={{ width: 84 }}>{tr("复用次数", "Hits")}</th>
+                      <th style={{ width: 128, textAlign: "right" }}>{tr("操作", "Actions")}</th>
                     </tr>
                   </thead>
                   <tbody>
                     {experiences.map((exp) => {
-                      const trust = RECIPE_TRUST_META[exp.trust_status] || {
-                        label: exp.trust_status,
-                        cls: "",
-                      };
+                      const trustMeta = RECIPE_TRUST_META[exp.trust_status];
+                      const trust = trustMeta
+                        ? { label: tr(trustMeta.labelZh, trustMeta.labelEn), cls: trustMeta.cls }
+                        : { label: exp.trust_status, cls: "" };
                       return (
                         <tr key={exp.id}>
                           <td>
@@ -897,7 +976,7 @@ export function GovernanceCenter({
                             <div style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>
                               {(exp.protocol_kinds || []).map((pk) => (
                                 <span key={pk} className="tag" style={{ fontSize: 11 }}>
-                                  {RECIPE_PROTOCOL_LABEL[pk] || pk}
+                                  {pairLabel(RECIPE_PROTOCOL_LABEL, pk)}
                                 </span>
                               ))}
                             </div>
@@ -920,26 +999,34 @@ export function GovernanceCenter({
                                     try {
                                       await api.verifyExperience(namespaceSlug, exp.id);
                                       await loadGovernance();
-                                      onBanner(`经验「${exp.name}」已提交评审，试算并发布后即可复用。`);
+                                      onBanner(
+                                        tr(
+                                          `经验「${exp.name}」已提交评审，试算并发布后即可复用。`,
+                                          `Recipe "${exp.name}" submitted for review. Simulate and publish to enable reuse.`,
+                                        ),
+                                      );
                                     } finally {
                                       setBusy(false);
                                     }
                                   }}
                                 >
-                                  提交评审
+                                  {tr("提交评审", "Submit Review")}
                                 </button>
                               )}
                               <button
                                 type="button"
                                 className="btn btn-sm"
-                                hidden={Boolean(exp.ontology_id)} title="删除经验"
+                                hidden={Boolean(exp.ontology_id)}
+                                title={tr("删除经验", "Delete recipe")}
                                 disabled={busy}
                                 onClick={async () => {
                                   setBusy(true);
                                   try {
                                     await api.deleteExperience(namespaceSlug, exp.id);
                                     await loadGovernance();
-                                    onBanner(`已删除经验「${exp.name}」。`);
+                                    onBanner(
+                                      tr(`已删除经验「${exp.name}」。`, `Deleted recipe "${exp.name}".`),
+                                    );
                                   } finally {
                                     setBusy(false);
                                   }
@@ -966,9 +1053,12 @@ export function GovernanceCenter({
           <>
             <div className="page-header">
               <div>
-                <h1 className="page-title">Agent 接入</h1>
+                <h1 className="page-title">{tr("Agent 接入", "Agent Integration")}</h1>
                 <p className="page-subtitle">
-                  支持 CLI + Skill 与工作空间专属 MCP 双协议接入，向消费侧 Agent 仅暴露统一业务语义并自动屏蔽底层存储协议与敏感字段
+                  {tr(
+                    "支持 CLI + Skill 与工作空间专属 MCP 双协议接入，向消费侧 Agent 仅暴露统一业务语义并自动屏蔽底层存储协议与敏感字段",
+                    "Dual-protocol integration via CLI + Skill and workspace-scoped MCP. Exposes unified business semantics while shielding storage protocols and PII fields.",
+                  )}
                 </p>
               </div>
               <button
@@ -980,12 +1070,17 @@ export function GovernanceCenter({
                     const res = await api.testScopedMcp(namespaceSlug, latestApiKey || undefined);
                     if (res.result?.tools) {
                       setMcpTestRes({ ok: true, tools: res.result.tools });
-                      onBanner(`MCP 连通性正常：已就绪 ${res.result.tools.length} 个标准工具。`);
+                      onBanner(
+                        tr(
+                          `MCP 连通性正常：已就绪 ${res.result.tools.length} 个标准工具。`,
+                          `MCP connection healthy: ${res.result.tools.length} standard tools ready.`,
+                        ),
+                      );
                     } else {
                       setMcpTestRes({
                         ok: false,
                         tools: [],
-                        error: res.error?.message || "MCP 响应异常",
+                        error: res.error?.message || tr("MCP 响应异常", "Unexpected MCP response"),
                       });
                     }
                   } catch (e) {
@@ -995,7 +1090,7 @@ export function GovernanceCenter({
                   }
                 }}
               >
-                <PlugZap size={14} strokeWidth={1.5} /> 验证 MCP 连通性
+                <PlugZap size={14} strokeWidth={1.5} /> {tr("验证 MCP 连通性", "Test MCP Connection")}
               </button>
             </div>
 
@@ -1015,10 +1110,15 @@ export function GovernanceCenter({
                 )}
                 <span>
                   {mcpTestRes.ok
-                    ? `MCP 服务已就绪（${scopedMcpUrl}）：暴露 ${mcpTestRes.tools
-                        .map((t) => t.name)
-                        .join("、")}，已自动绑定当前工作空间，外接 Agent 无需手动传 namespace_slug。`
-                    : `MCP 连通性检测失败：${mcpTestRes.error}`}
+                    ? tr(
+                        `MCP 服务已就绪（${scopedMcpUrl}）：暴露 ${mcpTestRes.tools
+                          .map((t) => t.name)
+                          .join("、")}，已自动绑定当前工作空间，外接 Agent 无需手动传 namespace_slug。`,
+                        `MCP endpoint ready (${scopedMcpUrl}): exposing ${mcpTestRes.tools
+                          .map((t) => t.name)
+                          .join(", ")}. Pre-bound to this workspace — no need to pass namespace_slug.`,
+                      )
+                    : tr(`MCP 连通性检测失败：${mcpTestRes.error}`, `MCP health check failed: ${mcpTestRes.error}`)}
                 </span>
               </div>
             )}
@@ -1027,17 +1127,29 @@ export function GovernanceCenter({
             <div className="card">
               <div className="card-header">
                 <div>
-                  <h2 className="card-title">第 1 步 · 一键签发访问凭证（可选，生产推荐）</h2>
+                  <h2 className="card-title">
+                    {tr(
+                      "第 1 步 · 一键签发访问凭证（可选，生产推荐）",
+                      "Step 1 · Issue Access Key (Optional, Recommended for Production)",
+                    )}
+                  </h2>
                   <p className="card-desc">
-                    系统已从当前已发布本体自动识别 {mappedObjects.length} 个业务对象
-                    {detectedPiiCols.length > 0
-                      ? ` 与 ${detectedPiiCols.length} 个敏感字段（${detectedPiiCols.join("、")}）`
-                      : ""}
-                    ，无需手写表名或列名
+                    {tr(
+                      `系统已从当前已发布本体自动识别 ${mappedObjects.length} 个业务对象${
+                        detectedPiiCols.length > 0
+                          ? ` 与 ${detectedPiiCols.length} 个敏感字段（${detectedPiiCols.join("、")}）`
+                          : ""
+                      }，无需手写表名或列名`,
+                      `Automatically detected ${mappedObjects.length} business objects${
+                        detectedPiiCols.length > 0
+                          ? ` and ${detectedPiiCols.length} PII fields (${detectedPiiCols.join(", ")})`
+                          : ""
+                      } from the published ontology — no manual table or column names needed.`,
+                    )}
                   </p>
                 </div>
                 <span className="tag tag-positive">
-                  <ShieldCheck size={13} strokeWidth={1.5} /> 默认自动拦截敏感字段
+                  <ShieldCheck size={13} strokeWidth={1.5} /> {tr("默认自动拦截敏感字段", "PII Auto-Blocked by Default")}
                 </span>
               </div>
 
@@ -1062,15 +1174,22 @@ export function GovernanceCenter({
                       const blocked = (res.column_denylist as string[]) || [];
                       onBanner(
                         blocked.length > 0
-                          ? `已签发安全凭证并自动填入下方配置（已自动拦截敏感列：${blocked.join("、")}）。`
-                          : "已签发安全凭证并自动填入下方配置。"
+                          ? tr(
+                              `已签发安全凭证并自动填入下方配置（已自动拦截敏感列：${blocked.join("、")}）。`,
+                              `Access key issued and populated below (auto-blocked PII columns: ${blocked.join(", ")}).`,
+                            )
+                          : tr(
+                              "已签发安全凭证并自动填入下方配置。",
+                              "Access key issued and populated in the snippets below.",
+                            )
                       );
                     } finally {
                       setBusy(false);
                     }
                   }}
                 >
-                  <Sparkles size={14} strokeWidth={1.5} /> 一键生成通用分析凭证（自动脱敏 PII）
+                  <Sparkles size={14} strokeWidth={1.5} />{" "}
+                  {tr("一键生成通用分析凭证（自动脱敏 PII）", "Generate Safe Analytics Key (Auto-Mask PII)")}
                 </button>
 
                 <button
@@ -1079,7 +1198,9 @@ export function GovernanceCenter({
                   onClick={() => setShowCustomGrant((v) => !v)}
                 >
                   <KeyRound size={14} strokeWidth={1.5} />
-                  {showCustomGrant ? "收起自定义权限" : "按业务对象自定义范围"}
+                  {showCustomGrant
+                    ? tr("收起自定义权限", "Hide Custom Scope")
+                    : tr("按业务对象自定义范围", "Customize Scope by Object")}
                 </button>
               </div>
 
@@ -1098,17 +1219,18 @@ export function GovernanceCenter({
                   }}
                 >
                   <span style={{ color: "var(--sem-positive)", wordBreak: "break-all" }}>
-                    已自动填充到下方接入配置 · 一次性密钥：<span className="mono">{latestApiKey}</span>
+                    {tr("已自动填充到下方接入配置 · 一次性密钥：", "Populated in snippets below · One-time key: ")}
+                    <span className="mono">{latestApiKey}</span>
                   </span>
                   <button
                     className="btn btn-sm"
                     style={{ flexShrink: 0 }}
                     onClick={() => {
                       void navigator.clipboard.writeText(latestApiKey);
-                      onBanner("已复制访问密钥。");
+                      onBanner(tr("已复制访问密钥。", "Access key copied."));
                     }}
                   >
-                    <Copy size={12} strokeWidth={1.5} /> 复制密钥
+                    <Copy size={12} strokeWidth={1.5} /> {tr("复制密钥", "Copy Key")}
                   </button>
                 </div>
               )}
@@ -1126,10 +1248,10 @@ export function GovernanceCenter({
                   }}
                 >
                   <div className="field" style={{ maxWidth: 320 }}>
-                    <label className="field-label">凭证名称</label>
+                    <label className="field-label">{tr("凭证名称", "Credential Name")}</label>
                     <input
                       className="input"
-                      placeholder="例如 finance-agent"
+                      placeholder={tr("例如 finance-agent", "e.g. finance-agent")}
                       value={gName}
                       onChange={(e) => setGName(e.target.value)}
                     />
@@ -1137,11 +1259,17 @@ export function GovernanceCenter({
 
                   <div className="field">
                     <label className="field-label">
-                      允许访问的业务对象（不勾选表示允许全部已发布对象）
+                      {tr(
+                        "允许访问的业务对象（不勾选表示允许全部已发布对象）",
+                        "Allowed Business Objects (leave unchecked for all published objects)",
+                      )}
                     </label>
                     {mappedObjects.length === 0 ? (
                       <div style={{ fontSize: 12.5, color: "var(--ink-muted)" }}>
-                        当前尚无已发布映射对象，默认允许全部。
+                        {tr(
+                          "当前尚无已发布映射对象，默认允许全部。",
+                          "No published mapped objects yet; all objects allowed by default.",
+                        )}
                       </div>
                     ) : (
                       <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
@@ -1200,7 +1328,7 @@ export function GovernanceCenter({
                         onChange={(e) => setAutoDenyPii(e.target.checked)}
                       />
                       <span>
-                        自动拦截本体已识别的所有敏感字段
+                        {tr("自动拦截本体已识别的所有敏感字段", "Automatically block all PII fields detected in the ontology")}
                         {detectedPiiCols.length > 0 && (
                           <span className="mono" style={{ color: "var(--ink-muted)", marginLeft: 6 }}>
                             ({detectedPiiCols.join(", ")})
@@ -1210,10 +1338,12 @@ export function GovernanceCenter({
                     </label>
 
                     <div className="field" style={{ maxWidth: 420 }}>
-                      <label className="field-label">额外禁止读取的字段（可选，逗号分隔）</label>
+                      <label className="field-label">
+                        {tr("额外禁止读取的字段（可选，逗号分隔）", "Additional Blocked Columns (optional, comma-separated)")}
+                      </label>
                       <input
                         className="input mono"
-                        placeholder="留空即可，一般无需额外填写"
+                        placeholder={tr("留空即可，一般无需额外填写", "Optional — leave blank if none")}
                         value={gDenyCols}
                         onChange={(e) => setGDenyCols(e.target.value)}
                       />
@@ -1244,13 +1374,18 @@ export function GovernanceCenter({
                           setGDenyCols("");
                           setShowCustomGrant(false);
                           await loadGovernance();
-                          onBanner("自定义凭证已生成并自动填入下方接入配置。");
+                          onBanner(
+                            tr(
+                              "自定义凭证已生成并自动填入下方接入配置。",
+                              "Custom credential generated and populated in the setup snippets below.",
+                            ),
+                          );
                         } finally {
                           setBusy(false);
                         }
                       }}
                     >
-                      <KeyRound size={14} strokeWidth={1.5} /> 生成凭证并填充配置
+                      <KeyRound size={14} strokeWidth={1.5} /> {tr("生成凭证并填充配置", "Generate Key & Fill Config")}
                     </button>
                   </div>
                 </div>
@@ -1261,7 +1396,9 @@ export function GovernanceCenter({
             <div className="card">
               <div className="card-header">
                 <div>
-                  <h2 className="card-title">第 2 步 · 复制到你的 Agent 客户端</h2>
+                  <h2 className="card-title">
+                    {tr("第 2 步 · 复制到你的 Agent 客户端", "Step 2 · Copy to Your Agent Client")}
+                  </h2>
                   <p className="card-desc">{clientSnippets[clientTab].hint}</p>
                 </div>
                 <div className="segmented">
@@ -1270,7 +1407,7 @@ export function GovernanceCenter({
                       ["cli", "CLI + Skill"],
                       ["claude", "Claude Code MCP"],
                       ["cursor", "Cursor MCP"],
-                      ["generic", "通用 MCP"],
+                      ["generic", tr("通用 MCP", "Generic MCP")],
                       ["curl", "REST API"],
                     ] as const
                   ).map(([k, label]) => (
@@ -1301,10 +1438,10 @@ export function GovernanceCenter({
                   className="btn btn-sm"
                   onClick={() => {
                     void navigator.clipboard.writeText(clientSnippets[clientTab].code);
-                    onBanner("已复制接入配置到剪贴板。");
+                    onBanner(tr("已复制接入配置到剪贴板。", "Setup snippet copied to clipboard."));
                   }}
                 >
-                  <Copy size={13} strokeWidth={1.5} /> 一键复制
+                  <Copy size={13} strokeWidth={1.5} /> {tr("一键复制", "Copy")}
                 </button>
               </div>
               <pre className="code-block">{clientSnippets[clientTab].code}</pre>
@@ -1320,16 +1457,16 @@ export function GovernanceCenter({
                   color: "var(--ink-muted)",
                 }}
               >
-                <span>渐进式 MCP 工具（8）：</span>
+                <span>{tr("渐进式 MCP 工具（8）：", "Progressive MCP Tools (8):")}</span>
                 {[
-                  ["onto_resolve", "快路径与 Context Pack"],
-                  ["onto_catalog", "L0 业务目录与 View 分层"],
-                  ["onto_schema_show", "L1 对象契约与关联"],
-                  ["onto_query_object", "对象与动态观测查询"],
-                  ["onto_query_relation", "实例级多跳图遍历"],
-                  ["onto_retrieve", "指标与问答检索"],
-                  ["onto_exec_action", "受控业务与运维动作"],
-                  ["onto_report_trace", "经验沉淀与纠偏"],
+                  ["onto_resolve", tr("快路径与 Context Pack", "Fast path & Context Pack")],
+                  ["onto_catalog", tr("L0 业务目录与 View 分层", "L0 catalog & views")],
+                  ["onto_schema_show", tr("L1 对象契约与关联", "L1 class contract & relations")],
+                  ["onto_query_object", tr("对象与动态观测查询", "Object & observation query")],
+                  ["onto_query_relation", tr("实例级多跳图遍历", "Multi-hop graph traversal")],
+                  ["onto_retrieve", tr("指标与问答检索", "Metric & QA retrieval")],
+                  ["onto_exec_action", tr("受控业务与运维动作", "Governed business & ops actions")],
+                  ["onto_report_trace", tr("经验沉淀与纠偏", "Recipe capture & feedback")],
                 ].map(([tool, desc]) => (
                   <span key={tool} className="tag" style={{ fontSize: 11.5 }}>
                     <span className="mono">{tool}</span>
@@ -1351,18 +1488,23 @@ export function GovernanceCenter({
                     justifyContent: "space-between",
                   }}
                 >
-                  <span style={{ fontWeight: 500, fontSize: 14 }}>已签发凭证（{grants.length}）</span>
+                  <span style={{ fontWeight: 500, fontSize: 14 }}>
+                    {tr(`已签发凭证（${grants.length}）`, `Issued Credentials (${grants.length})`)}
+                  </span>
                   <span style={{ fontSize: 12, color: "var(--ink-muted)" }}>
-                    吊销后对应 Agent 将立即失去访问权限
+                    {tr(
+                      "吊销后对应 Agent 将立即失去访问权限",
+                      "Revoking a key immediately terminates agent access",
+                    )}
                   </span>
                 </div>
                 <table className="table-clean">
                   <thead>
                     <tr>
-                      <th>凭证名称</th>
-                      <th>允许表范围</th>
-                      <th>自动拦截敏感字段</th>
-                      <th style={{ width: 64, textAlign: "right" }}>操作</th>
+                      <th>{tr("凭证名称", "Name")}</th>
+                      <th>{tr("允许表范围", "Allowed Tables")}</th>
+                      <th>{tr("自动拦截敏感字段", "Blocked PII Columns")}</th>
+                      <th style={{ width: 64, textAlign: "right" }}>{tr("操作", "Actions")}</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -1370,23 +1512,28 @@ export function GovernanceCenter({
                       <tr key={String(g.id || i)}>
                         <td style={{ fontWeight: 500 }}>{String(g.name)}</td>
                         <td className="mono" style={{ fontSize: 12, color: "var(--ink-secondary)" }}>
-                          {((g.table_allowlist as string[]) || []).join(", ") || "全部已发布表"}
+                          {((g.table_allowlist as string[]) || []).join(", ") || tr("全部已发布表", "All published tables")}
                         </td>
                         <td className="mono" style={{ fontSize: 12, color: "var(--ink-secondary)" }}>
-                          {((g.column_denylist as string[]) || []).join(", ") || "无"}
+                          {((g.column_denylist as string[]) || []).join(", ") || tr("无", "None")}
                         </td>
                         <td style={{ textAlign: "right" }}>
                           <button
                             type="button"
                             className="btn btn-sm"
-                            title="吊销凭证"
+                            title={tr("吊销凭证", "Revoke credential")}
                             disabled={busy}
                             onClick={async () => {
                               setBusy(true);
                               try {
                                 await api.deleteGrant(namespaceSlug, String(g.id));
                                 await loadGovernance();
-                                onBanner(`已吊销凭证「${String(g.name)}」。`);
+                                onBanner(
+                                  tr(
+                                    `已吊销凭证「${String(g.name)}」。`,
+                                    `Revoked credential "${String(g.name)}".`,
+                                  ),
+                                );
                               } finally {
                                 setBusy(false);
                               }
@@ -1412,7 +1559,10 @@ export function GovernanceCenter({
                   cursor: "pointer",
                 }}
               >
-                高级选项：CI / Git Push 秒级增量触发 Webhook（一般无需配置，系统已默认开启定时自动巡检）
+                {tr(
+                  "高级选项：CI / Git Push 秒级增量触发 Webhook（一般无需配置，系统已默认开启定时自动巡检）",
+                  "Advanced: CI / Git Push Incremental Sync Webhook (optional; scheduled polling is enabled by default)",
+                )}
               </summary>
               <div style={{ marginTop: 12, display: "flex", gap: 8, alignItems: "center" }}>
                 <pre className="code-block" style={{ flex: 1, margin: 0 }}>
@@ -1423,10 +1573,10 @@ export function GovernanceCenter({
                   onClick={() => {
                     const url = `${window.location.origin}/api/v1/namespaces/${namespaceSlug}/sources/webhook`;
                     void navigator.clipboard.writeText(url);
-                    onBanner("已复制 Webhook 地址。");
+                    onBanner(tr("已复制 Webhook 地址。", "Webhook URL copied."));
                   }}
                 >
-                  <Copy size={13} strokeWidth={1.5} /> 复制
+                  <Copy size={13} strokeWidth={1.5} /> {tr("复制", "Copy")}
                 </button>
               </div>
             </details>
@@ -1440,8 +1590,13 @@ export function GovernanceCenter({
           <>
             <div className="page-header">
               <div>
-                <h1 className="page-title">评测场景</h1>
-                <p className="page-subtitle">定义哪些问题必须答对。试算时检查候选方案，发布后可反复验证。</p>
+                <h1 className="page-title">{tr("评测场景", "Evaluation Scenarios")}</h1>
+                <p className="page-subtitle">
+                  {tr(
+                    "定义哪些问题必须答对。试算时检查候选方案，发布后可反复验证。",
+                    "Define questions that must be answered accurately. Checked during trial simulations and re-verified after publishing.",
+                  )}
+                </p>
               </div>
               {admin && (
                 <button
@@ -1452,7 +1607,12 @@ export function GovernanceCenter({
                     try {
                       const res = await api.mineTraces(namespaceSlug);
                       await onRefresh();
-                      onBanner(`已分析 ${res.analyzed_traces ?? 0} 条查询反馈，生成 ${res.proposals_created ?? 0} 条提案。`);
+                      onBanner(
+                        tr(
+                          `已分析 ${res.analyzed_traces ?? 0} 条查询反馈，生成 ${res.proposals_created ?? 0} 条提案。`,
+                          `Analyzed ${res.analyzed_traces ?? 0} query feedback traces and created ${res.proposals_created ?? 0} proposals.`,
+                        ),
+                      );
                     } catch (e) {
                       onBanner(String(e));
                     } finally {
@@ -1460,7 +1620,7 @@ export function GovernanceCenter({
                     }
                   }}
                 >
-                  从查询反馈挖掘
+                  {tr("从查询反馈挖掘", "Mine from Query Feedback")}
                 </button>
               )}
             </div>
@@ -1470,9 +1630,14 @@ export function GovernanceCenter({
               <div className="card">
                 <div className="card-header">
                   <div>
-                    <h2 className="card-title">评测场景集（{evalScenarios.length}）</h2>
+                    <h2 className="card-title">
+                      {tr(`评测场景集（${evalScenarios.length}）`, `Evaluation Scenario Suite (${evalScenarios.length})`)}
+                    </h2>
                     <p className="card-desc">
-                      每个场景包含一个业务问题和一组检查条件。
+                      {tr(
+                        "每个场景包含一个业务问题和一组检查条件。",
+                        "Each scenario defines a business question and a set of assertions.",
+                      )}
                     </p>
                   </div>
                   <div style={{ display: "flex", gap: 8, flexShrink: 0 }}>
@@ -1486,22 +1651,29 @@ export function GovernanceCenter({
                           await loadGovernance();
                           onBanner(
                             res.created_count > 0
-                              ? `已根据当前已发布本体与指标自动生成 ${res.created_count} 条评测场景。`
-                              : "当前已发布本体对应的标准评测场景均已存在，无需重复生成。"
+                              ? tr(
+                                  `已根据当前已发布本体与指标自动生成 ${res.created_count} 条评测场景。`,
+                                  `Auto-generated ${res.created_count} evaluation scenarios from the published ontology and metrics.`,
+                                )
+                              : tr(
+                                  "当前已发布本体对应的标准评测场景均已存在，无需重复生成。",
+                                  "Standard evaluation scenarios for the published ontology already exist.",
+                                )
                           );
                         } finally {
                           setBusy(false);
                         }
                       }}
                     >
-                      <Sparkles size={13} strokeWidth={1.5} /> 自动生成场景
+                      <Sparkles size={13} strokeWidth={1.5} /> {tr("自动生成场景", "Auto-Generate")}
                     </button>
                     <button
                       className="btn btn-sm"
                       disabled={busy}
                       onClick={() => setShowNewScenarioForm((v) => !v)}
                     >
-                      <Plus size={13} strokeWidth={1.5} /> {showNewScenarioForm ? "收起表单" : "新增场景"}
+                      <Plus size={13} strokeWidth={1.5} />{" "}
+                      {showNewScenarioForm ? tr("收起表单", "Hide Form") : tr("新增场景", "Add Scenario")}
                     </button>
                   </div>
                 </div>
@@ -1520,7 +1692,7 @@ export function GovernanceCenter({
                   >
                     <div style={{ display: "grid", gridTemplateColumns: "1fr 1.6fr 1fr", gap: 10 }}>
                       <div className="field">
-                        <label className="field-label">场景标识</label>
+                        <label className="field-label">{tr("场景标识", "Scenario ID")}</label>
                         <input
                           className="input mono"
                           placeholder="mrr_check"
@@ -1529,32 +1701,32 @@ export function GovernanceCenter({
                         />
                       </div>
                       <div className="field">
-                        <label className="field-label">评测问题</label>
+                        <label className="field-label">{tr("评测问题", "Test Question")}</label>
                         <input
                           className="input"
-                          placeholder="当前有效MRR是多少？"
+                          placeholder={tr("当前有效MRR是多少？", "What is the current active MRR?")}
                           value={scQuestion}
                           onChange={(e) => setScQuestion(e.target.value)}
                         />
                       </div>
                       <div className="field">
-                        <label className="field-label">期望执行路径</label>
+                        <label className="field-label">{tr("期望执行路径", "Expected Execution Route")}</label>
                         <select
                           className="input"
                           value={scExpectedTier}
                           onChange={(e) => setScExpectedTier(e.target.value)}
                         >
-                          <option value="">不限定</option>
-                          <option value="tier1_governed_metric">治理指标直算</option>
-                          <option value="tier2_recipe">跨源计算方案</option>
-                          <option value="tier2_ontology_sql">本体联邦 SQL</option>
-                          <option value="tier3_agentic_graphrag">图谱与文档检索</option>
+                          <option value="">{tr("不限定", "Any")}</option>
+                          <option value="tier1_governed_metric">{tr("治理指标直算", "Governed Metric")}</option>
+                          <option value="tier2_recipe">{tr("跨源计算方案", "Cross-Source Recipe")}</option>
+                          <option value="tier2_ontology_sql">{tr("本体联邦 SQL", "Ontology Federated SQL")}</option>
+                          <option value="tier3_agentic_graphrag">{tr("图谱与文档检索", "Graph & Doc Retrieval")}</option>
                         </select>
                       </div>
                     </div>
                     <div style={{ display: "grid", gridTemplateColumns: "200px 1fr auto", gap: 10, alignItems: "end" }}>
                       <div className="field">
-                        <label className="field-label">断言规则</label>
+                        <label className="field-label">{tr("断言规则", "Assertion Type")}</label>
                         <select
                           className="input"
                           value={scAssertType}
@@ -1564,22 +1736,36 @@ export function GovernanceCenter({
                             else if (scAssertVal === "true") setScAssertVal("");
                           }}
                         >
-                          <option value="value_equals">数值相等</option>
-                          <option value="ids_equal">编号名单一致</option>
-                          <option value="row_count">返回行数</option>
-                          <option value="has_data">返回非空数据</option>
-                          <option value="contains">回答包含关键词</option>
-                          <option value="cites_anchor">引用指定锚点</option>
-                          <option value="not_contains">回答不包含词</option>
+                          <option value="value_equals">{tr("数值相等", "Value equals")}</option>
+                          <option value="ids_equal">{tr("编号名单一致", "ID list matches")}</option>
+                          <option value="row_count">{tr("返回行数", "Row count")}</option>
+                          <option value="has_data">{tr("返回非空数据", "Non-empty data")}</option>
+                          <option value="contains">{tr("回答包含关键词", "Answer contains keyword")}</option>
+                          <option value="cites_anchor">{tr("引用指定锚点", "Cites anchor")}</option>
+                          <option value="not_contains">{tr("回答不包含词", "Answer excludes keyword")}</option>
                         </select>
                       </div>
                       <div className="field">
-                        {["value_equals","ids_equal"].includes(scAssertType)&&
-                          <input className="input" placeholder="结果字段，如 amount 或 ids" value={scField} onChange={e=>setScField(e.target.value)}/>}
-                        <label className="field-label">目标值{scAssertType==="ids_equal"&&"（编号用逗号分隔）"}</label>
+                        {["value_equals", "ids_equal"].includes(scAssertType) && (
+                          <input
+                            className="input"
+                            placeholder={tr("结果字段，如 amount 或 ids", "Result field, e.g. amount or ids")}
+                            value={scField}
+                            onChange={(e) => setScField(e.target.value)}
+                          />
+                        )}
+                        <label className="field-label">
+                          {tr("目标值", "Expected Value")}
+                          {scAssertType === "ids_equal" &&
+                            tr("（编号用逗号分隔）", " (comma-separated IDs)")}
+                        </label>
                         <input
                           className="input mono"
-                          placeholder={scAssertType === "has_data" ? "true" : "例如 t_sub_contract 或 16500"}
+                          placeholder={
+                            scAssertType === "has_data"
+                              ? "true"
+                              : tr("例如 t_sub_contract 或 16500", "e.g. t_sub_contract or 16500")
+                          }
                           value={scAssertVal}
                           disabled={scAssertType === "has_data"}
                           onChange={(e) => setScAssertVal(e.target.value)}
@@ -1591,16 +1777,35 @@ export function GovernanceCenter({
                         onClick={async () => {
                           setBusy(true);
                           try {
-                            const expected=scAssertVal.trim();
-                            if(!expected||(["value_equals","ids_equal"].includes(scAssertType)&&!scField.trim()))throw new Error("请补全结果字段或目标值");
-                            const numeric=["value_equals","row_count"].includes(scAssertType);
-                            if(numeric&&!Number.isFinite(Number(expected)))throw new Error("请填写有效数值");
-                            const value=scAssertType==="ids_equal"?expected.split(/[,，]/).map(x=>x.trim()).map(x=>/^(0|[1-9][0-9]*)$/.test(x)&&Number.isSafeInteger(Number(x))?Number(x):x):numeric?Number(expected):expected;
+                            const expected = scAssertVal.trim();
+                            if (
+                              !expected ||
+                              (["value_equals", "ids_equal"].includes(scAssertType) && !scField.trim())
+                            )
+                              throw new Error(
+                                tr("请补全结果字段或目标值", "Please fill in both the result field and expected value."),
+                              );
+                            const numeric = ["value_equals", "row_count"].includes(scAssertType);
+                            if (numeric && !Number.isFinite(Number(expected)))
+                              throw new Error(tr("请填写有效数值", "Please enter a valid number."));
+                            const value =
+                              scAssertType === "ids_equal"
+                                ? expected
+                                    .split(/[,，]/)
+                                    .map((x) => x.trim())
+                                    .map((x) =>
+                                      /^(0|[1-9][0-9]*)$/.test(x) && Number.isSafeInteger(Number(x))
+                                        ? Number(x)
+                                        : x,
+                                    )
+                                : numeric
+                                  ? Number(expected)
+                                  : expected;
                             await api.createEvalScenario(namespaceSlug, {
                               name: scName.trim(),
                               question: scQuestion.trim(),
                               expected_tier: scExpectedTier || null,
-                              assertions:[{type:scAssertType,value,field:scField.trim()||undefined}],
+                              assertions: [{ type: scAssertType, value, field: scField.trim() || undefined }],
                             });
                             setScName("");
                             setScQuestion("");
@@ -1610,13 +1815,15 @@ export function GovernanceCenter({
                             setShowNewScenarioForm(false);
                             await loadGovernance();
                             setScField("");
-                            onBanner("评测场景已保存。");
-                          } catch(e){onBanner(String(e))} finally {
+                            onBanner(tr("评测场景已保存。", "Evaluation scenario saved."));
+                          } catch (e) {
+                            onBanner(String(e));
+                          } finally {
                             setBusy(false);
                           }
                         }}
                       >
-                        保存场景
+                        {tr("保存场景", "Save Scenario")}
                       </button>
                     </div>
                   </div>
@@ -1624,17 +1831,20 @@ export function GovernanceCenter({
 
                 {evalScenarios.length === 0 ? (
                   <div style={{ padding: "18px 8px", textAlign: "center", color: "var(--ink-muted)", fontSize: 13 }}>
-                    可从已发布的指标和对象自动生成场景，也可以手动添加业务问题和预期结果。
+                    {tr(
+                      "可从已发布的指标和对象自动生成场景，也可以手动添加业务问题和预期结果。",
+                      "Auto-generate scenarios from published metrics and objects, or add business questions and expected assertions manually.",
+                    )}
                   </div>
                 ) : (
                   <div className="table-wrap">
                     <table className="table-clean" style={{ tableLayout: "fixed", width: "100%" }}>
                       <thead>
                         <tr>
-                          <th style={{ width: "42%" }}>评测问题与场景标识</th>
-                          <th style={{ width: "16%" }}>期望路径</th>
-                          <th style={{ width: "35%" }}>断言条件</th>
-                          <th style={{ width: 52, textAlign: "right" }}>操作</th>
+                          <th style={{ width: "42%" }}>{tr("评测问题与场景标识", "Question & Scenario ID")}</th>
+                          <th style={{ width: "16%" }}>{tr("期望路径", "Expected Route")}</th>
+                          <th style={{ width: "35%" }}>{tr("断言条件", "Assertions")}</th>
+                          <th style={{ width: 52, textAlign: "right" }}>{tr("操作", "Actions")}</th>
                         </tr>
                       </thead>
                       <tbody>
@@ -1659,10 +1869,12 @@ export function GovernanceCenter({
                             <td>
                               {sc.expected_tier ? (
                                 <span className="tag" style={{ whiteSpace: "nowrap" }}>
-                                  {EVAL_ROUTE_LABEL[sc.expected_tier] || sc.expected_tier}
+                                  {pairLabel(EVAL_ROUTE_LABEL, sc.expected_tier)}
                                 </span>
                               ) : (
-                                <span style={{ color: "var(--ink-muted)", fontSize: 12 }}>自动</span>
+                                <span style={{ color: "var(--ink-muted)", fontSize: 12 }}>
+                                  {tr("自动", "Auto")}
+                                </span>
                               )}
                             </td>
                             <td>
@@ -1678,8 +1890,10 @@ export function GovernanceCenter({
                                       maxWidth: "100%",
                                     }}
                                   >
-                                    {ASSERTION_TYPE_LABEL[a.type] || a.type}
-                                    {a.type !== "has_data" && a.value != null ? ` · ${a.field ? a.field + " = " : ""}${String(a.value)}` : ""}
+                                    {pairLabel(ASSERTION_TYPE_LABEL, a.type)}
+                                    {a.type !== "has_data" && a.value != null
+                                      ? ` · ${a.field ? a.field + " = " : ""}${String(a.value)}`
+                                      : ""}
                                   </span>
                                 ))}
                               </div>
@@ -1688,7 +1902,7 @@ export function GovernanceCenter({
                               <button
                                 type="button"
                                 className="btn btn-sm"
-                                title="删除场景"
+                                title={tr("删除场景", "Delete scenario")}
                                 disabled={busy}
                                 onClick={async () => {
                                   setBusy(true);
@@ -1720,13 +1934,22 @@ export function GovernanceCenter({
             <>
               <div className="page-header">
                 <div>
-                  <h1 className="page-title">本体评测</h1>
+                  <h1 className="page-title">{tr("本体评测", "Ontology Evaluation")}</h1>
                   <p className="page-subtitle">
                     {published
                       ? evalScenarios.length
-                        ? `用 ${evalScenarios.length} 个场景检查已发布版本，优先查看未通过的问题。`
-                        : "首次评测会根据已发布的对象和指标自动生成检查场景。"
-                      : "发布首个本体后，就能在这里验证业务问题能否得到预期答案。"}
+                        ? tr(
+                            `用 ${evalScenarios.length} 个场景检查已发布版本，优先查看未通过的问题。`,
+                            `Validate the published ontology across ${evalScenarios.length} scenarios, surfacing failures first.`,
+                          )
+                        : tr(
+                            "首次评测会根据已发布的对象和指标自动生成检查场景。",
+                            "The first evaluation run automatically generates checks from published objects and metrics.",
+                          )
+                      : tr(
+                          "发布首个本体后，就能在这里验证业务问题能否得到预期答案。",
+                          "Publish your first ontology to verify that business questions return expected answers.",
+                        )}
                   </p>
                 </div>
                 {published && (
@@ -1737,40 +1960,64 @@ export function GovernanceCenter({
                       await Promise.all([onRefresh(), loadGovernance()]);
                       setSelectedRunId(run.id);
                       onBanner(run.total_scenarios
-                        ? `本体评测完成，${run.passed_scenarios} / ${run.total_scenarios} 项通过。`
-                        : "本次没有可执行的场景，请检查发布内容和评测场景。");
+                        ? tr(
+                            `本体评测完成，${run.passed_scenarios} / ${run.total_scenarios} 项通过。`,
+                            `Evaluation complete: ${run.passed_scenarios} / ${run.total_scenarios} scenarios passed.`,
+                          )
+                        : tr(
+                            "本次没有可执行的场景，请检查发布内容和评测场景。",
+                            "No executable scenarios found. Check published content and evaluation scenarios.",
+                          ));
                     } catch (e) {
                       onBanner(String(e));
                     } finally {
                       setBusy(false);
                     }
                   }}>
-                    <Play size={14} /> {busy ? "处理中…" : "开始评测"}
+                    <Play size={14} /> {busy ? tr("处理中…", "Running…") : tr("开始评测", "Run Evaluation")}
                   </button>
                 )}
               </div>
               {(!published || pendingCount > 0) && (
                 <div className="eval-guidance">
-                  <span>{pendingCount
-                    ? `还有 ${pendingCount} 份待确认变更。要验证未发布的内容，请先试算。`
-                    : "还没有已发布的本体。请先完成数据接入、挖掘和发布。"}</span>
+                  <span>
+                    {pendingCount
+                      ? tr(
+                          `还有 ${pendingCount} 份待确认变更。要验证未发布的内容，请先试算。`,
+                          `${pendingCount} pending changesets awaiting confirmation. Simulate them to validate unpublished changes.`,
+                        )
+                      : tr(
+                          "还没有已发布的本体。请先完成数据接入、挖掘和发布。",
+                          "No published ontology yet. Connect sources, mine the ontology, and publish first.",
+                        )}
+                  </span>
                   <button className="btn" onClick={onMining}>
-                    {pendingCount ? "核对变更并试算" : builder ? "前往本体挖掘" : "查看当前进度"}
+                    {pendingCount
+                      ? tr("核对变更并试算", "Review & Simulate")
+                      : builder
+                        ? tr("前往本体挖掘", "Go to Ontology Mining")
+                        : tr("查看当前进度", "View Progress")}
                   </button>
                 </div>
               )}
               {published && !selectedRun && (
-                <p className="page-subtitle">尚无评测记录。点击「开始评测」查看每个问题的结果和依据。</p>
+                <p className="page-subtitle">
+                  {tr(
+                    "尚无评测记录。点击「开始评测」查看每个问题的结果和依据。",
+                    'No evaluation runs yet. Click "Run Evaluation" to inspect results and evidence for each question.',
+                  )}
+                </p>
               )}
               {selectedRun && (
                 <div className="eval-guidance">
                   <label>
-                    评测记录
+                    {tr("评测记录", "Evaluation Run")}
                     <span className="workspace-picker">
                       <select className="ns-select" value={selectedRun.id} onChange={(e) => setSelectedRunId(e.target.value)}>
                         {evalRuns.map((r) => (
                           <option key={r.id} value={r.id}>
-                            {r.is_preview ? "候选试算" : "线上评测"} · {new Date(r.created_at).toLocaleString("zh-CN")} · {r.passed_scenarios}/{r.total_scenarios}
+                            {r.is_preview ? tr("候选试算", "Trial Simulation") : tr("线上评测", "Live Eval")} ·{" "}
+                            {new Date(r.created_at).toLocaleString(locale)} · {r.passed_scenarios}/{r.total_scenarios}
                           </option>
                         ))}
                       </select>
@@ -1784,20 +2031,31 @@ export function GovernanceCenter({
                         const task = await api.createAgentTask(namespaceSlug, {
                           task_type: "eval_diagnose",
                           runtime_id: runtime.id,
-                          title: "评测诊断与修复",
+                          title: tr("评测诊断与修复", "Eval Diagnosis & Fix"),
                           prompt: `诊断评测记录 ${selectedRun.id} 中未通过的场景，并提交修复提案。`,
                           context: { eval_run_id: selectedRun.id },
                         });
-                        onBanner(`已派发诊断任务 ${task.id.slice(0, 8)}，可在「平台设置 → 助手与运行端」查看进度。`);
+                        onBanner(
+                          tr(
+                            `已派发诊断任务 ${task.id.slice(0, 8)}，可在「平台设置 → 助手与运行端」查看进度。`,
+                            `Dispatched diagnosis task ${task.id.slice(0, 8)}. Track progress under "Platform Settings → Agent Runtime".`,
+                          ),
+                        );
                       } catch (e) {
                         onBanner(String(e));
                       } finally {
                         setBusy(false);
                       }
                     }}>
-                      <Cpu size={14} /> 请助手诊断
+                      <Cpu size={14} /> {tr("请助手诊断", "Ask Assistant to Diagnose")}
                     </button>
-                  ) : published && <button className="btn" onClick={onDesk}>去决策台提问</button>}
+                  ) : (
+                    published && (
+                      <button className="btn" onClick={onDesk}>
+                        {tr("去决策台提问", "Query in Decision Desk")}
+                      </button>
+                    )
+                  )}
                 </div>
               )}
               {selectedRun && (
@@ -1805,17 +2063,25 @@ export function GovernanceCenter({
                   <div className="card-header">
                     <div>
                       <h2 className="card-title">
-                        {selectedRun.is_preview ? "候选试算" : "线上评测"} · 场景与断言明细
+                        {selectedRun.is_preview ? tr("候选试算", "Trial Simulation") : tr("线上评测", "Live Eval")} ·{" "}
+                        {tr("场景与断言明细", "Scenario & Assertion Details")}
                         <span
                           className="tabular"
                           style={{ fontWeight: 400, fontSize: 12.5, color: "var(--ink-muted)", marginLeft: 8 }}
                         >
-                          {new Date(selectedRun.created_at).toLocaleString()}
+                          {new Date(selectedRun.created_at).toLocaleString(locale)}
                         </span>
                       </h2>
                       <p className="card-desc">
-                        共耗时 {selectedRun.results.reduce((total, r) => total + (r.latency_ms || 0), 0)} ms
-                        {selectedRun.delta_score != null && ` · 较基线变化 ${(selectedRun.delta_score * 100).toFixed(1)} 个百分点`}
+                        {tr(
+                          `共耗时 ${selectedRun.results.reduce((total, r) => total + (r.latency_ms || 0), 0)} ms`,
+                          `Total latency ${selectedRun.results.reduce((total, r) => total + (r.latency_ms || 0), 0)} ms`,
+                        )}
+                        {selectedRun.delta_score != null &&
+                          tr(
+                            ` · 较基线变化 ${(selectedRun.delta_score * 100).toFixed(1)} 个百分点`,
+                            ` · ${(selectedRun.delta_score * 100).toFixed(1)} pp vs. baseline`,
+                          )}
                       </p>
                     </div>
                     <span
@@ -1829,14 +2095,20 @@ export function GovernanceCenter({
                           : "tag-negative"
                       }`}
                     >
-                      {selectedRun.passed_scenarios} / {selectedRun.total_scenarios} 通过（
-                      {selectedRun.total_scenarios === 0 ? "无场景" : `${Math.round(selectedRun.score * 100)}%`}）
+                      {tr(
+                        `${selectedRun.passed_scenarios} / ${selectedRun.total_scenarios} 通过（${
+                          selectedRun.total_scenarios === 0 ? "无场景" : `${Math.round(selectedRun.score * 100)}%`
+                        }）`,
+                        `${selectedRun.passed_scenarios} / ${selectedRun.total_scenarios} passed (${
+                          selectedRun.total_scenarios === 0 ? "No scenarios" : `${Math.round(selectedRun.score * 100)}%`
+                        })`,
+                      )}
                     </span>
                   </div>
 
                   {selectedRun.results.length === 0 ? (
                     <div style={{ padding: "20px 8px", textAlign: "center", color: "var(--ink-muted)", fontSize: 13 }}>
-                      这次评测没有可执行的场景。
+                      {tr("这次评测没有可执行的场景。", "No executable scenarios in this evaluation run.")}
                     </div>
                   ) : (
                     <div className="eval-detail-list">
@@ -1876,24 +2148,26 @@ export function GovernanceCenter({
                             }}
                           >
                             <span className="tag tag-accent">
-                              {EVAL_ROUTE_LABEL[item.tier_used] || item.tier_used}
+                              {pairLabel(EVAL_ROUTE_LABEL, item.tier_used)}
                             </span>
                             {item.execution_mode && (
                               <span className="tag">
                                 <Database size={11} strokeWidth={1.5} />
-                                {EVAL_ENGINE_LABEL[item.execution_mode] || item.execution_mode}
+                                {pairLabel(EVAL_ENGINE_LABEL, item.execution_mode)}
                                 {item.data_source_name ? ` · ${item.data_source_name}` : ""}
                               </span>
                             )}
                             <span className="tag mono tabular">{item.latency_ms ?? 0} ms</span>
                             {typeof item.row_count === "number" && item.row_count > 0 && (
-                              <span className="tag mono tabular">{item.row_count} 行</span>
+                              <span className="tag mono tabular">
+                                {tr(`${item.row_count} 行`, `${item.row_count} rows`)}
+                              </span>
                             )}
                           </div>
 
                           {item.sql && (
                             <details>
-                              <summary>查看执行 SQL</summary>
+                              <summary>{tr("查看执行 SQL", "View Executed SQL")}</summary>
                               <pre className="code-block">{item.sql}</pre>
                             </details>
                           )}
@@ -1915,7 +2189,7 @@ export function GovernanceCenter({
                                   <XCircle size={13} strokeWidth={1.75} />
                                 )}
                                 <span className="mono" style={{ fontSize: 11.5, opacity: 0.78 }}>
-                                  [{ASSERTION_TYPE_LABEL[a.type] || a.type}]
+                                  [{pairLabel(ASSERTION_TYPE_LABEL, a.type)}]
                                 </span>
                                 <span>{a.detail}</span>
                               </div>
@@ -1945,7 +2219,10 @@ export function GovernanceCenter({
                 <div>
                   <h1 className="page-title">Agent Runtime</h1>
                   <p className="page-subtitle">
-                    复用你本机已有的 Claude Code、Codex、Antigravity 或 Cursor 执行本体挖掘、漂移修复与评测诊断；请在专用目录启动，模型提供方可能接收任务上下文和查询结果
+                    {tr(
+                      "复用你本机已有的 Claude Code、Codex、Antigravity 或 Cursor 执行本体挖掘、漂移修复与评测诊断；请在专用目录启动，模型提供方可能接收任务上下文和查询结果",
+                      "Reuse your local Claude Code, Codex, Antigravity, or Cursor CLI for ontology mining, drift repair, and eval diagnosis. Launch in a dedicated directory; model providers may receive task context and query results.",
+                    )}
                   </p>
                 </div>
                 <div style={{ display: "flex", gap: 8, alignItems: "center", flexShrink: 0 }}>
@@ -1954,16 +2231,16 @@ export function GovernanceCenter({
                       className={`status-dot ${onlineRuntimes.length > 0 ? "positive" : "neutral"}`}
                     />
                     {onlineRuntimes.length > 0
-                      ? `${onlineRuntimes.length} 个本机 Agent 在线`
-                      : "未挂载本机 Agent"}
+                      ? tr(`${onlineRuntimes.length} 个本机 Agent 在线`, `${onlineRuntimes.length} local agents online`)
+                      : tr("未挂载本机 Agent", "No local agent attached")}
                   </span>
                   <button
                     className="btn btn-sm"
                     disabled={busy}
                     onClick={() => void loadGovernance()}
-                    title="刷新状态"
+                    title={tr("刷新状态", "Refresh status")}
                   >
-                    <RefreshCw size={13} strokeWidth={1.5} /> 刷新
+                    <RefreshCw size={13} strokeWidth={1.5} /> {tr("刷新", "Refresh")}
                   </button>
                 </div>
               </div>
@@ -1982,10 +2259,18 @@ export function GovernanceCenter({
                 >
                   <div>
                     <div style={{ fontWeight: 500, fontSize: 14 }}>
-                      已挂载的本机 Agent Runtime（{runtimes.length}）
+                      {tr(
+                        `已挂载的本机 Agent Runtime（${runtimes.length}）`,
+                        `Registered Local Agent Runtimes (${runtimes.length})`,
+                      )}
                     </div>
                     <div style={{ fontSize: 12, color: "var(--ink-muted)", marginTop: 2 }}>
-                      本机运行 <code className="mono">ontopulse daemon start</code> 后会自动扫描并注册可用 CLI，通过短时效任务令牌安全认领工作空间任务
+                      {tr("本机运行 ", "Run ")}
+                      <code className="mono">ontopulse daemon start</code>
+                      {tr(
+                        " 后会自动扫描并注册可用 CLI，通过短时效任务令牌安全认领工作空间任务",
+                        " locally to auto-discover and register available CLIs, claiming workspace tasks securely via short-lived tokens.",
+                      )}
                     </div>
                   </div>
                 </div>
@@ -1998,26 +2283,28 @@ export function GovernanceCenter({
                       fontSize: 13,
                     }}
                   >
-                    尚未检测到在线的本机 Agent Runtime。请先在下方生成专用密钥并按提示连接。
+                    {tr(
+                      "尚未检测到在线的本机 Agent Runtime。请先在下方生成专用密钥并按提示连接。",
+                      "No online local Agent Runtime detected. Generate a runtime key below and follow the setup steps to connect.",
+                    )}
                   </div>
                 ) : (
                   <table className="table-clean">
                     <thead>
                       <tr>
                         <th>Runtime</th>
-                        <th>主机与版本</th>
-                        <th style={{ width: 100 }}>状态</th>
-                        <th style={{ width: 156 }}>最近心跳</th>
-                        <th style={{ width: 210, textAlign: "right" }}>快速派发</th>
+                        <th>{tr("主机与版本", "Host & Version")}</th>
+                        <th style={{ width: 100 }}>{tr("状态", "Status")}</th>
+                        <th style={{ width: 156 }}>{tr("最近心跳", "Last Heartbeat")}</th>
+                        <th style={{ width: 210, textAlign: "right" }}>{tr("快速派发", "Quick Dispatch")}</th>
                       </tr>
                     </thead>
                     <tbody>
                       {runtimes.map((rt) => {
-                        const st = RUNTIME_STATUS_META[rt.status] || {
-                          label: rt.status,
-                          dot: "neutral",
-                          cls: "",
-                        };
+                        const stMeta = RUNTIME_STATUS_META[rt.status];
+                        const st = stMeta
+                          ? { label: tr(stMeta.labelZh, stMeta.labelEn), dot: stMeta.dot, cls: stMeta.cls }
+                          : { label: rt.status, dot: "neutral", cls: "" };
                         return (
                           <tr key={rt.id}>
                             <td>
@@ -2040,7 +2327,7 @@ export function GovernanceCenter({
                             </td>
                             <td className="tabular" style={{ fontSize: 12, color: "var(--ink-muted)" }}>
                               {rt.last_heartbeat_at
-                                ? new Date(rt.last_heartbeat_at).toLocaleString()
+                                ? new Date(rt.last_heartbeat_at).toLocaleString(locale)
                                 : "-"}
                             </td>
                             <td style={{ textAlign: "right" }}>
@@ -2062,7 +2349,7 @@ export function GovernanceCenter({
                                       const task = await api.createAgentTask(namespaceSlug, {
                                         task_type: "mine_ontology",
                                         runtime_id: rt.id,
-                                        title: "多源本体与指标挖掘",
+                                        title: tr("多源本体与指标挖掘", "Multi-Source Ontology & Metric Mining"),
                                         prompt: `${slugHint}扫描当前工作空间已接入数据源，提炼业务对象、关系、敏感字段与指标口径并提交提案至「变更评审」。`,
                                         context: primaryDomain
                                           ? { ontology_slug: primaryDomain.slug }
@@ -2070,13 +2357,18 @@ export function GovernanceCenter({
                                       });
                                       setSelectedTaskId(task.id);
                                       await loadGovernance();
-                                      onBanner(`已向 ${rt.display_name} 派发本体挖掘任务。`);
+                                      onBanner(
+                                        tr(
+                                          `已向 ${rt.display_name} 派发本体挖掘任务。`,
+                                          `Dispatched ontology mining task to ${rt.display_name}.`,
+                                        ),
+                                      );
                                     } finally {
                                       setBusy(false);
                                     }
                                   }}
                                 >
-                                  派发挖掘
+                                  {tr("派发挖掘", "Run Mining")}
                                 </button>
                                 <button
                                   type="button"
@@ -2095,7 +2387,7 @@ export function GovernanceCenter({
                                       const task = await api.createAgentTask(namespaceSlug, {
                                         task_type: "eval_diagnose",
                                         runtime_id: rt.id,
-                                        title: "回归评测诊断与修复",
+                                        title: tr("回归评测诊断与修复", "Regression Eval Diagnosis & Fix"),
                                         prompt: `${slugHint}执行回归评测并针对失败场景生成最小修复提案。`,
                                         context: primaryDomain
                                           ? { ontology_slug: primaryDomain.slug }
@@ -2103,25 +2395,35 @@ export function GovernanceCenter({
                                       });
                                       setSelectedTaskId(task.id);
                                       await loadGovernance();
-                                      onBanner(`已向 ${rt.display_name} 派发评测诊断任务。`);
+                                      onBanner(
+                                        tr(
+                                          `已向 ${rt.display_name} 派发评测诊断任务。`,
+                                          `Dispatched evaluation diagnosis task to ${rt.display_name}.`,
+                                        ),
+                                      );
                                     } finally {
                                       setBusy(false);
                                     }
                                   }}
                                 >
-                                  派发评测
+                                  {tr("派发评测", "Run Eval")}
                                 </button>
                                 <button
                                   type="button"
                                   className="btn btn-sm"
-                                  title="移除 Runtime"
+                                  title={tr("移除 Runtime", "Remove Runtime")}
                                   disabled={busy}
                                   onClick={async () => {
                                     setBusy(true);
                                     try {
                                       await api.deleteRuntime(namespaceSlug, rt.id);
                                       await loadGovernance();
-                                      onBanner(`已移除 Runtime「${rt.display_name}」。`);
+                                      onBanner(
+                                        tr(
+                                          `已移除 Runtime「${rt.display_name}」。`,
+                                          `Removed runtime "${rt.display_name}".`,
+                                        ),
+                                      );
                                     } finally {
                                       setBusy(false);
                                     }
@@ -2143,28 +2445,61 @@ export function GovernanceCenter({
               <div className="card">
                 <div className="card-header">
                   <div>
-                    <h2 className="card-title">快速挂载本机 Coding Agent</h2>
+                    <h2 className="card-title">{tr("快速挂载本机 Coding Agent", "Attach Local Coding Agent")}</h2>
                     <p className="card-desc">
-                      在专用工作目录执行第一行，按提示输入运行端密钥，再执行第二行。请勿把密钥写入命令历史。
+                      {tr(
+                        "在专用工作目录执行第一行，按提示输入运行端密钥，再执行第二行。请勿把密钥写入命令历史。",
+                        "Run the first line in a dedicated directory, paste the runtime key when prompted, then run the second line. Do not save keys in shell history.",
+                      )}
                     </p>
                   </div>
                   <button
                     className="btn btn-sm"
                     onClick={() => {
                       void navigator.clipboard.writeText(daemonSetupSnippet);
-                      onBanner("已复制本机挂载命令。");
+                      onBanner(tr("已复制本机挂载命令。", "Local daemon setup command copied."));
                     }}
                   >
-                    <Copy size={13} strokeWidth={1.5} /> 一键复制
+                    <Copy size={13} strokeWidth={1.5} /> {tr("一键复制", "Copy")}
                   </button>
                 </div>
-                <button className="btn btn-secondary" disabled={busy||!!daemonKey} onClick={async()=>{
-                  try {
-                    const result=await api.createGrant(namespaceSlug,{role:"runtime",name:"运行端-"+Date.now(),table_allowlist:[],column_denylist:[],doc_acl_tags:[]});
-                    setDaemonKey(String(result.api_key));
-                  }catch(e){onBanner(String(e))}
-                }}>生成运行端密钥</button>
-                {daemonKey&&<button className="btn" onClick={async()=>{await navigator.clipboard.writeText(daemonKey);setDaemonKey("");onBanner("已复制，请在终端密钥提示处粘贴。")}}>复制一次并隐藏</button>}
+                <button
+                  className="btn btn-secondary"
+                  disabled={busy || !!daemonKey}
+                  onClick={async () => {
+                    try {
+                      const result = await api.createGrant(namespaceSlug, {
+                        role: "runtime",
+                        name: tr("运行端-", "runtime-") + Date.now(),
+                        table_allowlist: [],
+                        column_denylist: [],
+                        doc_acl_tags: [],
+                      });
+                      setDaemonKey(String(result.api_key));
+                    } catch (e) {
+                      onBanner(String(e));
+                    }
+                  }}
+                >
+                  {tr("生成运行端密钥", "Generate Runtime Key")}
+                </button>
+                {daemonKey && (
+                  <button
+                    className="btn"
+                    onClick={async () => {
+                      await navigator.clipboard.writeText(daemonKey);
+                      setDaemonKey("");
+                      onBanner(
+                        tr(
+                          "已复制，请在终端密钥提示处粘贴。",
+                          "Copied — paste at the terminal key prompt.",
+                        ),
+                      );
+                    }}
+                  >
+                    {tr("复制一次并隐藏", "Copy Once & Hide")}
+                  </button>
+                )}
                 <pre className="code-block">{daemonSetupSnippet}</pre>
                 <div
                   style={{
@@ -2178,7 +2513,7 @@ export function GovernanceCenter({
                   }}
                 >
                   <Terminal size={13} strokeWidth={1.5} />
-                  <span>安装便携式 Skill：</span>
+                  <span>{tr("安装便携式 Skill：", "Installs portable skills:")}</span>
                   <span className="tag mono" style={{ fontSize: 11.5 }}>
                     onto-consume
                   </span>
@@ -2188,7 +2523,12 @@ export function GovernanceCenter({
                   <span className="tag mono" style={{ fontSize: 11.5 }}>
                     onto-eval
                   </span>
-                  <span>（也可跳过守护进程，直接在本地对话中让 Agent 调用 ontopulse CLI 提交提案）</span>
+                  <span>
+                    {tr(
+                      "（也可跳过守护进程，直接在本地对话中让 Agent 调用 ontopulse CLI 提交提案）",
+                      "(Or skip the daemon and invoke ontopulse CLI directly from local agent chats to submit proposals.)",
+                    )}
+                  </span>
                 </div>
               </div>
 
@@ -2207,10 +2547,16 @@ export function GovernanceCenter({
                 >
                   <div>
                     <div style={{ fontWeight: 500, fontSize: 14 }}>
-                      任务队列与执行日志（{agentTasks.length}）
+                      {tr(
+                        `任务队列与执行日志（${agentTasks.length}）`,
+                        `Task Queue & Execution Logs (${agentTasks.length})`,
+                      )}
                     </div>
                     <div style={{ fontSize: 12, color: "var(--ink-muted)", marginTop: 2 }}>
-                      派发后的任务会由本机在线守护进程自动认领执行，产物以增量提案形式进入「变更评审」
+                      {tr(
+                        "派发后的任务会由本机在线守护进程自动认领执行，产物以增量提案形式进入「变更评审」",
+                        "Dispatched tasks are claimed automatically by your local daemon, submitting outputs as incremental changesets in Review Workbench.",
+                      )}
                     </div>
                   </div>
                   <div style={{ display: "flex", gap: 8 }}>
@@ -2229,19 +2575,24 @@ export function GovernanceCenter({
                             : "";
                           const task = await api.createAgentTask(namespaceSlug, {
                             task_type: "mine_ontology",
-                            title: "多源本体与指标挖掘",
+                            title: tr("多源本体与指标挖掘", "Multi-Source Ontology & Metric Mining"),
                             prompt: `${slugHint}扫描工作空间数据源，挖掘业务对象、关系、敏感字段与指标口径并提交提案。`,
                             context: primaryDomain ? { ontology_slug: primaryDomain.slug } : {},
                           });
                           setSelectedTaskId(task.id);
                           await loadGovernance();
-                          onBanner("已创建本体挖掘任务，等待本机 Agent 守护进程认领。");
+                          onBanner(
+                            tr(
+                              "已创建本体挖掘任务，等待本机 Agent 守护进程认领。",
+                              "Ontology mining task queued; awaiting claim by local Agent daemon.",
+                            ),
+                          );
                         } finally {
                           setBusy(false);
                         }
                       }}
                     >
-                      <Plus size={13} strokeWidth={1.5} /> 派发本体挖掘任务
+                      <Plus size={13} strokeWidth={1.5} /> {tr("派发本体挖掘任务", "Dispatch Mining Task")}
                     </button>
                     <button
                       className="btn btn-sm"
@@ -2258,19 +2609,24 @@ export function GovernanceCenter({
                             : "";
                           const task = await api.createAgentTask(namespaceSlug, {
                             task_type: "eval_diagnose",
-                            title: "回归评测诊断与修复",
+                            title: tr("回归评测诊断与修复", "Regression Eval Diagnosis & Fix"),
                             prompt: `${slugHint}运行回归评测并针对失败场景输出最小修复提案。`,
                             context: primaryDomain ? { ontology_slug: primaryDomain.slug } : {},
                           });
                           setSelectedTaskId(task.id);
                           await loadGovernance();
-                          onBanner("已创建评测诊断任务，等待本机 Agent 守护进程认领。");
+                          onBanner(
+                            tr(
+                              "已创建评测诊断任务，等待本机 Agent 守护进程认领。",
+                              "Eval diagnosis task queued; awaiting claim by local Agent daemon.",
+                            ),
+                          );
                         } finally {
                           setBusy(false);
                         }
                       }}
                     >
-                      <Play size={13} strokeWidth={1.5} /> 派发评测诊断任务
+                      <Play size={13} strokeWidth={1.5} /> {tr("派发评测诊断任务", "Dispatch Eval Task")}
                     </button>
                   </div>
                 </div>
@@ -2283,22 +2639,28 @@ export function GovernanceCenter({
                       fontSize: 13,
                     }}
                   >
-                    暂无派发任务。点击右上角按钮即可将本体挖掘或评测诊断任务放入队列，由本机 Agent Runtime 认领执行。
+                    {tr(
+                      "暂无派发任务。点击右上角按钮即可将本体挖掘或评测诊断任务放入队列，由本机 Agent Runtime 认领执行。",
+                      "No dispatched tasks yet. Use the buttons above to queue a mining or eval diagnosis task for your local Agent Runtime.",
+                    )}
                   </div>
                 ) : (
                   <>
                     <table className="table-clean">
                       <thead>
                         <tr>
-                          <th style={{ width: 130 }}>任务类型</th>
-                          <th>摘要 / 指令</th>
-                          <th style={{ width: 92 }}>状态</th>
-                          <th style={{ width: 156 }}>创建时间</th>
+                          <th style={{ width: 130 }}>{tr("任务类型", "Task Type")}</th>
+                          <th>{tr("摘要 / 指令", "Summary / Prompt")}</th>
+                          <th style={{ width: 92 }}>{tr("状态", "Status")}</th>
+                          <th style={{ width: 156 }}>{tr("创建时间", "Created At")}</th>
                         </tr>
                       </thead>
                       <tbody>
                         {agentTasks.map((t) => {
-                          const st = TASK_STATUS_META[t.status] || { label: t.status, cls: "" };
+                          const stMeta = TASK_STATUS_META[t.status];
+                          const st = stMeta
+                            ? { label: tr(stMeta.labelZh, stMeta.labelEn), cls: stMeta.cls }
+                            : { label: t.status, cls: "" };
                           const isSelected = selectedTask?.id === t.id;
                           return (
                             <tr
@@ -2310,7 +2672,7 @@ export function GovernanceCenter({
                               }}
                             >
                               <td style={{ fontWeight: 500 }}>
-                                {TASK_TYPE_LABEL[t.task_type] || t.task_type}
+                                {pairLabel(TASK_TYPE_LABEL, t.task_type)}
                               </td>
                               <td style={{ color: "var(--ink-secondary)", fontSize: 12.5 }}>
                                 {t.result_summary || t.title || t.prompt || "-"}
@@ -2319,7 +2681,7 @@ export function GovernanceCenter({
                                 <span className={`tag ${st.cls}`}>{st.label}</span>
                               </td>
                               <td className="tabular" style={{ fontSize: 12, color: "var(--ink-muted)" }}>
-                                {t.created_at ? new Date(t.created_at).toLocaleString() : "-"}
+                                {t.created_at ? new Date(t.created_at).toLocaleString(locale) : "-"}
                               </td>
                             </tr>
                           );
@@ -2342,7 +2704,10 @@ export function GovernanceCenter({
                             marginBottom: 6,
                           }}
                         >
-                          执行日志（任务 {selectedTask.id.slice(0, 8)}）
+                          {tr(
+                            `执行日志（任务 ${selectedTask.id.slice(0, 8)}）`,
+                            `Execution Log (Task ${selectedTask.id.slice(0, 8)})`,
+                          )}
                         </div>
                         <pre className="code-block" style={{ margin: 0, maxHeight: 200, overflow: "auto" }}>
                           {selectedTask.log_tail}
@@ -2366,10 +2731,17 @@ export function GovernanceCenter({
                     justifyContent: "space-between",
                   }}
                 >
-                  <span>高级选项：内置直连大模型 API 配置（可选，未挂载本机 Agent 时用于服务端直连）</span>
+                  <span>
+                    {tr(
+                      "高级选项：内置直连大模型 API 配置（可选，未挂载本机 Agent 时用于服务端直连）",
+                      "Advanced: Built-in Direct LLM API Config (optional server-side fallback when no local agent is attached)",
+                    )}
+                  </span>
                   <span className={`tag ${llmConfigured ? "tag-positive" : ""}`} style={{ marginLeft: 8 }}>
                     <span className={`status-dot ${llmConfigured ? "positive" : "neutral"}`} />
-                    {llmConfigured ? "已配置直连通道" : "离线确定性引擎"}
+                    {llmConfigured
+                      ? tr("已配置直连通道", "Direct LLM Configured")
+                      : tr("离线确定性引擎", "Offline Deterministic Engine")}
                   </span>
                 </summary>
                 <div style={{ display: "grid", gap: 14, marginTop: 14 }}>
@@ -2377,7 +2749,10 @@ export function GovernanceCenter({
                     <label className="field-label">API Base URL</label>
                     <input
                       className="input mono"
-                      placeholder="https://api.openai.com/v1 或 http://host.docker.internal:11434/v1"
+                      placeholder={tr(
+                        "https://api.openai.com/v1 或 http://host.docker.internal:11434/v1",
+                        "https://api.openai.com/v1 or http://host.docker.internal:11434/v1",
+                      )}
                       value={llmBaseUrl}
                       onChange={(e) => setLlmBaseUrl(e.target.value)}
                     />
@@ -2385,7 +2760,7 @@ export function GovernanceCenter({
 
                   <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
                     <div className="field">
-                      <label className="field-label">对话模型 (Chat Model)</label>
+                      <label className="field-label">{tr("对话模型 (Chat Model)", "Chat Model")}</label>
                       <input
                         className="input mono"
                         placeholder="gpt-4o / qwen2.5:14b"
@@ -2394,7 +2769,7 @@ export function GovernanceCenter({
                       />
                     </div>
                     <div className="field">
-                      <label className="field-label">向量模型 (Embedding Model)</label>
+                      <label className="field-label">{tr("向量模型 (Embedding Model)", "Embedding Model")}</label>
                       <input
                         className="input mono"
                         placeholder="text-embedding-3-small"
@@ -2405,7 +2780,9 @@ export function GovernanceCenter({
                   </div>
 
                   <div className="field" style={{ maxWidth: 420 }}>
-                    <label className="field-label">API Key（留空保持现有密钥不变）</label>
+                    <label className="field-label">
+                      {tr("API Key（留空保持现有密钥不变）", "API Key (leave blank to keep existing key)")}
+                    </label>
                     <input
                       type="password"
                       className="input"
@@ -2446,13 +2823,13 @@ export function GovernanceCenter({
                           });
                           setLlmKey("");
                           await loadGovernance();
-                          onBanner("模型配置已热生效。");
+                          onBanner(tr("模型配置已热生效。", "LLM configuration applied."));
                         } finally {
                           setBusy(false);
                         }
                       }}
                     >
-                      保存配置
+                      {tr("保存配置", "Save Config")}
                     </button>
                     <button
                       className="btn"
@@ -2467,7 +2844,7 @@ export function GovernanceCenter({
                         }
                       }}
                     >
-                      <PlugZap size={15} strokeWidth={1.5} /> 测试连通性
+                      <PlugZap size={15} strokeWidth={1.5} /> {tr("测试连通性", "Test Connection")}
                     </button>
                   </div>
                 </div>

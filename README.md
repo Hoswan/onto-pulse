@@ -1,26 +1,45 @@
 # onto-pulse
 
-**让业务人员和 Agent 用同一套规则查数据、核对依据、发起业务动作。**
+<p align="center">
+  <strong>English</strong> | <a href="README.zh-CN.md">简体中文</a>
+</p>
 
-onto-pulse 是面向企业的开源本体构建与消费系统。团队把分散在数据库、湖仓、API、代码和文档里的业务知识整理成可验证的「活图谱」。
+**An open-source enterprise ontology platform where business teams and AI Agents query live data, verify business rules, follow operational playbooks, and execute governed actions from a single source of truth.**
 
-业务人员问「这次召回该赔哪些运单？」就能看到名单、金额和逐票依据。发起赔付后，还可以追问「还有多少钱待核实？」。
+onto-pulse connects databases, data lakes, REST APIs, MCP servers, source code, and business documents without copying raw data into a warehouse. Teams mine domain models, resolve conflicts with evidence, publish versioned ontologies behind Savepoint preview gates, and serve both human decision-makers and AI Agents through a unified Studio, CLI, and MCP interface.
 
-[快速开始](#快速开始) · [设计思想](#设计思想) · [冷链召回](#冷链召回) · [接入自己的数据](#接入自己的数据) · [CLI 与 MCP](#cli-与-mcp) · [开发与部署](#开发与部署)
+[Quick Start](#quick-start) · [Core Capabilities](#core-capabilities) · [Architecture](#architecture) · [CLI & MCP](#cli--mcp) · [Examples](#examples) · [Documentation](docs/README.md) · [Development](#development--deployment)
 
-| 业务人员在决策台核对结果 | 建模人员在本体图谱追溯口径 |
+| Business teams verify numbers in Decision Desk | Modelers trace lineage & Concept Wikis in Ontology Graph |
 | --- | --- |
-| [![决策台显示有效 GMV 为 2,620 元，并解释排除逻辑删除订单的规则](docs/images/oms-desk.png)](docs/images/oms-desk.png) | [![本体图谱展示有效 GMV 与订单对象的依赖关系、实时值和计算公式](docs/images/oms-graph.png)](docs/images/oms-graph.png) |
+| [![Decision Desk showing governed Net GMV and rule explanation](docs/images/oms-desk.png)](docs/images/oms-desk.png) | [![Ontology Graph showing objects, relations, live metrics, and Concept Wiki](docs/images/oms-graph.png)](docs/images/oms-graph.png) |
 
-## 快速开始
+---
 
-用内置[订单示例](examples/oms_demo)从挖掘到发布，再验证有效 GMV 是否为 **2,620 元**。只需 Git 和带 Compose 的 Docker，无需模型密钥或本地 Agent。
+## Core Capabilities
 
-首次建模从 **本体挖掘** 开始，发布后在 **本体图谱** 查看对象关系，在 **本体评测** 验证计算口径。已有团队发布的本体时，可以直接去 **决策台** 提问。
+- **Keep Data In Place**: Read live operational data directly from PostgreSQL, MySQL, SQLite, DuckDB/Parquet, REST APIs (OpenAPI & declarative POST), and MCP servers. Only metadata, mappings, versions, and audit evidence live in the control database.
+- **Unified Domain Primitives**:
+  - **Objects**: Business entities with schemas, identifiers, PII tags, and multi-source physical groundings.
+  - **Executable Relations**: Bidirectional runtime graph traversal (`foreign_key`, bridge tables, and API resolvers) with target filtering.
+  - **Read-Only Query Operators**: Parameterized live queries (logs, metrics, code search, diagnostics) attached to objects with declared required input groups and capability probes.
+  - **Governed Metrics & Federated Recipes**: Pre-verified read-only SQL metrics and multi-step cross-source execution plans guarded by a SQLGlot AST firewall.
+  - **Controlled Write Actions**: Risk-tiered approval workflows, separation of duties (SoD), pre-submit / pre-approve / pre-execute recomputation, idempotent claims, and receipt reconciliation.
+- **Playbooks & Concept Wikis**:
+  - **Playbooks**: Whole-document operational runbooks and SOPs (never broken into lossy RAG chunks) that guide Agents step by step, plus automatic distillation from successful execution traces.
+  - **Concept Wikis**: Human- and Agent-readable Markdown documentation bound to every object, relation, operator, metric, and action — automatically synthesized during mining, reverse-upgraded when new documents arrive, and protected by `human_pinned` locks.
+- **Evidence-Driven Governance & Savepoint Publishing**: Automatically detects discrepancies across database samples, code, and documents; enforces human arbitration on P0 conflicts; runs full metrics and evaluation suites inside a database Savepoint preview; and locks releases by SHA-256 digest.
+- **Symmetrical CLI, MCP & Auto-Synced Agent Skills**: Progressive-disclosure `ontopulse` CLI and Workspace HTTP / Stdio MCP tools share the exact same grammar. Running `setup` automatically syncs local Agent Skills (`onto-consume`, `onto-mine`, `onto-eval`) for Codex, Claude Code, Antigravity, and Gemini CLI.
+- **Bring Your Own Agent Runtime (BYO Runtime)**: Delegate ontology mining, semantic review, and evaluation diagnostics to your existing Codex, Claude Code, or custom Agent daemon — no vendor-locked LLM loop required.
+- **Bilingual (English & Simplified Chinese)**: Full Studio UI language toggle (`EN / 中文`), `Accept-Language` API & structured error localization, `--lang en|zh` CLI flag, and workspace-aware Wiki synthesis.
 
-### 1. 启动本地服务
+---
 
-确认 Docker 正在运行，在终端执行以下命令。
+## Quick Start
+
+Walk through the built-in [Order Management demo](examples/oms_demo) from mining to publication and verify Net GMV (**2,620 CNY**). Requires only Git and Docker with Compose — no external LLM API key needed.
+
+### 1. Start Local Services
 
 ```bash
 git clone https://github.com/Hoswan/onto-pulse.git
@@ -29,35 +48,34 @@ cp .env.example .env
 docker compose up -d --build --wait
 ```
 
-打开 [决策台](http://localhost:5173)。[健康检查](http://localhost:8000/health) 返回 `"status":"ok"` 表示 API 能连接控制库。[API 文档](http://localhost:8000/docs) 可查看请求和返回结构。
+Open **onto-pulse Studio** at `http://localhost:5173` (switch between **EN** and **中文** in the sidebar footer or login screen).
+- Health check: `http://localhost:8000/health` (`{"status": "ok"}`)
+- OpenAPI reference: `http://localhost:8000/docs`
 
-> 默认开发配置只监听本机回环地址，未设置管理员密钥时允许匿名管理。请在隔离的开发机使用示例数据。
+> Default local development config binds to loopback (`127.0.0.1`) and allows anonymous local admin access when `ONTOPULSE_ADMIN_TOKEN` is unset. Never expose the default dev config to untrusted networks; see [SECURITY.md](SECURITY.md) and [Deployment Guide](docs/deployment.md).
 
-### 2. 核对示例里的三处分歧
+### 2. Mine, Resolve Conflicts & Publish
 
-首次打开时点击 **用订单示例体验**。系统自动创建 `oms-demo` 工作空间，扫描订单数据、业务规范和代码。若已选中其他空工作空间，示例会加载到该空间。页面显示「本地助手离线」也可以继续。
+1. Click **Try Order Demo** in Studio to create the `oms-demo` workspace and scan sample tables, PRD documents, and ORM code.
+2. In **Ontology Mining**, click **Preview Impact** and resolve the three detected discrepancies:
 
-示例加载后会自动进入[本体挖掘](docs/images/oms-mining.png)。在「待确认变更」下点击 **试算影响**，再按下表核对三处分歧。每次选择后系统都会重新试算。需要逐条追溯来源时，点击 **查看全部证据**。
-
-| 待确认项 | 本次示例的选择 | 核对依据 |
+| Item | Demo Selection | Evidence |
 | --- | --- | --- |
-| 履约状态码 `9` | 认可建议口径 | 样本出现了未定义值，代码和文档都没有对应含义。接入真实数据时应向业务负责人核实 |
-| 履约状态码 `3` | 按文档 · 已结算 (Settled) | [代码](examples/oms_demo/codebase/oms/models.py)写作归档，示例采用[业务规范](examples/oms_demo/docs/oms_prd_v2.md)的定义 |
-| 履约子单 `Fulfillment` | 认可建议口径 | 一笔主订单可拆成多张履约子单，统计交易额时按主订单计算 |
+| Fulfillment status `9` | Accept suggested definition | Observed in data sample but missing in both code and PRD |
+| Fulfillment status `3` | Follow PRD (`Settled`) | [Code](examples/oms_demo/codebase/oms/models.py) marks `Archived`; [PRD](examples/oms_demo/docs/oms_prd_v2.md) defines `Settled` |
+| `Fulfillment` sub-order | Accept suggested definition | One `Order` splits into multiple `Fulfillment` rows; GMV aggregates on `Order` |
 
-### 3. 发布并验证第一个答案
+3. Confirm **2 / 2 checks passed** and previewed Net GMV = **2,620**, then click **Confirm Publish**.
 
-看到 **2 / 2 项检查通过**、有效 GMV 试算值为 **2,620 元**后，点击 **确认发布**，在弹窗中确认。
+### 3. Verify via Studio, CLI, or MCP
 
-在侧栏点 **本体图谱** 查看订单和指标的关系。打开[本体评测](docs/images/oms-evaluation.png)，点击 **开始评测**，确认线上版本的两项检查都通过。点击 **去决策台提问**，输入「有效GMV是多少？」并点击 **查看结果**。
+Explore relationships and Concept Wikis in **Ontology Graph**, run regression checks in **Evaluation**, or ask *"What is the Net GMV?"* in **Decision Desk**.
 
-可以直接用[主订单样本](examples/oms_demo/lake/t_ord_main.csv)验算。排除已逻辑删除的订单 5004，剩余三笔的金额从分换算为元，得到 `(125000 + 48000 + 89000) ÷ 100 = 2620`。
-
-想让 Agent 复核同一结果，在仓库根目录运行容器内置的 CLI。若使用了其他空间，请替换 `oms-demo`。
+Run the exact same query from the container CLI:
 
 ```bash
 docker compose exec -T api uv run --no-sync ontopulse --workspace oms-demo \
-  --compact --fields resolution,data resolve "有效GMV是多少？"
+  --lang en --compact --fields resolution,data resolve "What is Net GMV?"
 ```
 
 ```json
@@ -65,87 +83,113 @@ docker compose exec -T api uv run --no-sync ontopulse --workspace oms-demo \
 ```
 
 <details>
-<summary>启动排查和停止服务</summary>
+<summary>Troubleshooting & stopping local services</summary>
 
-- 页面打不开时，用 `docker compose ps` 查看四个服务的状态，用 `docker compose logs --tail=80 postgres api worker web` 检查启动日志。
-- 若端口已占用，可在 `.env` 中调整 `WEB_PORT`、`API_PORT`、`POSTGRES_PORT`，默认分别为 5173、8000、5432。重新执行启动命令，访问对应的新端口。
-- 「确认发布」不可用时，检查是否还有待裁决的分歧或未通过的检查。修改候选方案后需要重新试算。
-- 执行 `docker compose down` 可停止服务并保留数据卷。下次用 `docker compose up -d --wait` 继续。
+- Inspect service status and logs: `docker compose ps` and `docker compose logs --tail=80 postgres api worker web`.
+- Customize ports in `.env` (`WEB_PORT=5173`, `API_PORT=8000`, `POSTGRES_PORT=5432`) if ports are already occupied.
+- Stop services while preserving volumes: `docker compose down`. Resume later with `docker compose up -d --wait`.
 
 </details>
 
-## 设计思想
+---
 
-这里的**本体**是团队共同维护的业务定义。它描述「订单」有哪些字段、订单与履约子单怎样关联、有效 GMV 如何计算，以及谁能对哪些对象执行什么操作。
+## Architecture
 
-图谱之所以是**活的**，是因为对象绑定了可查询的数据源。业务记录变化后，同一个已发布口径会读到新结果。来源结构变化时，巡检可以标记受影响的方案。受控动作取得回执后，下一次查询也能区分已确认、待核实和尚未发送的对象。
+```mermaid
+flowchart LR
+  subgraph Sources["Heterogeneous Sources (Data Stays In Place)"]
+    DB["RDBMS (PG / MySQL / SQLite)"]
+    Lake["DuckDB / Parquet / CSV"]
+    API["REST / OData / POST APIs"]
+    MCPIn["External MCP Servers"]
+    Docs["Codebases & Business Docs"]
+  end
 
-| 原则 | 在 onto-pulse 中如何实现 |
-| --- | --- |
-| **Keep Data In Place** | 按需到源端读取业务数据，优先在源端筛选和聚合。控制库保存定义、映射、版本和必要的证据 |
-| **联邦查询** | 用同一计算方案组合数据库、湖仓、REST 和 MCP。支持跨源匹配、排除、左连接、分组、比率及同比环比 |
-| **渐进式披露** | CLI 与 MCP 先尝试命中已发布的指标或方案。需要深挖时，再按需读取对象目录、字段和有限明细 |
-| **自带 Agent Runtime** | 可接入 Codex 或自定义运行端进行本体挖掘、评测诊断和修复提案。负责人核对分歧、检查影响并决定是否发布 |
-| **受控执行** | 查询和写入分开授权。动作绑定规则、审批岗位和目标系统，发送前复算，事后按申请号查回执和审计记录 |
+  subgraph Core["onto-pulse Control & Governance Plane"]
+    Mine["Mining & Drift Engine\n(Built-in + BYO Agent Runtime)"]
+    Gov["Conflict Review & Savepoint Gate\n(Decision Dossier + Digest Lock)"]
+    Model["Published Ontology\nObjects · Relations · Operators\nMetrics · Recipes · Actions\nPlaybooks · Concept Wikis"]
+  end
 
-## 冷链召回
+  subgraph Serve["Unified Consumption Plane"]
+    Studio["Studio Web UI (EN / 中文)\nDecision Desk · Graph · Playbooks · Inbox"]
+    CLI["ontopulse CLI + Auto-Synced Skills"]
+    MCPOut["Workspace HTTP & Stdio MCP"]
+  end
 
-[冷链示例](examples/cold_chain/README.md)演示更完整的业务流程。假设运输途中多次超温，业务人员想知道哪些运单应赔、赔多少，以及哪些赔付已被财务接收。
+  Sources --> Mine --> Gov --> Model
+  Model --> Studio
+  Model --> CLI
+  Model --> MCPOut
+```
 
-1. **建立口径**。比对业务规范和旧代码，确认只计有效签收单，累计超温至少 30 分钟，属于有效召回批次且未被豁免。
-2. **跨源计算**。从 PostgreSQL 读取运单，按运单汇总 Parquet 温控记录，匹配 REST 召回名单，用 MCP 工具排除豁免单。最终得到 101、107、108 三票，共 **3,100 元**。
-3. **审批执行**。整批申请按示例规则需两级审批。若申请时明确授权自动续办，Worker 在获批后复算。名单或金额变化会使原申请失效。
-4. **追问进度**。若只提交 B 批，财务已收单但回执待核实，系统会把这 900 元单独列出，避免再次发送。
+See the full [Architecture Guide](docs/architecture.md) for details on the execution tiers, SQLGlot AST firewall, capability probing, circuit breakers, and drift detection.
 
-| 同一批运单的进度 | 应赔 | 已确认收单 | 待核实 | 尚未发送 |
-| --- | ---: | ---: | ---: | ---: |
-| 初次查询 | 3,100 元 | 0 元 | 0 元 | 3,100 元 |
-| B 批回执不明 | 3,100 元 | 0 元 | 900 元 | 2,200 元 |
-| 按原申请号完成对账 | 3,100 元 | 900 元 | 0 元 | 2,200 元 |
+---
 
-冷链实验使用独立环境、合成数据和模拟财务系统。回执代表目标系统确认收单，实际到账需另行核对。可查看[七轮独立 Agent 验收记录](docs/validation-2026-12-16.md)和[审批、对账与异常恢复指南](docs/decision-actions.md)。
+## CLI & MCP
 
-## 接入自己的数据
+`ontopulse` CLI and MCP expose symmetrical progressive-disclosure commands across Schema, Query, Playbook, Action, Evaluation, and Runtime Daemon workflows.
 
-新建独立工作空间，从一个能用现有报表核实的业务问题开始。先接入回答它所需的最少数据，再逐步扩展。
-
-侧栏按岗位显示入口。管理员可以直接打开以下页面，业务人员日常只需使用「决策台」和「我的待办」。
-
-| 目标 | 从哪里开始 | 可以做什么 |
+| Task | CLI Command | MCP Tool |
 | --- | --- | --- |
-| 接入数据和规范 | 数据源 → 添加数据源 | 用只读账号连接 PostgreSQL、MySQL、SQLite、DuckDB、湖仓文件、REST 或 MCP。补充代码、文档，核对字段和业务含义 |
-| 挖掘并发布本体 | 本体挖掘 | 选择已扫描的来源，发起挖掘、核对分歧、试算并发布。需要逐条核查时打开「变更评审」 |
-| 查看对象和指标 | 本体图谱 | 追溯关系、核对实时值。在「本体目录」导入已有 Turtle 本体或导出 OWL / R2RML，在「指标口径」维护计算规则 |
-| 验证发布质量 | 本体评测 | 运行评测，优先检查失败项。在「评测场景」配置固定样本、历史月份、不变量和独立来源对账 |
-| 查询业务结果 | 决策台 | 按批次、区域或时间等已定义条件提问，查看依据、下钻明细、筛选并导出 CSV / Excel |
-| 执行业务动作 | 业务动作 | 配置提交条件、权限和审批级别。发布后从查询结果发起申请，在「我的待办」处理审批、执行和回执核对 |
-| 管理访问和追溯 | 平台设置 | 配置岗位、行级范围、助手与运行端、漂移告警，查阅审计日志 |
+| Direct question / metric fast-path | `ontopulse resolve "<question>"` | `onto_resolve` |
+| Browse domain views | `ontopulse schema views` | `onto_schema_views` |
+| Discover objects, operators & metrics | `ontopulse schema discover [--view <slug>]` | `onto_schema_discover` |
+| Inspect object / operator / relation schema | `ontopulse schema show <Object>` / `schema operator <Obj.op>` | `onto_schema_show` / `onto_schema_operator` |
+| Read full Concept Wiki | `ontopulse schema wiki <name> [--kind <kind>]` | `onto_schema_wiki` |
+| Query object instances (11 filter operators) | `ontopulse query instance <Object> --field:op val` | `onto_query_instance` |
+| Traverse runtime relation instances | `ontopulse query relation <Object> <Rel> --id <val>` | `onto_query_relation` |
+| Invoke read-only query operator | `ontopulse query operator <Object.op> --param val` | `onto_query_operator` |
+| Search & read whole-document Playbooks | `ontopulse playbook search "<query>"` / `playbook show <slug>` | `onto_playbook_search` / `onto_playbook_show` |
+| Preview, submit & track write actions | `ontopulse action exec <name> --dry-run\|--submit` | `onto_action_request` |
+| Sync local Agent Skills | `ontopulse skill sync` (automatic during `setup`) | — |
 
-当答案标为「仅供探索」或「数据不完整」时，先补齐条件、检查来源或提交反馈。只有已发布的问法、别名和参数覆盖了问题，系统才能复用相应口径。
+Full reference: [CLI & MCP Reference](docs/cli-and-mcp.md) and [Agent Integration Guide](docs/agent-integration.md).
 
-## CLI 与 MCP
+---
 
-查询已发布的本体用**消费凭据**，委托 Agent 挖掘和评测用**运行端凭据**。按照 [Agent 接入指南](docs/agent-integration.md)安装本机 CLI 并配置 `demo` 后，可在同一工作空间尝试以下命令。
+## Examples
 
-| 任务 | CLI | MCP 工具 |
+| Example | Scenario | Key Capabilities Demonstrated |
 | --- | --- | --- |
-| 直接提问 | `ontopulse --profile demo resolve "有效GMV是多少？"` | `onto_resolve` |
-| 查看可用对象 | `ontopulse --profile demo schema discover` | `onto_catalog` |
-| 了解订单字段 | `ontopulse --profile demo schema show Order` | `onto_schema_show` |
-| 只取三行指定字段 | `ontopulse --profile demo query Order --fields id,total_amount_cents --limit 3` | `onto_query_object` |
-| 查看本人的动作申请 | `ontopulse --profile demo action mine` | `onto_action_request` |
+| [Order Management (`examples/oms_demo`)](examples/oms_demo) | Net GMV & order reconciliation | 3-way conflict detection (DB/Code/PRD), Savepoint preview, Decision Desk |
+| [Cold-Chain Recall (`examples/cold_chain`)](examples/cold_chain/README.md) | Cross-source compensation & payout | PG + Parquet + REST + MCP federated recipe, 2-level SoD approval, receipt reconciliation |
+| [Alert Root-Cause Analysis (`examples/alert_rca`)](examples/alert_rca) | Multi-hop SRE incident investigation | Semantic Views, bidirectional relation traversal, read-only log operators, structured errors, Playbooks, generic throttling action |
+| [SaaS Billing (`examples/sim_saas_billing`)](examples/sim_saas_billing) | Subscription & billing governance | Multi-source schema induction & metric governance |
 
-动作需要额外授权。`--dry-run` 只预演，`--submit` 正式申请，提交时加 `--resume` 才授权获批后自动执行。MCP 动作工具需为相应岗位凭据显式开启。
+---
 
-更多示例见[调用工作空间 MCP](docs/agent-integration.md#mcp)和[接入 Codex 或自定义运行端](docs/agent-integration.md#接入-codex-或自定义-agent-runtime)。
+## Documentation
 
-## 开发与部署
+Browse the complete bilingual documentation index in **[docs/README.md](docs/README.md)** (or **[docs/zh-CN/README.md](docs/zh-CN/README.md)**):
 
-- **本地开发**。准备 Python 3.12、uv、Node.js 22、pnpm 10 和 PostgreSQL 17（含 `vector`、`pg_trgm`）。可用 `make up-db` 单独启动数据库。运行 `make setup`、`make migrate`，再在三个终端分别运行 `make api`、`make worker`、`make web`。详见[贡献指南](CONTRIBUTING.md)。
-- **数据边界**。控制库可能保留统计、枚举样本、评测结果和动作证据。文件上传、Git 检出、日志和模型上下文也可能包含业务数据。即使运行端在本机，模型请求仍可能发往外部。接真实数据前请阅读[安全说明](SECURITY.md)。
-- **规模与时点**。跨源方案最多 24 步，单个对象步骤最多 10,000 行。大表优先在源端聚合。多个来源可能有不同的数据时间，水位检查不能保证跨源事务快照。参见[实测范围与限制](docs/validation-2026-12-14.md)。
-- **生产部署**。启用认证和 HTTPS，配置独立密钥、最小权限、备份和发布检查。升级前核对数据库迁移及未完成申请。详见[部署、发布与升级](docs/decision-workflows.md)和[业务动作指南](docs/decision-actions.md)。
+- [Architecture & Domain Model](docs/architecture.md) ([中文](docs/zh-CN/architecture.md))
+- [CLI & MCP Command Reference](docs/cli-and-mcp.md) ([中文](docs/zh-CN/cli-and-mcp.md))
+- [Playbooks & Concept Wikis Guide](docs/playbooks-and-wikis.md) ([中文](docs/zh-CN/playbooks-and-wikis.md))
+- [Agent & Runtime Integration (Codex / Claude Code / Antigravity / MCP)](docs/agent-integration.md) ([中文](docs/zh-CN/agent-integration.md))
+- [Production Deployment & Operations](docs/deployment.md) ([中文](docs/zh-CN/deployment.md))
+- [Decision Workflows & Governance](docs/decision-workflows.md)
+- [Controlled Actions, Approvals & Reconciliation](docs/decision-actions.md)
+- [Validation Reports](docs/validation-2026-12-16.md) · [CHANGELOG](CHANGELOG.md) · [CONTRIBUTING](CONTRIBUTING.md) · [SECURITY](SECURITY.md) · [CODE OF CONDUCT](CODE_OF_CONDUCT.md)
 
-## 许可证
+---
 
-[Apache License 2.0](LICENSE)
+## Development & Deployment
+
+- **Local Development**: Requires Python 3.12, `uv`, Node.js 22, `pnpm` 10, and PostgreSQL 17 (with `pgvector` and `pg_trgm`).
+  ```bash
+  make up-db
+  make setup
+  make migrate
+  # In separate terminals:
+  make api
+  make worker
+  make web
+  ```
+- **Quality Checks**: `make lint`, `make typecheck`, and `make test`.
+- **Production Hardening**: Always enable authentication (`ONTOPULSE_ENV=production`, strong `ONTOPULSE_SECRET_KEY`, `ONTOPULSE_ADMIN_TOKEN`), TLS, least-privilege read-only source credentials, and regular backups. See [Deployment Guide](docs/deployment.md) and [SECURITY.md](SECURITY.md).
+
+## License
+
+Licensed under the [Apache License 2.0](LICENSE).

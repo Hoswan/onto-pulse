@@ -18,6 +18,7 @@ import {
   SkipForward,
   XCircle,
 } from "lucide-react";
+import { useI18n } from "../i18n";
 import type { ChangesetDetail, ChangesetItem, ChangesetSummary, DataSource } from "../types";
 import { CopilotPanel } from "./CopilotPanel";
 import { OntologyGraphCanvas } from "./OntologyGraphCanvas";
@@ -40,35 +41,92 @@ interface Props {
 
 const KIND_META: Record<
   ChangesetItem["entity_kind"],
-  { label: string; actionLabel: string; icon: typeof Boxes }
+  { labelZh: string; labelEn: string; actionLabelZh: string; actionLabelEn: string; icon: typeof Boxes }
 > = {
-  action: { label: "业务动作", actionLabel: "复核规则与权限", icon: ListChecks },
-  retire_action: { label: "停用动作", actionLabel: "复核停用影响", icon: ShieldAlert },
-  import: { label: "导入本体", actionLabel: "复核导入内容", icon: Database },
-  recipe: { label: "计算方案", actionLabel: "复核计算步骤", icon: BarChart3 },
-  conflict: { label: "跨源冲突", actionLabel: "冲突需裁决", icon: AlertTriangle },
-  class: { label: "本体类", actionLabel: "新增本体类", icon: Boxes },
-  metric: { label: "治理指标", actionLabel: "自动提取指标", icon: BarChart3 },
-  relation: { label: "语义关系", actionLabel: "新增语义关系", icon: GitFork },
-  rule: { label: "业务规则", actionLabel: "新增业务规则", icon: Scale },
+  action: {
+    labelZh: "业务动作",
+    labelEn: "Business Action",
+    actionLabelZh: "复核规则与权限",
+    actionLabelEn: "Review Rules & Permissions",
+    icon: ListChecks,
+  },
+  retire_action: {
+    labelZh: "停用动作",
+    labelEn: "Retire Action",
+    actionLabelZh: "复核停用影响",
+    actionLabelEn: "Review Retirement Impact",
+    icon: ShieldAlert,
+  },
+  import: {
+    labelZh: "导入本体",
+    labelEn: "Import Ontology",
+    actionLabelZh: "复核导入内容",
+    actionLabelEn: "Review Imported Ontology",
+    icon: Database,
+  },
+  recipe: {
+    labelZh: "计算方案",
+    labelEn: "Execution Recipe",
+    actionLabelZh: "复核计算步骤",
+    actionLabelEn: "Review Computation Steps",
+    icon: BarChart3,
+  },
+  conflict: {
+    labelZh: "跨源冲突",
+    labelEn: "Cross-Source Conflict",
+    actionLabelZh: "冲突需裁决",
+    actionLabelEn: "Conflict to Resolve",
+    icon: AlertTriangle,
+  },
+  class: {
+    labelZh: "本体类",
+    labelEn: "Ontology Class",
+    actionLabelZh: "新增本体类",
+    actionLabelEn: "New Ontology Class",
+    icon: Boxes,
+  },
+  metric: {
+    labelZh: "治理指标",
+    labelEn: "Governed Metric",
+    actionLabelZh: "自动提取指标",
+    actionLabelEn: "Extracted Metric",
+    icon: BarChart3,
+  },
+  relation: {
+    labelZh: "语义关系",
+    labelEn: "Semantic Relation",
+    actionLabelZh: "新增语义关系",
+    actionLabelEn: "New Semantic Relation",
+    icon: GitFork,
+  },
+  rule: {
+    labelZh: "业务规则",
+    labelEn: "Business Rule",
+    actionLabelZh: "新增业务规则",
+    actionLabelEn: "New Business Rule",
+    icon: Scale,
+  },
 };
 
-const STATUS_LABEL: Record<ChangesetItem["decision_status"], { text: string; tagClass: string }> = {
-  pending: { text: "待确认", tagClass: "tag-warning" },
-  approved: { text: "已通过", tagClass: "tag-positive" },
-  amended: { text: "已修订", tagClass: "tag-positive" },
-  rejected: { text: "已拒绝", tagClass: "tag-negative" },
+const STATUS_LABEL: Record<
+  ChangesetItem["decision_status"],
+  { textZh: string; textEn: string; tagClass: string }
+> = {
+  pending: { textZh: "待确认", textEn: "Pending", tagClass: "tag-warning" },
+  approved: { textZh: "已通过", textEn: "Approved", tagClass: "tag-positive" },
+  amended: { textZh: "已修订", textEn: "Amended", tagClass: "tag-positive" },
+  rejected: { textZh: "已拒绝", textEn: "Rejected", tagClass: "tag-negative" },
 };
 
-const EVIDENCE_TYPE_LABEL: Record<string, string> = {
-  db_schema: "数据库结构",
-  db_stats: "数据库实测",
-  code_ast: "代码定义",
-  code_enum: "代码枚举",
-  code_sql: "SQL 模型",
-  doc_quote: "业务文档",
-  implicit_fk: "关联推断",
-  trace_feedback: "用户纠偏反馈",
+const EVIDENCE_TYPE_LABEL: Record<string, [string, string]> = {
+  db_schema: ["数据库结构", "DB Schema"],
+  db_stats: ["数据库实测", "DB Profile Stats"],
+  code_ast: ["代码定义", "Code AST"],
+  code_enum: ["代码枚举", "Code Enum"],
+  code_sql: ["SQL 模型", "SQL Model"],
+  doc_quote: ["业务文档", "Business Doc"],
+  implicit_fk: ["关联推断", "Inferred Foreign Key"],
+  trace_feedback: ["用户纠偏反馈", "User Correction Feedback"],
 };
 
 function renderInlineRichText(raw: string) {
@@ -105,44 +163,68 @@ function getItemTitle(item: ChangesetItem): string {
   return raw.replace(/`/g, "");
 }
 
-function getItemSubtitle(item: ChangesetItem): string {
+function getItemSubtitle(item: ChangesetItem, tr: (zh: string, en: string) => string): string {
   const p = item.payload_json;
   if (item.entity_kind === "class") {
     const disp = String(p.display_name || "");
     const propsCount = ((p.properties as unknown[] | undefined) || []).length;
-    return disp && disp !== String(p.name) ? `${disp} · ${propsCount} 个属性` : `${propsCount} 个属性`;
+    const countLabel = tr(`${propsCount} 个属性`, `${propsCount} properties`);
+    return disp && disp !== String(p.name) ? `${disp} · ${countLabel}` : countLabel;
   }
   if (item.entity_kind === "metric") {
-    const dep = ((p.dependent_classes as string[] | undefined) || []).join("、");
-    return dep ? `聚合自 ${dep}` : "只读聚合口径";
+    const dep = ((p.dependent_classes as string[] | undefined) || []).join(tr("、", ", "));
+    return dep ? tr(`聚合自 ${dep}`, `Aggregated from ${dep}`) : tr("只读聚合口径", "Read-only aggregate metric");
   }
   if (item.entity_kind === "relation") {
     return `${String(p.source_class_name || "")} → ${String(p.target_class_name || "")}`;
   }
   if (item.entity_kind === "conflict") {
-    return String(p.conflict_type || "跨源定义不一致");
+    return String(p.conflict_type || tr("跨源定义不一致", "Cross-source definition mismatch"));
   }
-  return String(p.rule_type || "业务约束");
+  return String(p.rule_type || tr("业务约束", "Business Constraint"));
 }
 
-function defaultConfirmPrompt(item: ChangesetItem): string {
+function defaultConfirmPrompt(item: ChangesetItem, tr: (zh: string, en: string) => string): string {
   const qs = item.decision_dossier?.open_questions || [];
-  if (qs.length > 0) return qs.join("；");
+  if (qs.length > 0) return qs.join(tr("；", "; "));
   if (item.entity_kind === "conflict") {
-    return "不同数据源对同一概念的定义存在差异，请确认应以哪一方口径为准，或让助手现场查数核实。";
+    return tr(
+      "不同数据源对同一概念的定义存在差异，请确认应以哪一方口径为准，或让助手现场查数核实。",
+      "Different data sources define this concept inconsistently. Confirm which definition should prevail or ask the assistant to verify against live data.",
+    );
   }
   if (item.entity_kind === "metric") {
-    return "请核对自动提取的 SQL 计算口径、过滤条件与同义词是否符合官方业务定义。";
+    return tr(
+      "请核对自动提取的 SQL 计算口径、过滤条件与同义词是否符合官方业务定义。",
+      "Verify that the extracted SQL formula, filter predicates, and synonyms match the official business definition.",
+    );
   }
   if (item.entity_kind === "class") {
-    return "请核对实体命名、属性类型及敏感字段（PII）标记是否准确。";
+    return tr(
+      "请核对实体命名、属性类型及敏感字段（PII）标记是否准确。",
+      "Verify that the entity naming, property data types, and PII flags are accurate.",
+    );
   }
   if (item.entity_kind === "relation") {
-    return "请确认两个实体之间的关联方向、基数与关联字段是否正确。";
+    return tr(
+      "请确认两个实体之间的关联方向、基数与关联字段是否正确。",
+      "Confirm that the relation direction, cardinality, and join keys between the two entities are correct.",
+    );
   }
-  if (item.entity_kind === "action") return "请核对目标系统、参数、申请和审批权限。发布定义不会发起执行。";
-  if (item.entity_kind === "retire_action") return "停用后将无法提交或执行该动作，已执行的操作不会撤销。";
-  return "请确认该条业务规则是否应作为默认查询约束生效。";
+  if (item.entity_kind === "action")
+    return tr(
+      "请核对目标系统、参数、申请和审批权限。发布定义不会发起执行。",
+      "Verify target system, parameters, requester, and approval permissions. Publishing a definition does not trigger execution.",
+    );
+  if (item.entity_kind === "retire_action")
+    return tr(
+      "停用后将无法提交或执行该动作，已执行的操作不会撤销。",
+      "Once retired, this action can no longer be requested or executed. Previously executed operations are not reverted.",
+    );
+  return tr(
+    "请确认该条业务规则是否应作为默认查询约束生效。",
+    "Confirm whether this business rule should be enforced as a default query constraint.",
+  );
 }
 
 export function ReviewWorkbench({
@@ -160,6 +242,7 @@ export function ReviewWorkbench({
   onSendChat,
   onOpenMining,
 }: Props) {
+  const { tr } = useI18n();
   const [queueFilter, setQueueFilter] = useState<"pending" | "all">("all");
   const [stageMode, setStageMode] = useState<"card" | "graph">("card");
 
@@ -225,22 +308,29 @@ export function ReviewWorkbench({
           <div className="empty-icon">
             <ListChecks size={22} strokeWidth={1.5} />
           </div>
-          <h2>暂无待评审的变更提案</h2>
+          <h2>{tr("暂无待评审的变更提案", "No Pending Changesets")}</h2>
           {onOpenMining ? (
             <>
-              <p>先在本体挖掘中生成候选方案，再到这里逐项查看证据。</p>
+              <p>
+                {tr(
+                  "先在本体挖掘中生成候选方案，再到这里逐项查看证据。",
+                  "Generate a candidate changeset in Ontology Mining first, then inspect evidence item by item here.",
+                )}
+              </p>
               <button className="btn btn-primary" disabled={busy} onClick={onOpenMining}>
-                前往本体挖掘
+                {tr("前往本体挖掘", "Go to Ontology Mining")}
               </button>
             </>
-          ) : <p>请等待数据工程师提交新的变更提案。</p>}
+          ) : (
+            <p>{tr("请等待数据工程师提交新的变更提案。", "Wait for a data engineer to submit a new changeset.")}</p>
+          )}
         </div>
       </div>
     );
   }
 
   const progressPct = stats.total > 0 ? Math.round((stats.resolved / stats.total) * 100) : 100;
-  const confirmQuestion = selectedItem ? defaultConfirmPrompt(selectedItem) : "";
+  const confirmQuestion = selectedItem ? defaultConfirmPrompt(selectedItem, tr) : "";
   const rationaleText = selectedItem?.decision_dossier?.rationale?.trim() || "";
   // Avoid displaying exact duplicate text in both "需要你确认" and "判断依据"
   const showSeparateRationale =
@@ -257,12 +347,12 @@ export function ReviewWorkbench({
             style={{ width: 260, height: 32 }}
             value={activeCsId}
             onChange={(e) => void onSelectChangeset(e.target.value)}
-            aria-label="选择评审提案"
+            aria-label={tr("选择评审提案", "Select changeset")}
           >
             {changesets.map((cs) => (
               <option key={cs.id} value={cs.id}>
                 {cs.title.replace(/^本体挖掘提案[:：]\s*/, "")}
-                {cs.status === "published" ? " · 已发布" : " · 待评审"}
+                {cs.status === "published" ? tr(" · 已发布", " · Published") : tr(" · 待评审", " · In Review")}
               </option>
             ))}
           </select>
@@ -271,17 +361,24 @@ export function ReviewWorkbench({
             <div className="review-progress-text tabular">
               {isPublished ? (
                 <span style={{ color: "var(--sem-positive)", fontWeight: 500 }}>
-                  已发布归档（共 {stats.total} 项变更）
+                  {tr(`已发布归档（共 ${stats.total} 项变更）`, `Published archive (${stats.total} items)`)}
                 </span>
               ) : stats.pendingCount === 0 ? (
                 <span style={{ color: "var(--sem-positive)", fontWeight: 500 }}>
-                  全部 {stats.total} 项已确认，可以发布
+                  {tr(`全部 ${stats.total} 项已确认，可以发布`, `All ${stats.total} items confirmed — ready to publish`)}
                 </span>
               ) : (
                 <span>
-                  待确认 <strong>{stats.pendingCount}</strong> / {stats.total} 项
+                  {tr("待确认 ", "Pending ")}
+                  <strong>{stats.pendingCount}</strong> / {stats.total}
+                  {tr(" 项", " items")}
                   {stats.pendingP0 > 0 && (
-                    <span className="review-p0-hint"> · 含 {stats.pendingP0} 项冲突需裁决</span>
+                    <span className="review-p0-hint">
+                      {tr(
+                        ` · 含 ${stats.pendingP0} 项冲突需裁决`,
+                        ` · ${stats.pendingP0} conflicts to resolve`,
+                      )}
+                    </span>
                   )}
                 </span>
               )}
@@ -293,14 +390,14 @@ export function ReviewWorkbench({
         </div>
 
         <div className="review-topbar-right">
-          <div className="segmented-control" role="tablist" aria-label="视图切换">
+          <div className="segmented-control" role="tablist" aria-label={tr("视图切换", "View mode")}>
             <button
               type="button"
               className={`seg-btn ${stageMode === "card" ? "active" : ""}`}
               onClick={() => setStageMode("card")}
             >
               <ListChecks size={13} strokeWidth={1.5} style={{ marginRight: 4, verticalAlign: "-2px" }} />
-              逐项评审
+              {tr("逐项评审", "Item Review")}
             </button>
             <button
               type="button"
@@ -308,7 +405,7 @@ export function ReviewWorkbench({
               onClick={() => setStageMode("graph")}
             >
               <Network size={13} strokeWidth={1.5} style={{ marginRight: 4, verticalAlign: "-2px" }} />
-              变更图谱
+              {tr("变更图谱", "Change Graph")}
             </button>
           </div>
 
@@ -320,7 +417,9 @@ export function ReviewWorkbench({
               onClick={() => void onPublish()}
             >
               <CheckCircle2 size={14} strokeWidth={1.5} />
-              {stats.pendingCount > 0 ? "一键确认并发布" : "发布到本体图谱"}
+              {stats.pendingCount > 0
+                ? tr("一键确认并发布", "Approve All & Publish")
+                : tr("发布到本体图谱", "Publish to Ontology")}
             </button>
           )}
         </div>
@@ -339,7 +438,7 @@ export function ReviewWorkbench({
                 disabled={stats.pendingCount === 0}
                 onClick={() => setQueueFilter("pending")}
               >
-                待确认 ({stats.pendingCount})
+                {tr(`待确认 (${stats.pendingCount})`, `Pending (${stats.pendingCount})`)}
               </button>
               <button
                 type="button"
@@ -347,7 +446,7 @@ export function ReviewWorkbench({
                 style={{ flex: 1 }}
                 onClick={() => setQueueFilter("all")}
               >
-                全部 ({stats.total})
+                {tr(`全部 (${stats.total})`, `All (${stats.total})`)}
               </button>
             </div>
           </div>
@@ -362,10 +461,10 @@ export function ReviewWorkbench({
               if (bucketItems.length === 0) return null;
               const groupLabel =
                 bucket === "p0_conflict"
-                  ? "优先裁决 · 跨源冲突"
+                  ? tr("优先裁决 · 跨源冲突", "P0 · Cross-Source Conflicts")
                   : bucket === "p1_core"
-                  ? "核心变更 · 本体与指标"
-                  : "常规映射 · 可批量通过";
+                  ? tr("核心变更 · 本体与指标", "P1 · Core Ontology & Metrics")
+                  : tr("常规映射 · 可批量通过", "P2 · Routine Mappings (Batch)");
               return (
                 <div key={bucket} className="rail-group">
                   <div className="rail-group-title">
@@ -374,8 +473,9 @@ export function ReviewWorkbench({
                   </div>
                   {bucketItems.map((it) => {
                     const title = getItemTitle(it);
-                    const sub = getItemSubtitle(it);
+                    const sub = getItemSubtitle(it, tr);
                     const kindMeta = KIND_META[it.entity_kind];
+                    const stMeta = STATUS_LABEL[it.decision_status];
                     const isDone = it.decision_status !== "pending";
                     const isRejected = it.decision_status === "rejected";
                     return (
@@ -399,10 +499,10 @@ export function ReviewWorkbench({
                                 : "warning"
                             }`}
                           />
-                          <span className="review-queue-kind">{kindMeta.label}</span>
+                          <span className="review-queue-kind">{tr(kindMeta.labelZh, kindMeta.labelEn)}</span>
                           <span className="review-queue-conf tabular">
                             {isDone
-                              ? STATUS_LABEL[it.decision_status].text
+                              ? tr(stMeta.textZh, stMeta.textEn)
                               : `${Math.round((it.decision_dossier?.confidence ?? 0.8) * 100)}%`}
                           </span>
                         </div>
@@ -426,7 +526,9 @@ export function ReviewWorkbench({
                 onClick={() => void onBatchApproveP2()}
               >
                 <CheckCheck size={15} strokeWidth={1.5} />
-                <span>一键通过常规项（{stats.pendingP2}）</span>
+                <span>
+                  {tr(`一键通过常规项（${stats.pendingP2}）`, `Batch Approve Routine (${stats.pendingP2})`)}
+                </span>
               </button>
             </div>
           )}
@@ -455,14 +557,23 @@ export function ReviewWorkbench({
                           : ""
                       }`}
                     >
-                      {KIND_META[selectedItem.entity_kind].actionLabel}
+                      {tr(
+                        KIND_META[selectedItem.entity_kind].actionLabelZh,
+                        KIND_META[selectedItem.entity_kind].actionLabelEn,
+                      )}
                     </span>
                     <span className={`tag ${STATUS_LABEL[selectedItem.decision_status].tagClass}`}>
-                      {STATUS_LABEL[selectedItem.decision_status].text}
+                      {tr(
+                        STATUS_LABEL[selectedItem.decision_status].textZh,
+                        STATUS_LABEL[selectedItem.decision_status].textEn,
+                      )}
                     </span>
-                    <span className="tag">域：{selectedItem.domain_tag}</span>
+                    <span className="tag">
+                      {tr(`域：${selectedItem.domain_tag}`, `Domain: ${selectedItem.domain_tag}`)}
+                    </span>
                     <span className="tabular" style={{ fontSize: 12, color: "var(--ink-muted)" }}>
-                      置信度 {Math.round((selectedItem.decision_dossier?.confidence ?? 0.8) * 100)}%
+                      {tr("置信度 ", "Confidence ")}
+                      {Math.round((selectedItem.decision_dossier?.confidence ?? 0.8) * 100)}%
                     </span>
                   </div>
 
@@ -487,10 +598,10 @@ export function ReviewWorkbench({
                 >
                   <div className="decision-ask-label">
                     {isPublished
-                      ? "历史评审结论"
+                      ? tr("历史评审结论", "Archived Review Decision")
                       : selectedItem.entity_kind === "conflict"
-                      ? "需要你裁决的冲突"
-                      : "需要你确认的事项"}
+                      ? tr("需要你裁决的冲突", "Conflict Requiring Your Decision")
+                      : tr("需要你确认的事项", "Item Requiring Confirmation")}
                   </div>
                   <div className="decision-ask-text">{renderInlineRichText(confirmQuestion)}</div>
 
@@ -504,8 +615,8 @@ export function ReviewWorkbench({
                       >
                         <Check size={15} strokeWidth={1.7} />
                         {nextPendingItem && nextPendingItem.id !== selectedItem.id
-                          ? "确认通过并看下一项"
-                          : "确认通过"}
+                          ? tr("确认通过并看下一项", "Approve & Next")
+                          : tr("确认通过", "Approve")}
                       </button>
                       <button
                         type="button"
@@ -513,7 +624,7 @@ export function ReviewWorkbench({
                         disabled={busy}
                         onClick={() => void handleDecisionAndAdvance(selectedItem, "rejected")}
                       >
-                        <XCircle size={15} strokeWidth={1.5} /> 拒绝此项
+                        <XCircle size={15} strokeWidth={1.5} /> {tr("拒绝此项", "Reject")}
                       </button>
                       {nextPendingItem && nextPendingItem.id !== selectedItem.id && (
                         <button
@@ -521,7 +632,7 @@ export function ReviewWorkbench({
                           className="btn btn-ghost"
                           onClick={() => onSelectItem(nextPendingItem.id)}
                         >
-                          <SkipForward size={14} strokeWidth={1.5} /> 跳过，看下一项
+                          <SkipForward size={14} strokeWidth={1.5} /> {tr("跳过，看下一项", "Skip to Next")}
                         </button>
                       )}
                     </div>
@@ -529,7 +640,10 @@ export function ReviewWorkbench({
                     <div className="decision-archived-note">
                       <CheckCircle2 size={14} strokeWidth={1.5} />
                       <span>
-                        该变更集已发布为正式本体（v{csDetail.changeset.published_version ?? 1}），当前为只读审计视图。
+                        {tr(
+                          `该变更集已发布为正式本体（v${csDetail.changeset.published_version ?? 1}），当前为只读审计视图。`,
+                          `This changeset has been published as Ontology v${csDetail.changeset.published_version ?? 1} (read-only audit view).`,
+                        )}
                       </span>
                     </div>
                   )}
@@ -541,7 +655,9 @@ export function ReviewWorkbench({
                 )}
                 {selectedItem.entity_kind === "class" && (
                   <div className="decision-section">
-                    <div className="decision-sec-title">变更内容 · 本体属性与字段映射</div>
+                    <div className="decision-sec-title">
+                      {tr("变更内容 · 本体属性与字段映射", "Change Details · Class Properties & Field Mappings")}
+                    </div>
                     {Boolean(selectedItem.payload_json.description) && (
                       <p className="decision-body-text">
                         {renderInlineRichText(String(selectedItem.payload_json.description))}
@@ -553,9 +669,9 @@ export function ReviewWorkbench({
                         <table className="table-clean">
                           <thead>
                             <tr>
-                              <th>属性名</th>
-                              <th style={{ width: 110 }}>数据类型</th>
-                              <th>业务说明 / 枚举值</th>
+                              <th>{tr("属性名", "Property")}</th>
+                              <th style={{ width: 110 }}>{tr("数据类型", "Data Type")}</th>
+                              <th>{tr("业务说明 / 枚举值", "Description / Enum Values")}</th>
                             </tr>
                           </thead>
                           <tbody>
@@ -604,17 +720,20 @@ export function ReviewWorkbench({
 
                 {selectedItem.entity_kind === "metric" && (
                   <div className="decision-section">
-                    <div className="decision-sec-title">变更内容 · 自动提取的指标口径</div>
+                    <div className="decision-sec-title">
+                      {tr("变更内容 · 自动提取的指标口径", "Change Details · Extracted Metric Definition")}
+                    </div>
                     <div className="decision-kv-grid">
                       <div>
-                        <span className="decision-kv-k">依赖本体类</span>
+                        <span className="decision-kv-k">{tr("依赖本体类", "Dependent Classes")}</span>
                         <div className="decision-kv-v">
-                          {((selectedItem.payload_json.dependent_classes as string[]) || []).join("、") ||
-                            "底层物理表"}
+                          {((selectedItem.payload_json.dependent_classes as string[]) || []).join(
+                            tr("、", ", "),
+                          ) || tr("底层物理表", "Physical Table")}
                         </div>
                       </div>
                       <div>
-                        <span className="decision-kv-k">单位 / 粒度</span>
+                        <span className="decision-kv-k">{tr("单位 / 粒度", "Unit / Grain")}</span>
                         <div className="decision-kv-v mono">
                           {String(selectedItem.payload_json.unit || "-")}
                           {selectedItem.payload_json.time_grain
@@ -650,7 +769,9 @@ export function ReviewWorkbench({
 
                 {selectedItem.entity_kind === "relation" && (
                   <div className="decision-section">
-                    <div className="decision-sec-title">变更内容 · 语义关联定义</div>
+                    <div className="decision-sec-title">
+                      {tr("变更内容 · 语义关联定义", "Change Details · Semantic Relation")}
+                    </div>
                     <div className="decision-relation-pill">
                       <strong>{String(selectedItem.payload_json.source_class_name || "")}</strong>
                       <ArrowRight size={14} strokeWidth={1.5} color="var(--accent)" />
@@ -674,7 +795,9 @@ export function ReviewWorkbench({
 
                 {selectedItem.entity_kind === "rule" && (
                   <div className="decision-section">
-                    <div className="decision-sec-title">变更内容 · 业务规则表达式</div>
+                    <div className="decision-sec-title">
+                      {tr("变更内容 · 业务规则表达式", "Change Details · Business Rule Expression")}
+                    </div>
                     {Boolean(selectedItem.payload_json.description) && (
                       <p className="decision-body-text">
                         {renderInlineRichText(String(selectedItem.payload_json.description))}
@@ -694,14 +817,17 @@ export function ReviewWorkbench({
                 {/* 4. Deduplicated Rationale + Full-Width Multi-Source Evidence Cards */}
                 {showSeparateRationale && (
                   <div className="decision-section">
-                    <div className="decision-sec-title">分析依据</div>
+                    <div className="decision-sec-title">{tr("分析依据", "Analysis Rationale")}</div>
                     <p className="decision-body-text">{renderInlineRichText(rationaleText)}</p>
                   </div>
                 )}
 
                 <div className="decision-section">
                   <div className="decision-sec-title">
-                    多源证据（{selectedItem.decision_dossier?.evidences?.length ?? 0} 条）
+                    {tr(
+                      `多源证据（${selectedItem.decision_dossier?.evidences?.length ?? 0} 条）`,
+                      `Multi-Source Evidence (${selectedItem.decision_dossier?.evidences?.length ?? 0})`,
+                    )}
                   </div>
                   <div className="decision-evidence-grid">
                     {(selectedItem.decision_dossier?.evidences || []).map((ev, idx) => (
@@ -713,7 +839,9 @@ export function ReviewWorkbench({
                             ) : (
                               <FileText size={11} strokeWidth={1.5} />
                             )}
-                            {EVIDENCE_TYPE_LABEL[ev.type] || ev.type}
+                            {EVIDENCE_TYPE_LABEL[ev.type]
+                              ? tr(EVIDENCE_TYPE_LABEL[ev.type][0], EVIDENCE_TYPE_LABEL[ev.type][1])
+                              : ev.type}
                           </span>
                           <span className="decision-evidence-ref mono" title={ev.ref}>
                             {ev.ref}
@@ -729,7 +857,9 @@ export function ReviewWorkbench({
 
                 {(selectedItem.decision_dossier?.alternatives_rejected?.length ?? 0) > 0 && (
                   <div className="decision-section">
-                    <div className="decision-sec-title">已排除的备选方案</div>
+                    <div className="decision-sec-title">
+                      {tr("已排除的备选方案", "Rejected Alternatives")}
+                    </div>
                     <div style={{ display: "grid", gap: 8 }}>
                       {selectedItem.decision_dossier.alternatives_rejected.map((alt, idx) => (
                         <div key={idx} className="decision-alt-card">
@@ -748,7 +878,9 @@ export function ReviewWorkbench({
             </div>
           ) : (
             <div className="empty-state">
-              <p style={{ color: "var(--ink-muted)" }}>请从左侧选择一项变更进行评审。</p>
+              <p style={{ color: "var(--ink-muted)" }}>
+                {tr("请从左侧选择一项变更进行评审。", "Select an item from the queue to review.")}
+              </p>
             </div>
           )}
         </main>

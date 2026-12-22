@@ -109,6 +109,12 @@ def build_parser() -> argparse.ArgumentParser:
         "--compact", action="store_true", help="Compact JSON omitting empty fields (saves tokens)"
     )
     parser.add_argument("--fields", default=None, help="Comma-separated field projection")
+    parser.add_argument(
+        "--lang",
+        default=None,
+        choices=["zh", "en"],
+        help="Preferred response language (sent via Accept-Language header; defaults to ONTOPULSE_LANG or zh)",
+    )
 
     sub = parser.add_subparsers(dest="cmd", required=True)
 
@@ -570,6 +576,7 @@ def main(argv: list[str] | None = None) -> int:
         profile=args.profile,
         server_url=args.server_url,
         workspace=args.workspace,
+        language=args.lang,
     )
 
     if args.cmd == "daemon":

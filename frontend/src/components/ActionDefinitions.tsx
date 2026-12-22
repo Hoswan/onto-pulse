@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, workspace } from "../api";
+import { useI18n } from "../i18n";
 import type { DataSource, ExecutionRecipe, OntologyInfo } from "../types";
 import { approve } from "./dialog";
 
@@ -37,26 +38,28 @@ type Definition = {
   status: string;
   binding_spec: { path?: string; tool_name?: string };
 };
-const roles: Record<string, string> = {
-  consumer: "业务查询",
-  steward: "业务审批",
-  admin: "管理员",
-  data_engineer: "数据建模",
+const ROLES_MAP: Record<string, [string, string]> = {
+  consumer: ["业务查询", "Business Consumer"],
+  steward: ["业务审批", "Business Steward"],
+  admin: ["管理员", "Administrator"],
+  data_engineer: ["数据建模", "Data Engineer"],
 };
-const ops: Record<string, string> = {
-  lte: "不超过",
-  lt: "小于",
-  gt: "大于",
-  gte: "不低于",
-  eq: "等于",
-  in: "属于",
+const OPS_MAP: Record<string, [string, string]> = {
+  lte: ["不超过", "<="],
+  lt: ["小于", "<"],
+  gt: ["大于", ">"],
+  gte: ["不低于", ">="],
+  eq: ["等于", "="],
+  in: ["属于", "in"],
 };
-const outputs: Record<string, string> = {
-  ids: "对象编号列表",
-  amount: "总金额",
-  count: "数量",
-  items: "逐项编号与金额",
+const OUTPUTS_MAP: Record<string, [string, string]> = {
+  ids: ["对象编号列表", "Object ID List"],
+  amount: ["总金额", "Total Amount"],
+  count: ["数量", "Count"],
+  items: ["逐项编号与金额", "Per-Item ID & Amount"],
 };
+const mapLabel = (map: Record<string, [string, string]>, key: string, tr: (zh: string, en: string) => string) =>
+  map[key] ? tr(map[key][0], map[key][1]) : key;
 const parse = (s: string) => (/^-?(0|[1-9]\d*)(\.\d+)?$/.test(s.trim()) ? Number(s) : s.trim());
 export function ActionDefinitions({
   ns,
@@ -75,6 +78,8 @@ export function ActionDefinitions({
   refresh: () => Promise<void>;
   inbox: () => void;
 }) {
+  const { tr } = useI18n();
+  const sep = tr("、", ", ");
   const [actions, setActions] = useState<Definition[]>([]),
     [recipes, setRecipes] = useState<ExecutionRecipe[]>([]),
     [grants, setGrants] = useState<Record<string, unknown>[]>([]);
@@ -136,11 +141,19 @@ export function ActionDefinitions({
   function person(type: string, role: string, prev?: string[]) {
     return (
       <label>
-        {type === "second" ? "复审凭据" : "限定凭据（可选）"}
+        {type === "second"
+          ? tr("复审凭据", "Second-Review Credential")
+          : tr("限定凭据（可选）", "Restrict to Credential (optional)")}
         <select key={role} name={type} defaultValue={prev?.[0] || ""}>
-          <option value="">{type === "second" ? "不启用复审" : "该岗位全部用户"}</option>
+          <option value="">
+            {type === "second"
+              ? tr("不启用复审", "Disable second review")
+              : tr("该岗位全部用户", "All users in this role")}
+          </option>
           {prev?.[0] && !grants.some((g) => g.id === prev[0]) && (
-            <option value={prev[0]}>原凭据已失效，请重新选择</option>
+            <option value={prev[0]}>
+              {tr("原凭据已失效，请重新选择", "Previous credential expired — please select another")}
+            </option>
           )}
           {grants
             .filter((g) => g.role === role)
@@ -157,15 +170,18 @@ export function ActionDefinitions({
     <main className="desk">
       <div className="desk-inner action-page operations">
         <div className="desk-line">
-          <h1>业务动作</h1>
+          <h1>{tr("业务动作", "Business Actions")}</h1>
           {edit === undefined && adminOrBuilder && (
             <button className="btn btn-primary" disabled={!loaded} onClick={() => start(null)}>
-              新增动作
+              {tr("新增动作", "New Action")}
             </button>
           )}
         </div>
         <p>
-          将已验证的计算结果交给业务系统。定义发布后，符合条件的用户可以在决策台申请，默认由另一位负责人审批。
+          {tr(
+            "将已验证的计算结果交给业务系统。定义发布后，符合条件的用户可以在决策台申请，默认由另一位负责人审批。",
+            "Dispatch verified query results to target business systems. Once published, eligible users can submit requests from Decision Desk, with approval by another owner by default.",
+          )}
         </p>
         {message && <p role="status">{message}</p>}
         {edit !== undefined && (
@@ -180,16 +196,27 @@ export function ActionDefinitions({
                 const domain = ontologies.find((o) => o.id === plan?.ontology_id);
                 if (
                   recipe &&
-                  !Object.keys(outputs).some((k) => ["ids", "items"].includes(k) && String(d[k] || "").trim())
+                  !Object.keys(OUTPUTS_MAP).some((k) => ["ids", "items"].includes(k) && String(d[k] || "").trim())
                 )
-                  throw Error("请映射对象编号列表或逐项编号与金额");
-                if (recipe && !domain) throw Error("请选择已发布的计算方案");
-                const entries = Object.keys(outputs)
+                  throw Error(
+                    tr(
+                      "请映射对象编号列表或逐项编号与金额",
+                      "Please map either the Object ID List or Per-Item ID & Amount.",
+                    ),
+                  );
+                if (recipe && !domain)
+                  throw Error(tr("请选择已发布的计算方案", "Please select a published execution recipe."));
+                const entries = Object.keys(OUTPUTS_MAP)
                   .map((k) => [String(d[k] || "").trim(), k])
                   .filter(([v]) => v);
                 const bindings = Object.fromEntries(entries);
                 if (Object.keys(bindings).length !== entries.length)
-                  throw Error("不同结果需要映射到不同参数");
+                  throw Error(
+                    tr(
+                      "不同结果需要映射到不同参数",
+                      "Each output field must map to a distinct parameter name.",
+                    ),
+                  );
                 const required = recipe
                   ? Object.keys(bindings)
                   : String(d.fields || "")
@@ -197,14 +224,29 @@ export function ActionDefinitions({
                       .map((k) => k.trim())
                       .filter(Boolean);
                 if (d.autoLimit && (!d.once || !d.receipt || !d.applicant))
-                  throw Error("自动审批需要限定申请凭据、每个对象仅执行一次和回执编号字段。");
+                  throw Error(
+                    tr(
+                      "自动审批需要限定申请凭据、每个对象仅执行一次和回执编号字段。",
+                      "Auto-approval requires a restricted requester credential, once-per-object enforcement, and a receipt ID field.",
+                    ),
+                  );
                 if (
                   Boolean(d.secondLimit) !== Boolean(d.second) ||
                   (d.second && (!d.reviewer || d.reviewer === d.second))
                 )
-                  throw Error("请填写复审金额，并分别指定两位审批人。");
+                  throw Error(
+                    tr(
+                      "请填写复审金额，并分别指定两位审批人。",
+                      "Specify a second-review threshold and assign two distinct approver credentials.",
+                    ),
+                  );
                 if (d.autoLimit && d.secondLimit && Number(d.autoLimit) > Number(d.secondLimit))
-                  throw Error("自动审批上限不能高于复审起点。");
+                  throw Error(
+                    tr(
+                      "自动审批上限不能高于复审起点。",
+                      "Auto-approval limit cannot exceed the second-review threshold.",
+                    ),
+                  );
                 const conditions = rules.map((r) => ({
                   ...r,
                   value: r.op === "in" ? String(r.value).split(",").map(parse) : parse(String(r.value)),
@@ -238,17 +280,25 @@ export function ActionDefinitions({
                     review_grants: d.reviewer ? [d.reviewer] : [],
                   },
                 });
-                return "已提交定义。请在决策台核对规则、试算并发布。";
+                return tr(
+                  "已提交定义。请在决策台核对规则、试算并发布。",
+                  "Action definition submitted. Review rules, run a trial simulation, and publish in Decision Desk.",
+                );
               });
             }}
           >
-            <h2>执行内容</h2>
+            <h2>{tr("执行内容", "Execution Target")}</h2>
             <label>
-              业务名称
-              <input name="label" required defaultValue={edit?.display_name} placeholder="发起赔付" />
+              {tr("业务名称", "Display Name")}
+              <input
+                name="label"
+                required
+                defaultValue={edit?.display_name}
+                placeholder={tr("发起赔付", "Issue Payout")}
+              />
             </label>
             <label>
-              动作标识
+              {tr("动作标识", "Action Identifier")}
               <input
                 name="name"
                 required
@@ -259,18 +309,23 @@ export function ActionDefinitions({
               />
             </label>
             <label className="wide">
-              执行影响
+              {tr("执行影响", "Execution Impact")}
               <input
                 name="description"
                 required
                 defaultValue={edit?.description}
-                placeholder="将整份赔付清单提交到财务系统"
+                placeholder={tr(
+                  "将整份赔付清单提交到财务系统",
+                  "Submit the full payout batch to the finance system",
+                )}
               />
             </label>
             <label>
-              目标系统
+              {tr("目标系统", "Target System")}
               <select name="data_source_id" required defaultValue={edit?.data_source_id || ""}>
-                <option value="">选择 REST、OData 或 MCP 来源</option>
+                <option value="">
+                  {tr("选择 REST、OData 或 MCP 来源", "Select a REST, OData, or MCP source")}
+                </option>
                 {options.map((s) => (
                   <option value={s.id} key={s.id}>
                     {s.name}
@@ -279,7 +334,7 @@ export function ActionDefinitions({
               </select>
             </label>
             <label>
-              POST 相对路径或 MCP 工具名
+              {tr("POST 相对路径或 MCP 工具名", "POST Relative Path or MCP Tool Name")}
               <input
                 name="path"
                 required
@@ -287,20 +342,20 @@ export function ActionDefinitions({
               />
             </label>
             <label>
-              回执编号字段（可选）
+              {tr("回执编号字段（可选）", "Receipt ID Field (optional)")}
               <input name="receipt" defaultValue={edit?.policy.receipt_field} placeholder="receipt_id" />
             </label>
             <label>
-              回执查询路径（可选）
+              {tr("回执查询路径（可选）", "Receipt Lookup Path (optional)")}
               <input
                 name="lookup"
                 defaultValue={edit?.policy.receipt_path}
                 placeholder="/receipts/{request_id}"
               />
             </label>
-            <h2>推导依据与参数</h2>
+            <h2>{tr("推导依据与参数", "Derivation & Parameters")}</h2>
             <label className="wide">
-              计算方案
+              {tr("计算方案", "Execution Recipe")}
               <select
                 name="recipe"
                 value={recipe}
@@ -315,21 +370,28 @@ export function ActionDefinitions({
                     {r.question_patterns[0] || r.name} · {r.name}
                   </option>
                 ))}
-                {!edit && <option value="">独立动作，手动填写参数</option>}
+                {!edit && (
+                  <option value="">
+                    {tr("独立动作，手动填写参数", "Standalone action (manual parameters)")}
+                  </option>
+                )}
               </select>
             </label>
             {recipe ? (
               <>
                 <p className="wide">
-                  填写目标系统对应的参数名。未填写的字段不会发送。须包含编号列表或逐项明细。
+                  {tr(
+                    "填写目标系统对应的参数名。未填写的字段不会发送。须包含编号列表或逐项明细。",
+                    "Enter parameter names expected by the target system. Blank fields are omitted. Must map either ID list or per-item details.",
+                  )}
                 </p>
-                {Object.entries(outputs).map(([k, label]) => (
+                {Object.entries(OUTPUTS_MAP).map(([k, [zh, en]]) => (
                   <label key={k}>
-                    {label}
+                    {tr(zh, en)}
                     <input name={k} defaultValue={field(k)} />
                   </label>
                 ))}
-                <h2>提交条件</h2>
+                <h2>{tr("提交条件", "Submission Guardrails")}</h2>
                 <datalist id="result-fields">
                   {Array.from(
                     new Set(
@@ -348,14 +410,17 @@ export function ActionDefinitions({
                       name="once"
                       defaultChecked={edit?.policy.once_per_object ?? true}
                     />{" "}
-                    每个对象只允许执行一次，跨批次检查重复编号
+                    {tr(
+                      "每个对象只允许执行一次，跨批次检查重复编号",
+                      "Execute at most once per object (deduplicate IDs across batches)",
+                    )}
                   </span>
                 </label>
                 {rules.map((rule, i) => (
                   <fieldset className="wide" key={i}>
-                    <legend>条件 {i + 1}</legend>
+                    <legend>{tr(`条件 ${i + 1}`, `Condition ${i + 1}`)}</legend>
                     <label>
-                      范围
+                      {tr("范围", "Scope")}
                       <select
                         value={rule.scope}
                         onChange={(e) =>
@@ -368,16 +433,16 @@ export function ActionDefinitions({
                           })
                         }
                       >
-                        <option value="summary">整份结果</option>
-                        <option value="each">每条明细</option>
+                        <option value="summary">{tr("整份结果", "Batch summary")}</option>
+                        <option value="each">{tr("每条明细", "Each item")}</option>
                       </select>
                     </label>
                     <label>
-                      字段
+                      {tr("字段", "Field")}
                       {rule.scope === "summary" ? (
                         <select value={rule.field} onChange={(e) => update(i, { field: e.target.value })}>
-                          <option value="amount">金额</option>
-                          <option value="count">数量</option>
+                          <option value="amount">{tr("金额", "Amount")}</option>
+                          <option value="count">{tr("数量", "Count")}</option>
                         </select>
                       ) : (
                         <input
@@ -389,17 +454,19 @@ export function ActionDefinitions({
                       )}
                     </label>
                     <label>
-                      比较方式
+                      {tr("比较方式", "Operator")}
                       <select value={rule.op} onChange={(e) => update(i, { op: e.target.value })}>
-                        {Object.entries(ops).map(([v, t]) => (
+                        {Object.entries(OPS_MAP).map(([v, [zh, en]]) => (
                           <option key={v} value={v}>
-                            {t}
+                            {tr(zh, en)}
                           </option>
                         ))}
                       </select>
                     </label>
                     <label>
-                      {rule.op === "in" ? "允许值，用逗号分隔" : "比较值"}
+                      {rule.op === "in"
+                        ? tr("允许值，用逗号分隔", "Allowed values (comma-separated)")
+                        : tr("比较值", "Threshold Value")}
                       <input
                         required
                         value={String(rule.value)}
@@ -407,12 +474,12 @@ export function ActionDefinitions({
                       />
                     </label>
                     <label>
-                      业务说明
+                      {tr("业务说明", "Business Rationale")}
                       <input
                         required
                         value={rule.label}
                         onChange={(e) => update(i, { label: e.target.value })}
-                        placeholder="单次赔付不超过 3500 元"
+                        placeholder={tr("单次赔付不超过 3500 元", "Single payout must not exceed 3,500")}
                       />
                     </label>
                     <button
@@ -420,7 +487,7 @@ export function ActionDefinitions({
                       className="btn"
                       onClick={() => setRules(rules.filter((_, j) => j !== i))}
                     >
-                      移除条件
+                      {tr("移除条件", "Remove Condition")}
                     </button>
                   </fieldset>
                 ))}
@@ -434,44 +501,49 @@ export function ActionDefinitions({
                     ])
                   }
                 >
-                  添加条件
+                  {tr("添加条件", "Add Condition")}
                 </button>
               </>
             ) : (
               <label>
-                必填参数，用逗号分隔
+                {tr("必填参数，用逗号分隔", "Required Parameters (comma-separated)")}
                 <input name="fields" />
               </label>
             )}
-            <h2>申请与审批</h2>
+            <h2>{tr("申请与审批", "Request & Approval Policy")}</h2>
             <label>
-              申请和执行岗位
+              {tr("申请和执行岗位", "Requester & Executor Role")}
               <select value={submit} onChange={(e) => setSubmit(e.target.value)}>
-                {Object.entries(roles)
+                {Object.entries(ROLES_MAP)
                   .filter(([r]) => recipe || r !== "consumer")
-                  .map(([r, t]) => (
+                  .map(([r, [zh, en]]) => (
                     <option key={r} value={r}>
-                      {t}
+                      {tr(zh, en)}
                     </option>
                   ))}
               </select>
             </label>
             {admin && person("applicant", submit, edit?.policy.submit_grants)}
             <label>
-              审批岗位
+              {tr("审批岗位", "Approver Role")}
               <select value={review} onChange={(e) => setReview(e.target.value)}>
-                <option value="steward">业务审批</option>
-                <option value="admin">管理员</option>
+                <option value="steward">{tr("业务审批", "Business Steward")}</option>
+                <option value="admin">{tr("管理员", "Administrator")}</option>
               </select>
             </label>
             {admin && person("reviewer", review, edit?.policy.review_grants)}
             {admin && recipe && (
               <details className="wide">
-                <summary>按金额分级审批（可选）</summary>
-                <p>按方案的金额单位判断。留空时每笔都需一人批准。自动审批仍须符合所有业务条件。</p>
+                <summary>{tr("按金额分级审批（可选）", "Tiered Approval by Amount (optional)")}</summary>
+                <p>
+                  {tr(
+                    "按方案的金额单位判断。留空时每笔都需一人批准。自动审批仍须符合所有业务条件。",
+                    "Evaluated in the recipe's currency unit. Leave blank to require single approval on every request. Auto-approved requests still enforce all business guardrails.",
+                  )}
+                </p>
                 <div className="approval-levels">
                   <label>
-                    自动审批上限（含）
+                    {tr("自动审批上限（含）", "Auto-Approve Up To (inclusive)")}
                     <input
                       type="number"
                       name="autoLimit"
@@ -481,7 +553,7 @@ export function ActionDefinitions({
                     />
                   </label>
                   <label>
-                    超过此金额需复审
+                    {tr("超过此金额需复审", "Require Second Review Above")}
                     <input
                       type="number"
                       name="secondLimit"
@@ -495,7 +567,7 @@ export function ActionDefinitions({
               </details>
             )}
             <label>
-              有效期（分钟）
+              {tr("有效期（分钟）", "Validity Window (minutes)")}
               <input
                 type="number"
                 name="ttl"
@@ -507,32 +579,33 @@ export function ActionDefinitions({
             </label>
             <div className="wide action-buttons">
               <button className="btn btn-primary" disabled={busy}>
-                提交评审
+                {tr("提交评审", "Submit for Review")}
               </button>
               <button type="button" className="btn" onClick={() => setEdit(undefined)}>
-                取消
+                {tr("取消", "Cancel")}
               </button>
             </div>
           </form>
         )}
-        {edit === undefined && !actions.length && <p>尚未发布业务动作。</p>}
+        {edit === undefined && !actions.length && <p>{tr("尚未发布业务动作。", "No business actions published yet.")}</p>}
         {edit === undefined &&
           actions.map((a) => (
             <section key={a.id}>
               <div className="desk-line">
                 <h2>{a.display_name}</h2>
-                <span>{a.policy.recipe || "独立动作"}</span>
+                <span>{a.policy.recipe || tr("独立动作", "Standalone Action")}</span>
               </div>
               <p>{a.description}</p>
               <p>
-                {a.policy.submit_roles?.map((r) => roles[r]).join("、")}申请 ·{" "}
-                {a.policy.review_roles?.map((r) => roles[r]).join("、")}审批 · {a.policy.ttl_minutes || 30}{" "}
-                分钟内有效
+                {tr(
+                  `${a.policy.submit_roles?.map((r) => mapLabel(ROLES_MAP, r, tr)).join(sep)}申请 · ${a.policy.review_roles?.map((r) => mapLabel(ROLES_MAP, r, tr)).join(sep)}审批 · ${a.policy.ttl_minutes || 30} 分钟内有效`,
+                  `Submit: ${a.policy.submit_roles?.map((r) => mapLabel(ROLES_MAP, r, tr)).join(sep)} · Approve: ${a.policy.review_roles?.map((r) => mapLabel(ROLES_MAP, r, tr)).join(sep)} · Valid ${a.policy.ttl_minutes || 30} min`,
+                )}
               </p>
               <Risk policy={a.policy} />
               {a.policy.conditions?.map((r, i) => (
                 <p key={i}>
-                  {r.label} · {r.field} {ops[r.op]} {String(r.value)}
+                  {r.label} · {r.field} {mapLabel(OPS_MAP, r.op, tr)} {String(r.value)}
                 </p>
               ))}
               <div className="action-buttons">
@@ -546,21 +619,25 @@ export function ActionDefinitions({
                     a.policy.second_review_grants,
                   ].every((x) => !x || x.length <= 1) && (
                     <button className="btn" onClick={() => start(a)}>
-                      修改规则
+                      {tr("修改规则", "Edit Rules")}
                     </button>
                   )}
                 {adminOrBuilder && (
                   <button
                     className="btn"
                     onClick={async () => {
-                      if (await approve("提交停用动作的变更评审？"))
+                      if (
+                        await approve(
+                          tr("提交停用动作的变更评审？", "Submit a changeset to retire this action?"),
+                        )
+                      )
                         void save(async () => {
                           await api.retireAction(ns, a.id);
-                          return "已提交停用评审。";
+                          return tr("已提交停用评审。", "Retirement proposal submitted for review.");
                         });
                     }}
                   >
-                    申请停用
+                    {tr("申请停用", "Request Retirement")}
                   </button>
                 )}
               </div>
@@ -584,7 +661,12 @@ export function ActionDefinitions({
                         dry_run: true,
                       });
                       if (!preview.ok) throw Error(preview.error);
-                      if (!(await approve("预演通过，确认提交审批？"))) return "已预演，未提交。";
+                      if (
+                        !(await approve(
+                          tr("预演通过，确认提交审批？", "Dry run succeeded. Submit for approval?"),
+                        ))
+                      )
+                        return tr("已预演，未提交。", "Dry run completed; not submitted.");
                       const r = await workspace<{ ok: boolean; error?: string }>(ns, "exec/action", {
                         action_name: a.name,
                         params,
@@ -592,7 +674,7 @@ export function ActionDefinitions({
                       });
                       if (!r.ok) throw Error(r.error);
                       inbox();
-                      return "已提交审批。";
+                      return tr("已提交审批。", "Submitted for approval.");
                     });
                   }}
                 >
@@ -603,7 +685,7 @@ export function ActionDefinitions({
                     </label>
                   ))}
                   <button className="btn" disabled={busy}>
-                    预演
+                    {tr("预演", "Dry Run")}
                   </button>
                 </form>
               )}
@@ -621,39 +703,58 @@ export function ActionReview({
   payload: Record<string, unknown>;
   sources: DataSource[];
 }) {
+  const { tr } = useI18n();
+  const sep = tr("、", ", ");
   const def = payload as unknown as Definition;
   const policy = def.policy;
   if (!policy) return null;
   const scope = (allowed?: string[], ids?: string[]) =>
-    (allowed || []).map((r) => roles[r]).join("、") +
-    (ids?.length ? " · 限定凭据 " + ids.join("、") : " · 该岗位全部用户");
+    (allowed || []).map((r) => mapLabel(ROLES_MAP, r, tr)).join(sep) +
+    (ids?.length
+      ? tr(" · 限定凭据 ", " · Restricted credentials: ") + ids.join(sep)
+      : tr(" · 该岗位全部用户", " · All users in role"));
   return (
     <div className="desk-decision">
       <strong>
-        {def.display_name} · {policy.recipe || "独立动作"}
+        {def.display_name} · {policy.recipe || tr("独立动作", "Standalone Action")}
       </strong>
       <p>{def.description}</p>
       <p>
-        目标系统　{sources.find((s) => s.id === def.data_source_id)?.name || "未绑定"} ·{" "}
+        {tr("目标系统", "Target System")}
+        {"　"}
+        {sources.find((s) => s.id === def.data_source_id)?.name || tr("未绑定", "Unbound")} ·{" "}
         {def.binding_spec.path || def.binding_spec.tool_name}
       </p>
-      <p>申请与执行　{scope(policy.submit_roles, policy.submit_grants)}</p>
-      <p>审批　{scope(policy.review_roles, policy.review_grants)}</p>
       <p>
-        有效期 {policy.ttl_minutes} 分钟 ·{" "}
-        {policy.once_per_object ? "每个对象限执行一次" : "允许重复申请同一对象"}
+        {tr("申请与执行", "Request & Execute")}
+        {"　"}
+        {scope(policy.submit_roles, policy.submit_grants)}
+      </p>
+      <p>
+        {tr("审批", "Approval")}
+        {"　"}
+        {scope(policy.review_roles, policy.review_grants)}
+      </p>
+      <p>
+        {tr(`有效期 ${policy.ttl_minutes} 分钟`, `Valid ${policy.ttl_minutes} min`)} ·{" "}
+        {policy.once_per_object
+          ? tr("每个对象限执行一次", "Once per object")
+          : tr("允许重复申请同一对象", "Allows repeat requests per object")}
       </p>
       <Risk policy={policy} />
       {policy.conditions?.map((rule, i) => (
         <p key={i}>
-          {rule.label}（{rule.scope === "each" ? "逐条" : "合计"} · {rule.field} {ops[rule.op]}{" "}
-          {String(rule.value)}）
+          {rule.label}
+          {tr("（", " (")}
+          {rule.scope === "each" ? tr("逐条", "per item") : tr("合计", "total")} · {rule.field}{" "}
+          {mapLabel(OPS_MAP, rule.op, tr)} {String(rule.value)}
+          {tr("）", ")")}
         </p>
       ))}
       {policy.bindings &&
         Object.entries(policy.bindings).map(([name, key]) => (
           <p key={name}>
-            {outputs[key]} → {name}
+            {mapLabel(OUTPUTS_MAP, key, tr)} → {name}
           </p>
         ))}
     </div>
@@ -661,15 +762,33 @@ export function ActionReview({
 }
 
 function Risk({ policy: p }: { policy: Policy }) {
+  const { tr } = useI18n();
+  const sep = tr("、", ", ");
   return (
     <>
-      {p.auto_approve_up_to != null && <p>正金额不超过 {p.auto_approve_up_to} 时自动批准</p>}
-      {p.second_review_above != null && (
+      {p.auto_approve_up_to != null && (
         <p>
-          超过 {p.second_review_above} 需两人依次审批 · 复审凭据 {p.second_review_grants?.join("、")}
+          {tr(
+            `正金额不超过 ${p.auto_approve_up_to} 时自动批准`,
+            `Auto-approved when positive amount <= ${p.auto_approve_up_to}`,
+          )}
         </p>
       )}
-      {p.receipt_path && <p>回执查询　{p.receipt_path}</p>}
+      {p.second_review_above != null && (
+        <p>
+          {tr(
+            `超过 ${p.second_review_above} 需两人依次审批 · 复审凭据 ${p.second_review_grants?.join(sep) || ""}`,
+            `Two-step approval above ${p.second_review_above} · Second-review credentials: ${p.second_review_grants?.join(sep) || ""}`,
+          )}
+        </p>
+      )}
+      {p.receipt_path && (
+        <p>
+          {tr("回执查询", "Receipt Lookup")}
+          {"　"}
+          {p.receipt_path}
+        </p>
+      )}
     </>
   );
 }

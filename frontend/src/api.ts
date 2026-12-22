@@ -16,10 +16,12 @@ import type {
   W3CExport,
 } from "./types";
 
+import { getCurrentLang } from "./i18n";
+
 const BASE = "/api/v1";
 export type Identity = { role: string; actor: string; workspace: string | null };
 function authHeaders() {
-  return { "X-Onto-Client": "studio" };
+  return { "X-Onto-Client": "studio", "Accept-Language": getCurrentLang() };
 }
 export function workspace<T>(slug: string, path: string, body?: unknown) {
   return req<T>(
@@ -79,10 +81,10 @@ export const api = {
       { method: "POST" },
     ),
   listNamespaces: () => req<Namespace[]>("/namespaces"),
-  createNamespace: (slug: string, name: string) =>
+  createNamespace: (slug: string, name: string, language?: string) =>
     req<Namespace>("/namespaces", {
       method: "POST",
-      body: JSON.stringify({ slug, name, language: "zh" }),
+      body: JSON.stringify({ slug, name, language: language || getCurrentLang() }),
     }),
   bootstrapDemo: (slug: string) =>
     req<{ ok: boolean; changeset_id: string; mining_summary: Record<string, unknown> }>(

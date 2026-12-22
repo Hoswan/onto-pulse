@@ -61,6 +61,11 @@ class OptionalAdminTokenMiddleware(BaseHTTPMiddleware):
             profile_id.set(getattr(req.state, "grant_id", None))
             return await call_next(req)
 
+        from ontopulse.core.i18n import normalize_lang, request_lang
+
+        lang_token = request_lang.set(
+            normalize_lang(request.headers.get("accept-language"), default="zh")
+        )
         a = actor.set("anonymous")
         g = profile_id.set(None)
         names: list[str] = []
@@ -71,6 +76,7 @@ class OptionalAdminTokenMiddleware(BaseHTTPMiddleware):
             status = response.status_code
             return response
         finally:
+            request_lang.reset(lang_token)
             actor.reset(a)
             profile_id.reset(g)
             objects.reset(o)

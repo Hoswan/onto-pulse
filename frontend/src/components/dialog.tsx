@@ -1,5 +1,6 @@
 import { createRoot } from "react-dom/client";
 import { useEffect, useRef } from "react";
+import { trStatic } from "../i18n";
 
 function Decision({
   message,
@@ -30,16 +31,18 @@ function Decision({
           finish(String(new FormData(e.currentTarget).get("answer") ?? ""));
         }}
       >
-        <h2 id="decision-title">{initial === undefined ? "确认操作" : "填写信息"}</h2>
+        <h2 id="decision-title">
+          {initial === undefined ? trStatic("确认操作", "Confirm Action") : trStatic("填写信息", "Enter Details")}
+        </h2>
         <label>
           {message}
           {initial !== undefined && <input name="answer" autoFocus required defaultValue={initial} />}
         </label>
         <footer>
           <button type="button" className="btn" onClick={() => finish(null)}>
-            取消
+            {trStatic("取消", "Cancel")}
           </button>
-          <button className="btn btn-primary">确认</button>
+          <button className="btn btn-primary">{trStatic("确认", "Confirm")}</button>
         </footer>
       </form>
     </dialog>

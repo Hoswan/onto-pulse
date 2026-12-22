@@ -12,6 +12,7 @@ import {
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import { Lock } from "lucide-react";
+import { useI18n } from "../i18n";
 import type { ChangesetItem } from "../types";
 import { layoutOntologyGraph, type LayoutEdgeSpec, type LayoutNodeSpec } from "../utils/graphLayout";
 
@@ -45,6 +46,7 @@ function FourSideHandles() {
 }
 
 function OntologyClassNode({ data }: NodeProps<Node<OntoNodeData>>) {
+  const { tr } = useI18n();
   const { item, isSelected, isDimmed } = data;
   const payload = item.payload_json;
   const props = (payload.properties as Array<{ name: string; xsd_type: string }> | undefined) || [];
@@ -75,7 +77,13 @@ function OntologyClassNode({ data }: NodeProps<Node<OntoNodeData>>) {
           {isPinned && <Lock size={12} strokeWidth={1.5} color="#737373" />}
           <span
             className={`status-dot ${dotClass}`}
-            title={isApproved ? "已确认" : isConflict ? "存在冲突" : "待确认"}
+            title={
+              isApproved
+                ? tr("已确认", "Approved")
+                : isConflict
+                ? tr("存在冲突", "Conflict")
+                : tr("待确认", "Pending")
+            }
           />
         </div>
       </div>
@@ -89,7 +97,7 @@ function OntologyClassNode({ data }: NodeProps<Node<OntoNodeData>>) {
         ))}
         {props.length > 5 && (
           <div className="tabular" style={{ fontSize: 11, color: "var(--ink-muted)", marginTop: 4 }}>
-            其余 {props.length - 5} 个属性
+            {tr(`其余 ${props.length - 5} 个属性`, `+${props.length - 5} more properties`)}
           </div>
         )}
       </div>
@@ -98,6 +106,7 @@ function OntologyClassNode({ data }: NodeProps<Node<OntoNodeData>>) {
 }
 
 function MetricProposalNode({ data }: NodeProps<Node<OntoNodeData>>) {
+  const { tr } = useI18n();
   const { item, isSelected, isDimmed } = data;
   const payload = item.payload_json;
   const isApproved = item.decision_status === "approved" || item.decision_status === "amended";
@@ -118,32 +127,38 @@ function MetricProposalNode({ data }: NodeProps<Node<OntoNodeData>>) {
         <div className="onto-node-title-wrap">
           <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
             <span className="tag tag-accent" style={{ height: 18, padding: "0 5px", fontSize: 10.5 }}>
-              指标
+              {tr("指标", "Metric")}
             </span>
             <div className="onto-node-title mono" title={metricName}>
               {metricName}
             </div>
           </div>
           <div className="onto-node-sub" title={displayName}>
-            {displayName !== metricName ? displayName : `治理指标 · ${unit || "KPI"}`}
+            {displayName !== metricName ? displayName : tr(`治理指标 · ${unit || "KPI"}`, `Metric · ${unit || "KPI"}`)}
           </div>
         </div>
         <div className="onto-node-icons">
           <span
             className={`status-dot ${dotClass}`}
-            title={isApproved ? "已确认" : hasConflict ? "存在口径歧义" : "待确认"}
+            title={
+              isApproved
+                ? tr("已确认", "Approved")
+                : hasConflict
+                ? tr("存在口径歧义", "Ambiguous definition")
+                : tr("待确认", "Pending")
+            }
           />
         </div>
       </div>
 
       <div className="onto-node-body">
         <div className="onto-prop-row">
-          <span className="onto-prop-name">依赖本体</span>
-          <span className="onto-prop-type">{depClasses.join(", ") || "物理表"}</span>
+          <span className="onto-prop-name">{tr("依赖本体", "Depends on")}</span>
+          <span className="onto-prop-type">{depClasses.join(", ") || tr("物理表", "Physical table")}</span>
         </div>
         <div className="onto-prop-row">
-          <span className="onto-prop-name">挖掘来源</span>
-          <span className="onto-prop-type">{unit ? `Agent · ${unit}` : "Agent 自动挖掘"}</span>
+          <span className="onto-prop-name">{tr("挖掘来源", "Origin")}</span>
+          <span className="onto-prop-type">{unit ? `Agent · ${unit}` : tr("Agent 自动挖掘", "Auto-mined")}</span>
         </div>
       </div>
     </div>
@@ -162,6 +177,7 @@ interface Props {
 }
 
 export function OntologyGraphCanvas({ items, selectedItemId, onSelectItem }: Props) {
+  const { tr } = useI18n();
   const [hoveredId, setHoveredId] = useState<string | null>(null);
 
   const { nodes, edges, layoutKey } = useMemo(() => {
@@ -227,7 +243,7 @@ export function OntologyGraphCanvas({ items, selectedItemId, onSelectItem }: Pro
           source: met.id,
           target: dstId,
           kind: "measures",
-          label: "度量聚合",
+          label: tr("度量聚合", "measures"),
         });
       }
     }
@@ -326,7 +342,7 @@ export function OntologyGraphCanvas({ items, selectedItemId, onSelectItem }: Pro
 
     const key = `${classItems.length}-${metricItems.length}-${rawEdges.length}`;
     return { nodes: rfNodes, edges: rfEdges, layoutKey: key };
-  }, [items, selectedItemId, hoveredId]);
+  }, [items, selectedItemId, hoveredId, tr]);
 
   return (
     <div className="canvas-wrapper">

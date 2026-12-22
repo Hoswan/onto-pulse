@@ -135,15 +135,61 @@ def _render_wiki_markdown(
     doc_excerpts: list[tuple[str, str, str]],
     usage_commands: list[str],
     anchors: list[str],
+    lang: str = "zh",
 ) -> str:
-    kind_label = {
-        "object": "业务对象",
-        "relation": "对象关系",
-        "operator": "只读查询算子",
-        "metric": "治理指标",
-        "action": "受控写动作",
-    }.get(target_kind, target_kind)
-    heading = f"{display_name}（{name}）" if display_name and display_name != name else name
+    is_en = lang == "en"
+    kind_label = (
+        {
+            "object": "Business Object",
+            "relation": "Relation",
+            "operator": "Read-Only Query Operator",
+            "metric": "Governed Metric",
+            "action": "Controlled Write Action",
+        }
+        if is_en
+        else {
+            "object": "业务对象",
+            "relation": "对象关系",
+            "operator": "只读查询算子",
+            "metric": "治理指标",
+            "action": "受控写动作",
+        }
+    ).get(target_kind, target_kind)
+    heading = (
+        f"{display_name} ({name})"
+        if is_en and display_name and display_name != name
+        else f"{display_name}（{name}）"
+        if display_name and display_name != name
+        else name
+    )
+    if is_en:
+        lines = [
+            f"# {heading} · {kind_label} Wiki",
+            "",
+            (
+                "> Source: Grounded in business documentation (`extracted`) for both human review and on-demand Agent consumption."
+                if origin == DocOrigin.EXTRACTED
+                else "> Source: Auto-synthesized from schema, observed samples, and code (`synthesized`). Adding business documents and re-mining will automatically reverse-associate and upgrade this Wiki."
+            ),
+            "",
+            "## 1. Definition & Purpose",
+            description.strip() or f"`{name}` is a published {kind_label.lower()} in this workspace.",
+        ]
+        if details_lines:
+            lines.extend(["", "## 2. Structure, Semantics & Constraints", *details_lines])
+        if doc_excerpts:
+            lines.extend(["", "## 3. Authoritative Documentation Excerpts"])
+            for h_path, anchor, body in doc_excerpts[:4]:
+                sec_title = h_path.split(">")[-1].strip() if h_path and h_path != "root" else "Document Excerpt"
+                lines.append(f"### {sec_title} (`{anchor}`)")
+                lines.append(body.strip())
+                lines.append("")
+        if usage_commands:
+            lines.extend(["", "## 4. Common Agent Queries & Operations", "```bash", *usage_commands, "```"])
+        if anchors:
+            lines.extend(["", "## 5. Evidence & Provenance", *[f"- `{a}`" for a in anchors[:8]]])
+        return "\n".join(lines).strip()
+
     lines = [
         f"# {heading} · {kind_label}说明",
         "",
@@ -180,12 +226,17 @@ async def enrich_mining_with_playbooks_and_wikis(
     bundle: Any,
 ) -> dict[str, int]:
     """Enrich a MinedBundle with whole-doc Playbooks and per-concept Wikis (with reverse-association upgrades)."""
+    from ontopulse.core.i18n import normalize_lang
     from ontopulse.mining.agents import (
         DecisionDossier,
         EvidenceAnchor,
         MinedConflict,
         MinedProposal,
     )
+    from ontopulse.models.orm import Namespace
+
+    ns_row = await session.get(Namespace, namespace_id)
+    ws_lang = normalize_lang(ns_row.language if ns_row else None, default="zh")
 
     # Load existing published KnowledgeDocs so we can detect upgrades vs human-pinned conflicts
     existing_docs = list(
@@ -718,6 +769,7 @@ async def enrich_mining_with_playbooks_and_wikis(
             doc_excerpts=doc_excerpts,
             usage_commands=info["usage_commands"],
             anchors=doc_anchors,
+            lang=ws_lang,
         )
         new_hash = doc_content_hash(content_md, title=title, summary=summary)
 

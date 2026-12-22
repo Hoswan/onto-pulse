@@ -12,6 +12,7 @@ import {
   Unlock,
 } from "lucide-react";
 import { api } from "../api";
+import { useI18n } from "../i18n";
 import type { KnowledgeDocDetail } from "../types";
 
 interface Props {
@@ -20,22 +21,31 @@ interface Props {
   onBanner: (msg: string) => void;
 }
 
-const ORIGIN_LABEL: Record<string, { label: string; color: string }> = {
-  extracted: { label: "文档提炼", color: "#2563eb" },
-  synthesized: { label: "自动生成", color: "#7c3aed" },
-  trace_mined: { label: "轨迹沉淀", color: "#059669" },
-  manual: { label: "人工维护", color: "#334155" },
+const ORIGIN_LABEL: Record<string, { zh: string; en: string; color: string }> = {
+  extracted: { zh: "文档提炼", en: "Extracted", color: "#2563eb" },
+  synthesized: { zh: "自动生成", en: "Synthesized", color: "#7c3aed" },
+  trace_mined: { zh: "轨迹沉淀", en: "Trace Distilled", color: "#059669" },
+  manual: { zh: "人工维护", en: "Manual", color: "#334155" },
 };
 
-const TARGET_KIND_LABEL: Record<string, string> = {
-  object: "对象",
-  relation: "关系",
-  operator: "查询算子",
-  metric: "指标",
-  action: "动作",
+const TARGET_KIND_LABEL: Record<string, { zh: string; en: string }> = {
+  object: { zh: "对象", en: "Object" },
+  relation: { zh: "关系", en: "Relation" },
+  operator: { zh: "查询算子", en: "Operator" },
+  metric: { zh: "指标", en: "Metric" },
+  action: { zh: "动作", en: "Action" },
 };
 
 export function PlaybooksView({ namespaceSlug, onJumpToReview, onBanner }: Props) {
+  const { lang, tr } = useI18n();
+  const originText = (origin: string) => {
+    const entry = ORIGIN_LABEL[origin] || ORIGIN_LABEL.manual;
+    return lang === "en" ? entry.en : entry.zh;
+  };
+  const targetKindText = (tk: string) => {
+    const entry = TARGET_KIND_LABEL[tk];
+    return entry ? (lang === "en" ? entry.en : entry.zh) : tk;
+  };
   const [mode, setMode] = useState<"playbook" | "wiki">("playbook");
   const [playbooks, setPlaybooks] = useState<KnowledgeDocDetail[]>([]);
   const [wikis, setWikis] = useState<KnowledgeDocDetail[]>([]);
@@ -73,11 +83,11 @@ export function PlaybooksView({ namespaceSlug, onJumpToReview, onBanner }: Props
       setPlaybooks(pbRes.playbooks);
       setWikis(wikiRes.wikis);
     } catch (err) {
-      onBanner(err instanceof Error ? err.message : "加载场景手册失败");
+      onBanner(err instanceof Error ? err.message : tr("加载场景手册失败", "Failed to load playbooks"));
     } finally {
       setLoading(false);
     }
-  }, [namespaceSlug, originFilter, staleOnly, searchQuery, onBanner]);
+  }, [namespaceSlug, originFilter, staleOnly, searchQuery, onBanner, tr]);
 
   useEffect(() => {
     void loadData();
@@ -122,7 +132,7 @@ export function PlaybooksView({ namespaceSlug, onJumpToReview, onBanner }: Props
     setDraftTitle(doc.title);
     setDraftSummary(doc.summary);
     setDraftWhen(doc.when_to_use || "");
-    setDraftTriggers((doc.triggers || []).join("，"));
+    setDraftTriggers((doc.triggers || []).join(", "));
     setDraftMarkdown(doc.content_markdown || "");
   };
 
@@ -138,14 +148,20 @@ export function PlaybooksView({ namespaceSlug, onJumpToReview, onBanner }: Props
     setDraftTargetName("");
     setDraftMarkdown(
       mode === "playbook"
-        ? "# 场景手册标题\n\n## 1. 适用场景\n描述遇到什么业务现象或告警时启用本手册。\n\n## 2. 执行步骤\n1. 先查核心对象确认锚点\n2. 沿关系或查询算子拉取实时证据\n3. 核对前置护栏后再发起受控动作\n"
-        : "# 概念说明\n\n## 1. 业务定位\n说明该对象/指标/算子在业务中的准确定义。\n\n## 2. 口径边界与注意事项\n列出状态枚举、排除条件与常见误区。\n",
+        ? tr(
+            "# 场景手册标题\n\n## 1. 适用场景\n描述遇到什么业务现象或告警时启用本手册。\n\n## 2. 执行步骤\n1. 先查核心对象确认锚点\n2. 沿关系或查询算子拉取实时证据\n3. 核对前置护栏后再发起受控动作\n",
+            "# Playbook Title\n\n## 1. When to Use\nDescribe the business workflow or alert symptom that triggers this playbook.\n\n## 2. Steps\n1. Query the anchor business object\n2. Traverse relations and run read-only query operators to gather evidence\n3. Preview guardrails with `exec plan` before submitting any write action\n",
+          )
+        : tr(
+            "# 概念说明\n\n## 1. 业务定位\n说明该对象/指标/算子在业务中的准确定义。\n\n## 2. 口径边界与注意事项\n列出状态枚举、排除条件与常见误区。\n",
+            "# Concept Wiki\n\n## 1. Definition & Scope\nExplain the exact business meaning of this object, relation, operator, metric, or action.\n\n## 2. Edge Cases & Semantics\nDocument status enums, exclusion rules, and common pitfalls.\n",
+          ),
     );
   };
 
   const handleSave = async () => {
     if (!draftTitle.trim() || !draftMarkdown.trim()) {
-      onBanner("请填写标题与正文内容");
+      onBanner(tr("请填写标题与正文内容", "Please enter both a title and markdown content"));
       return;
     }
     setBusy(true);
@@ -173,7 +189,7 @@ export function PlaybooksView({ namespaceSlug, onJumpToReview, onBanner }: Props
         setEditing(false);
         setSelectedSlug(res.doc.slug);
         setDetail(res.doc);
-        onBanner(`已保存${mode === "playbook" ? "场景手册" : "概念 Wiki"}「${res.doc.title}」`);
+        onBanner(tr(`已保存「${res.doc.title}」`, `Saved "${res.doc.title}"`));
       } else if (detail) {
         const res = await api.patchKnowledgeDoc(namespaceSlug, detail.slug, {
           title: draftTitle.trim(),
@@ -184,11 +200,11 @@ export function PlaybooksView({ namespaceSlug, onJumpToReview, onBanner }: Props
         });
         setEditing(false);
         setDetail(res.doc);
-        onBanner(`已更新「${res.doc.title}」`);
+        onBanner(tr(`已更新「${res.doc.title}」`, `Updated "${res.doc.title}"`));
       }
       await loadData();
     } catch (err) {
-      onBanner(err instanceof Error ? err.message : "保存失败");
+      onBanner(err instanceof Error ? err.message : tr("保存失败", "Save failed"));
     } finally {
       setBusy(false);
     }
@@ -201,10 +217,14 @@ export function PlaybooksView({ namespaceSlug, onJumpToReview, onBanner }: Props
         human_pinned: !doc.human_pinned,
       });
       setDetail(res.doc);
-      onBanner(res.doc.human_pinned ? "已人工锁定，后续重新挖掘不会覆盖此内容" : "已解除人工锁定");
+      onBanner(
+        res.doc.human_pinned
+          ? tr("已人工锁定，后续重新挖掘不会覆盖此内容", "Pinned — future mining runs will not overwrite this document")
+          : tr("已解除人工锁定", "Unpinned"),
+      );
       await loadData();
     } catch (err) {
-      onBanner(err instanceof Error ? err.message : "操作失败");
+      onBanner(err instanceof Error ? err.message : tr("操作失败", "Operation failed"));
     } finally {
       setBusy(false);
     }
@@ -215,10 +235,10 @@ export function PlaybooksView({ namespaceSlug, onJumpToReview, onBanner }: Props
     try {
       const res = await api.patchKnowledgeDoc(namespaceSlug, doc.slug, { clear_stale: true });
       setDetail(res.doc);
-      onBanner("已确认复核并清除过期标记");
+      onBanner(tr("已确认复核并清除过期标记", "Marked as reviewed and cleared stale flag"));
       await loadData();
     } catch (err) {
-      onBanner(err instanceof Error ? err.message : "操作失败");
+      onBanner(err instanceof Error ? err.message : tr("操作失败", "Operation failed"));
     } finally {
       setBusy(false);
     }
@@ -229,13 +249,18 @@ export function PlaybooksView({ namespaceSlug, onJumpToReview, onBanner }: Props
     try {
       const res = await api.distillPlaybooks(namespaceSlug, 2);
       if (res.changeset_id) {
-        onBanner(`已从 ${res.eligible_traces} 条成功轨迹提炼出 ${res.playbooks_proposed} 份 Playbook 草案，正前往评审`);
+        onBanner(
+          tr(
+            `已从 ${res.eligible_traces} 条成功轨迹提炼出 ${res.playbooks_proposed} 份 Playbook 草案，正前往评审`,
+            `Distilled ${res.playbooks_proposed} playbook draft(s) from ${res.eligible_traces} verified traces — opening review`,
+          ),
+        );
         onJumpToReview(res.changeset_id);
       } else {
-        onBanner(res.message || "暂未发现新的多步成功轨迹可供提炼 Playbook");
+        onBanner(res.message || tr("暂未发现新的多步成功轨迹可供提炼 Playbook", "No new verified multi-step traces ready to distill"));
       }
     } catch (err) {
-      onBanner(err instanceof Error ? err.message : "轨迹提炼失败");
+      onBanner(err instanceof Error ? err.message : tr("轨迹提炼失败", "Playbook distillation failed"));
     } finally {
       setBusy(false);
     }
@@ -246,17 +271,21 @@ export function PlaybooksView({ namespaceSlug, onJumpToReview, onBanner }: Props
       <div className="page-container" style={{ maxWidth: 1280 }}>
         <div className="page-header">
           <div>
-            <h1 className="page-title">场景手册与概念 Wiki</h1>
+            <h1 className="page-title">{tr("场景手册与概念 Wiki", "Playbooks & Concept Wikis")}</h1>
             <p className="page-subtitle">
-              场景手册（Playbook）整篇保留业务步骤与护栏，供消费 Agent 入口自动匹配；概念 Wiki 挂载到对象、关系、查询算子、指标与动作，人机共读
+              {tr(
+                "场景手册（Playbook）整篇保留业务步骤与护栏，供消费 Agent 入口自动匹配；概念 Wiki 挂载到对象、关系、查询算子、指标与动作，人机共读",
+                "Whole-document Playbooks preserve full multi-step procedures and guardrails for consumer Agents; Concept Wikis attach to objects, relations, query operators, metrics, and actions for both humans and Agents.",
+              )}
             </p>
           </div>
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
             <button className="btn" disabled={busy} onClick={handleDistill}>
-              <Sparkles size={14} strokeWidth={1.6} /> 从成功轨迹提炼 Playbook
+              <Sparkles size={14} strokeWidth={1.6} /> {tr("从成功轨迹提炼 Playbook", "Distill from Traces")}
             </button>
             <button className="btn btn-primary" disabled={busy} onClick={startCreate}>
-              <Plus size={14} strokeWidth={1.6} /> 新建{mode === "playbook" ? "场景手册" : "概念 Wiki"}
+              <Plus size={14} strokeWidth={1.6} />{" "}
+              {mode === "playbook" ? tr("新建场景手册", "New Playbook") : tr("新建概念 Wiki", "New Concept Wiki")}
             </button>
           </div>
         </div>
@@ -283,7 +312,7 @@ export function PlaybooksView({ namespaceSlug, onJumpToReview, onBanner }: Props
                 setEditing(false);
               }}
             >
-              <BookOpen size={14} /> 场景手册（Playbook · {playbooks.length}）
+              <BookOpen size={14} /> {tr(`场景手册（Playbook · ${playbooks.length}）`, `Playbooks (${playbooks.length})`)}
             </button>
             <button
               className={`btn ${mode === "wiki" ? "btn-primary" : ""}`}
@@ -293,7 +322,7 @@ export function PlaybooksView({ namespaceSlug, onJumpToReview, onBanner }: Props
                 setEditing(false);
               }}
             >
-              <FileText size={14} /> 概念 Wiki 总览（{wikis.length}）
+              <FileText size={14} /> {tr(`概念 Wiki 总览（${wikis.length}）`, `Concept Wikis (${wikis.length})`)}
             </button>
           </div>
 
@@ -312,22 +341,26 @@ export function PlaybooksView({ namespaceSlug, onJumpToReview, onBanner }: Props
               <input
                 className="input"
                 style={{ paddingLeft: 28, width: 220, height: 32, fontSize: 12.5 }}
-                placeholder={mode === "playbook" ? "搜索场景、触发词或标题…" : "搜索对象、算子或 Wiki…"}
+                placeholder={
+                  mode === "playbook"
+                    ? tr("搜索场景、触发词或标题…", "Search playbooks, triggers, or titles…")
+                    : tr("搜索对象、算子或 Wiki…", "Search objects, operators, or wikis…")
+                }
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
               />
             </div>
             <select
               className="input"
-              style={{ height: 32, fontSize: 12.5, width: 120 }}
+              style={{ height: 32, fontSize: 12.5, width: 132 }}
               value={originFilter}
               onChange={(e) => setOriginFilter(e.target.value)}
             >
-              <option value="">全部来源</option>
-              <option value="extracted">文档提炼</option>
-              <option value="synthesized">自动生成</option>
-              <option value="trace_mined">轨迹沉淀</option>
-              <option value="manual">人工维护</option>
+              <option value="">{tr("全部来源", "All origins")}</option>
+              <option value="extracted">{tr("文档提炼", "Extracted")}</option>
+              <option value="synthesized">{tr("自动生成", "Synthesized")}</option>
+              <option value="trace_mined">{tr("轨迹沉淀", "Trace Distilled")}</option>
+              <option value="manual">{tr("人工维护", "Manual")}</option>
             </select>
             <label style={{ display: "flex", alignItems: "center", gap: 4, fontSize: 12.5, color: "var(--ink-secondary)" }}>
               <input
@@ -335,9 +368,9 @@ export function PlaybooksView({ namespaceSlug, onJumpToReview, onBanner }: Props
                 checked={staleOnly}
                 onChange={(e) => setStaleOnly(e.target.checked)}
               />
-              仅看过期
+              {tr("仅看过期", "Stale only")}
             </label>
-            <button className="btn btn-ghost btn-icon" onClick={() => void loadData()} title="刷新">
+            <button className="btn btn-ghost btn-icon" onClick={() => void loadData()} title={tr("刷新", "Refresh")}>
               <RefreshCw size={14} />
             </button>
           </div>
@@ -349,13 +382,19 @@ export function PlaybooksView({ namespaceSlug, onJumpToReview, onBanner }: Props
           <div className="card" style={{ padding: 8, maxHeight: "70vh", overflowY: "auto" }}>
             {loading && activeList.length === 0 ? (
               <div style={{ padding: 24, textAlign: "center", color: "var(--ink-muted)", fontSize: 13 }}>
-                正在加载…
+                {tr("正在加载…", "Loading…")}
               </div>
             ) : activeList.length === 0 ? (
               <div style={{ padding: 24, textAlign: "center", color: "var(--ink-muted)", fontSize: 13 }}>
                 {mode === "playbook"
-                  ? "暂无场景手册。可接入 Runbook/排查文档重新挖掘、从成功轨迹提炼，或点击右上角手动新建。"
-                  : "暂无概念 Wiki。运行一次本体挖掘后，系统会为每个对象、关系、算子与指标自动生成人机可读 Wiki。"}
+                  ? tr(
+                      "暂无场景手册。可接入 Runbook/排查文档重新挖掘、从成功轨迹提炼，或点击右上角手动新建。",
+                      "No playbooks yet. Connect Runbook/procedure docs and mine, distill from verified traces, or create one manually.",
+                    )
+                  : tr(
+                      "暂无概念 Wiki。运行一次本体挖掘后，系统会为每个对象、关系、算子与指标自动生成人机可读 Wiki。",
+                      "No concept wikis yet. Run ontology mining to auto-synthesize wikis for every object, relation, operator, and metric.",
+                    )}
               </div>
             ) : (
               <div style={{ display: "grid", gap: 6 }}>
@@ -390,16 +429,16 @@ export function PlaybooksView({ namespaceSlug, onJumpToReview, onBanner }: Props
                           className="tag"
                           style={{ fontSize: 10.5, color: orig.color, borderColor: `${orig.color}33` }}
                         >
-                          {orig.label}
+                          {originText(item.origin)}
                         </span>
                         {item.is_stale && (
                           <span className="tag" style={{ fontSize: 10.5, color: "#b45309", borderColor: "#f59e0b55" }}>
-                            待复核
+                            {tr("待复核", "Stale")}
                           </span>
                         )}
                         {item.bindings.slice(0, 2).map((b, i) => (
                           <span key={i} className="tag mono" style={{ fontSize: 10.5 }}>
-                            {TARGET_KIND_LABEL[b.target_kind] || b.target_kind}:{b.target_name}
+                            {targetKindText(b.target_kind)}:{b.target_name}
                           </span>
                         ))}
                       </div>
@@ -432,8 +471,10 @@ export function PlaybooksView({ namespaceSlug, onJumpToReview, onBanner }: Props
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
                   <h2 style={{ margin: 0, fontSize: 16 }}>
                     {creating
-                      ? `新建${mode === "playbook" ? "场景手册（Playbook）" : "概念 Wiki"}`
-                      : `编辑：${detail?.title}`}
+                      ? mode === "playbook"
+                        ? tr("新建场景手册（Playbook）", "New Playbook")
+                        : tr("新建概念 Wiki", "New Concept Wiki")
+                      : tr(`编辑：${detail?.title}`, `Edit: ${detail?.title}`)}
                   </h2>
                   <div style={{ display: "flex", gap: 8 }}>
                     <button
@@ -443,22 +484,22 @@ export function PlaybooksView({ namespaceSlug, onJumpToReview, onBanner }: Props
                         setCreating(false);
                       }}
                     >
-                      取消
+                      {tr("取消", "Cancel")}
                     </button>
                     <button className="btn btn-primary" disabled={busy} onClick={handleSave}>
-                      <Check size={14} /> 保存
+                      <Check size={14} /> {tr("保存", "Save")}
                     </button>
                   </div>
                 </div>
                 <input
                   className="input"
-                  placeholder="标题"
+                  placeholder={tr("标题", "Title")}
                   value={draftTitle}
                   onChange={(e) => setDraftTitle(e.target.value)}
                 />
                 <input
                   className="input"
-                  placeholder="一句话摘要（用于列表和轻量披露）"
+                  placeholder={tr("一句话摘要（用于列表和轻量披露）", "One-line summary for compact discovery")}
                   value={draftSummary}
                   onChange={(e) => setDraftSummary(e.target.value)}
                 />
@@ -466,13 +507,13 @@ export function PlaybooksView({ namespaceSlug, onJumpToReview, onBanner }: Props
                   <>
                     <input
                       className="input"
-                      placeholder="适用场景说明（when_to_use）"
+                      placeholder={tr("适用场景说明（when_to_use）", "When to use this playbook")}
                       value={draftWhen}
                       onChange={(e) => setDraftWhen(e.target.value)}
                     />
                     <input
                       className="input"
-                      placeholder="典型触发问法（用逗号分隔）"
+                      placeholder={tr("典型触发问法（用逗号分隔）", "Trigger phrases (comma-separated)")}
                       value={draftTriggers}
                       onChange={(e) => setDraftTriggers(e.target.value)}
                     />
@@ -490,16 +531,19 @@ export function PlaybooksView({ namespaceSlug, onJumpToReview, onBanner }: Props
                           )
                         }
                       >
-                        <option value="object">业务对象</option>
-                        <option value="relation">对象关系</option>
-                        <option value="operator">查询算子</option>
-                        <option value="metric">治理指标</option>
-                        <option value="action">业务动作</option>
+                        <option value="object">{tr("业务对象", "Business Object")}</option>
+                        <option value="relation">{tr("对象关系", "Relation")}</option>
+                        <option value="operator">{tr("查询算子", "Query Operator")}</option>
+                        <option value="metric">{tr("治理指标", "Governed Metric")}</option>
+                        <option value="action">{tr("业务动作", "Write Action")}</option>
                       </select>
                       <input
                         className="input"
                         style={{ flex: 1 }}
-                        placeholder="挂载的目标名称（如 ServiceApp / APP_HAS_TABLE / ServiceApp.search_logs）"
+                        placeholder={tr(
+                          "挂载的目标名称（如 ServiceApp / APP_HAS_TABLE / ServiceApp.search_logs）",
+                          "Target name (e.g. ServiceApp / APP_HAS_TABLE / ServiceApp.search_logs)",
+                        )}
                         value={draftTargetName}
                         onChange={(e) => setDraftTargetName(e.target.value)}
                       />
@@ -518,10 +562,12 @@ export function PlaybooksView({ namespaceSlug, onJumpToReview, onBanner }: Props
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 12 }}>
                   <div>
                     <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 6 }}>
-                      <span className="tag">{detail.kind === "playbook" ? "场景手册" : "概念 Wiki"}</span>
-                      <span className="tag">{ORIGIN_LABEL[detail.origin]?.label || detail.origin}</span>
+                      <span className="tag">
+                        {detail.kind === "playbook" ? tr("场景手册", "Playbook") : tr("概念 Wiki", "Concept Wiki")}
+                      </span>
+                      <span className="tag">{originText(detail.origin)}</span>
                       <span className="tag mono">{detail.slug}</span>
-                      {detail.human_pinned && <span className="tag">已人工锁定</span>}
+                      {detail.human_pinned && <span className="tag">{tr("已人工锁定", "Pinned")}</span>}
                     </div>
                     <h2 style={{ margin: 0, fontSize: 18 }}>{detail.title}</h2>
                     {detail.summary && (
@@ -533,10 +579,10 @@ export function PlaybooksView({ namespaceSlug, onJumpToReview, onBanner }: Props
                   <div style={{ display: "flex", gap: 6, flexShrink: 0 }}>
                     <button className="btn" disabled={busy} onClick={() => void handleTogglePin(detail)}>
                       {detail.human_pinned ? <Unlock size={13} /> : <Lock size={13} />}
-                      {detail.human_pinned ? "解除锁定" : "人工锁定"}
+                      {detail.human_pinned ? tr("解除锁定", "Unpin") : tr("人工锁定", "Pin")}
                     </button>
                     <button className="btn btn-primary" disabled={busy} onClick={() => startEdit(detail)}>
-                      编辑内容
+                      {tr("编辑内容", "Edit")}
                     </button>
                   </div>
                 </div>
@@ -557,17 +603,18 @@ export function PlaybooksView({ namespaceSlug, onJumpToReview, onBanner }: Props
                     }}
                   >
                     <span style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                      <AlertTriangle size={14} /> {detail.stale_reason || "关联的底层资产或本体已变化，请复核"}
+                      <AlertTriangle size={14} />{" "}
+                      {detail.stale_reason || tr("关联的底层资产或本体已变化，请复核", "Bound source or ontology element drifted — review required")}
                     </span>
                     <button className="btn" disabled={busy} onClick={() => void handleClearStale(detail)}>
-                      标记已复核
+                      {tr("标记已复核", "Mark Reviewed")}
                     </button>
                   </div>
                 )}
 
                 {detail.when_to_use && (
                   <div style={{ padding: "10px 12px", borderRadius: 8, background: "var(--bg-muted)", fontSize: 12.5 }}>
-                    <strong>适用场景：</strong>
+                    <strong>{tr("适用场景：", "When to use: ")}</strong>
                     {detail.when_to_use}
                     {detail.triggers.length > 0 && (
                       <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 6 }}>
@@ -584,12 +631,12 @@ export function PlaybooksView({ namespaceSlug, onJumpToReview, onBanner }: Props
                 {detail.bindings.length > 0 && (
                   <div>
                     <div style={{ fontSize: 12, fontWeight: 600, color: "var(--ink-muted)", marginBottom: 6 }}>
-                      关联本体资产（{detail.bindings.length}）
+                      {tr(`关联本体资产（${detail.bindings.length}）`, `Bound Ontology Elements (${detail.bindings.length})`)}
                     </div>
                     <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
                       {detail.bindings.map((b, i) => (
                         <span key={i} className="tag mono" style={{ fontSize: 11.5 }}>
-                          {TARGET_KIND_LABEL[b.target_kind] || b.target_kind} · {b.target_name}
+                          {targetKindText(b.target_kind)} · {b.target_name}
                         </span>
                       ))}
                     </div>
@@ -598,7 +645,7 @@ export function PlaybooksView({ namespaceSlug, onJumpToReview, onBanner }: Props
 
                 <div>
                   <div style={{ fontSize: 12, fontWeight: 600, color: "var(--ink-muted)", marginBottom: 6 }}>
-                    完整正文（人机共读，消费侧绝不切块截断）
+                    {tr("完整正文（人机共读，消费侧绝不切块截断）", "Full Document (Human & Agent readable — never truncated on consumption)")}
                   </div>
                   <pre
                     className="code-block"
@@ -617,7 +664,7 @@ export function PlaybooksView({ namespaceSlug, onJumpToReview, onBanner }: Props
 
                 {detail.source_anchors.length > 0 && (
                   <div style={{ fontSize: 11.5, color: "var(--ink-muted)" }}>
-                    证据锚点：
+                    {tr("证据锚点：", "Evidence anchors:")}
                     {detail.source_anchors.map((a, i) => (
                       <span key={i} className="mono" style={{ marginLeft: 8 }}>
                         {a}
@@ -635,7 +682,7 @@ export function PlaybooksView({ namespaceSlug, onJumpToReview, onBanner }: Props
                     borderTop: "1px solid var(--border-subtle)",
                   }}
                 >
-                  CLI 读取：
+                  {tr("CLI 读取：", "CLI: ")}
                   {detail.kind === "playbook"
                     ? `ontopulse playbook show ${detail.slug}`
                     : detail.bindings[0]
@@ -645,7 +692,7 @@ export function PlaybooksView({ namespaceSlug, onJumpToReview, onBanner }: Props
               </div>
             ) : (
               <div style={{ padding: 36, textAlign: "center", color: "var(--ink-muted)", fontSize: 13 }}>
-                从左侧选择一份场景手册或概念 Wiki 查看完整内容，或点击右上角新建。
+                {tr("从左侧选择一份场景手册或概念 Wiki 查看完整内容，或点击右上角新建。", "Select a Playbook or Concept Wiki on the left, or click New in the top right.")}
               </div>
             )}
           </div>

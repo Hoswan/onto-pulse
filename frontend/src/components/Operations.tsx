@@ -1,5 +1,6 @@
 import { useState, useEffect } from "react";
 import { api, workspace } from "../api";
+import { useI18n } from "../i18n";
 import { approve } from "./dialog";
 import { ResultTable } from "./ResultTable";
 
@@ -24,13 +25,14 @@ function useSave(after: () => Promise<void>) {
 }
 
 export function ReleaseChecks({ ns, refresh }: { ns: string; refresh: () => Promise<void> }) {
+  const { tr } = useI18n();
   const [rule, setRule] = useState("nonnegative");
   const { busy, run, message } = useSave(refresh);
   return (
     <div className="operations rule-panel">
       {message && <p role="status">{message}</p>}
       <details>
-        <summary>新增发布检查</summary>
+        <summary>{tr("新增发布检查", "Add Release Check")}</summary>
         <form
           onSubmit={(e) => {
             e.preventDefault();
@@ -56,64 +58,64 @@ export function ReleaseChecks({ ns, refresh }: { ns: string; refresh: () => Prom
                   },
                 ],
               });
-              return "下次试算将执行这项检查。";
+              return tr("下次试算将执行这项检查。", "This check will run on the next trial simulation.");
             });
           }}
         >
           <label>
-            检查名称
+            {tr("检查名称", "Check Name")}
             <input name="name" required />
           </label>
           <label>
-            业务问题
+            {tr("业务问题", "Business Question")}
             <input name="question" required />
           </label>
           <label>
-            规则
+            {tr("规则", "Rule")}
             <select name="type" value={rule} onChange={(e) => setRule(e.target.value)}>
-              <option value="nonnegative">数值非负</option>
-              <option value="unique">编号唯一</option>
-              <option value="lte">不超过另一字段</option>
-              <option value="value_equals">历史月份对账</option>
-              <option value="reconcile">对比独立来源指标</option>
+              <option value="nonnegative">{tr("数值非负", "Non-negative value")}</option>
+              <option value="unique">{tr("编号唯一", "Unique IDs")}</option>
+              <option value="lte">{tr("不超过另一字段", "Less than or equal to another field")}</option>
+              <option value="value_equals">{tr("历史月份对账", "Historical month reconciliation")}</option>
+              <option value="reconcile">{tr("对比独立来源指标", "Reconcile against external metric")}</option>
             </select>
           </label>
           <label>
-            结果字段
+            {tr("结果字段", "Result Field")}
             <input name="field" required />
           </label>
           {["lte", "reconcile"].includes(rule) && (
             <label>
-              对比字段
+              {tr("对比字段", "Comparison Field")}
               <input name="other" required />
             </label>
           )}
           {rule === "reconcile" && (
             <label>
-              独立对账指标
+              {tr("独立对账指标", "External Reconciliation Metric")}
               <input name="reference" required />
             </label>
           )}
           {rule === "value_equals" && (
             <>
               <label>
-                固定月份
+                {tr("固定月份", "Fixed Month")}
                 <input name="month" type="month" required />
               </label>
               <label>
-                历史期望值
+                {tr("历史期望值", "Historical Expected Value")}
                 <input name="expected" type="number" step="any" required />
               </label>
             </>
           )}
           {["value_equals", "reconcile"].includes(rule) && (
             <label>
-              允许误差
+              {tr("允许误差", "Allowed Tolerance")}
               <input name="tolerance" type="number" min="0" step="any" defaultValue={0} />
             </label>
           )}
           <button className="btn" disabled={busy}>
-            保存检查
+            {tr("保存检查", "Save Check")}
           </button>
         </form>
       </details>
@@ -122,6 +124,7 @@ export function ReleaseChecks({ ns, refresh }: { ns: string; refresh: () => Prom
 }
 
 export function PlatformAccess({ ns }: { ns: string }) {
+  const { tr } = useI18n();
   const [grants, setGrants] = useState<Row[]>([]);
   const [key, setKey] = useState(""),
     [role, setRole] = useState("consumer");
@@ -133,10 +136,10 @@ export function PlatformAccess({ ns }: { ns: string }) {
   return (
     <main className="desk">
       <div className="desk-inner operations action-page">
-        <h1>用户与权限</h1>
+        <h1>{tr("用户与权限", "Users & Permissions")}</h1>
         {message && <p role="status">{message}</p>}
         <details>
-          <summary>分配工作空间权限</summary>
+          <summary>{tr("分配工作空间权限", "Assign Workspace Access")}</summary>
           <form
             onSubmit={(e) => {
               e.preventDefault();
@@ -151,7 +154,12 @@ export function PlatformAccess({ ns }: { ns: string }) {
                     .map((s) => s.trim())
                     .filter(Boolean);
                 if ((table || field || values.length) && !(table && field && values.length))
-                  throw Error("请同时填写表名、行权限字段和允许值。");
+                  throw Error(
+                    tr(
+                      "请同时填写表名、行权限字段和允许值。",
+                      "Please specify table name, row-level filter field, and allowed values together.",
+                    ),
+                  );
                 const res = await api.createGrant(ns, {
                   name: String(d.name),
                   role: String(d.role),
@@ -163,42 +171,51 @@ export function PlatformAccess({ ns }: { ns: string }) {
                   mcp_actions: Boolean(d.actions),
                 });
                 setKey(String(res.api_key));
-                return "请妥善保存密钥。离开页面后不再显示。";
+                return tr(
+                  "请妥善保存密钥。离开页面后不再显示。",
+                  "Save this key securely. It will not be shown again after leaving this page.",
+                );
               });
             }}
           >
             <label>
-              用户或岗位
+              {tr("用户或岗位", "User or Role Name")}
               <input name="name" required />
             </label>
             <label>
-              权限
+              {tr("权限", "Role")}
               <select name="role" value={role} onChange={(e) => setRole(e.target.value)}>
-                <option value="consumer">业务查询</option>
-                <option value="steward">业务审批</option>
-                <option value="data_engineer">数据建模</option>
+                <option value="consumer">{tr("业务查询", "Business Consumer")}</option>
+                <option value="steward">{tr("业务审批", "Business Steward")}</option>
+                <option value="data_engineer">{tr("数据建模", "Data Engineer")}</option>
               </select>
             </label>
-            <label>允许通过 MCP 处理业务动作（仍受岗位限制）<input name="actions" type="checkbox"/></label>
+            <label>
+              {tr(
+                "允许通过 MCP 处理业务动作（仍受岗位限制）",
+                "Allow business actions via MCP (still subject to role limits)",
+              )}
+              <input name="actions" type="checkbox" />
+            </label>
             {role === "consumer" && (
               <>
                 {" "}
                 <label>
-                  限定数据表或远端对象
+                  {tr("限定数据表或远端对象", "Restrict to Table or Remote Object")}
                   <input name="table" />
                 </label>
                 <label>
-                  行权限字段
+                  {tr("行权限字段", "Row-Level Filter Field")}
                   <input name="field" />
                 </label>
                 <label>
-                  允许值，用英文逗号隔开
+                  {tr("允许值，用英文逗号隔开", "Allowed Values (comma-separated)")}
                   <input name="values" />
                 </label>
               </>
             )}
             <button className="btn" disabled={busy}>
-              创建凭据
+              {tr("创建凭据", "Create Credential")}
             </button>
           </form>
           {key && <code>{key}</code>}
@@ -211,10 +228,10 @@ export function PlatformAccess({ ns }: { ns: string }) {
                 {
                   (
                     {
-                      consumer: "业务查询",
-                      steward: "业务审批",
-                      data_engineer: "数据建模",
-                      runtime: "运行端",
+                      consumer: tr("业务查询", "Business Consumer"),
+                      steward: tr("业务审批", "Business Steward"),
+                      data_engineer: tr("数据建模", "Data Engineer"),
+                      runtime: tr("运行端", "Agent Runtime"),
                     } as Record<string, string>
                   )[String(g.role)]
                 }{" "}
@@ -225,15 +242,22 @@ export function PlatformAccess({ ns }: { ns: string }) {
               className="btn"
               disabled={busy}
               onClick={async () => {
-                if (await approve("撤销“" + String(g.name) + "”的凭据？相关登录会话和动作授权将失效。"))
+                if (
+                  await approve(
+                    tr(
+                      "撤销“" + String(g.name) + "”的凭据？相关登录会话和动作授权将失效。",
+                      `Revoke credential "${String(g.name)}"? Active sessions and action authorizations will be invalidated.`,
+                    ),
+                  )
+                )
                   void run(async () => {
                     await api.deleteGrant(ns, String(g.id));
                     setKey("");
-                    return "凭据已撤销。";
+                    return tr("凭据已撤销。", "Credential revoked.");
                   });
               }}
             >
-              撤销凭据
+              {tr("撤销凭据", "Revoke Credential")}
             </button>
           </section>
         ))}
@@ -243,6 +267,7 @@ export function PlatformAccess({ ns }: { ns: string }) {
 }
 
 export function Alerts({ ns }: { ns: string }) {
+  const { tr } = useI18n();
   const [alerts, setAlerts] = useState<Row[]>([]),
     [error, setError] = useState("");
   useEffect(() => {
@@ -253,13 +278,13 @@ export function Alerts({ ns }: { ns: string }) {
   return (
     <main className="desk">
       <div className="desk-inner action-page">
-        <h1>告警通知</h1>
+        <h1>{tr("告警通知", "Alerts")}</h1>
         {error ? (
           <p role="alert">{error}</p>
         ) : alerts.length ? (
           <ResultTable rows={alerts} />
         ) : (
-          <p>暂无来源告警。</p>
+          <p>{tr("暂无来源告警。", "No source alerts.")}</p>
         )}
       </div>
     </main>

@@ -6,6 +6,7 @@ import { ArrowRight, Check, History, Search, ShieldCheck } from "lucide-react";
 import { ResultTable } from "./ResultTable";
 import { askText, approve } from "./dialog";
 import { workspace, api, type Trial } from "../api";
+import { type Lang, useI18n } from "../i18n";
 import type {
   AgentTaskInfo,
   AgentRuntimeInfo,
@@ -69,21 +70,23 @@ type Answer = {
     started_at?: string;
   }[];
 };
-const stepTitles: Record<string, string> = {
-  left_join: "拼接关联字段",
-  group_by: "多维分组",
-  period_change: "计算期间变化",
-  ratio: "计算比率",
-  group_sum: "分组累计并核对门槛",
-  semi_join: "保留匹配记录",
-  anti_join: "排除匹配记录",
-  summarize: "按编号汇总",
+const STEP_TITLES: Record<string, [string, string]> = {
+  left_join: ["拼接关联字段", "Join Related Fields"],
+  group_by: ["多维分组", "Group By Dimensions"],
+  period_change: ["计算期间变化", "Period-over-Period Change"],
+  ratio: ["计算比率", "Compute Ratio"],
+  group_sum: ["分组累计并核对门槛", "Group Sum & Threshold Check"],
+  semi_join: ["保留匹配记录", "Keep Matching Records"],
+  anti_join: ["排除匹配记录", "Exclude Matching Records"],
+  summarize: ["按编号汇总", "Summarize by ID"],
 };
 const plain = (value: unknown) => String(value ?? "").replace(/[*`]/g, "");
-const value = (number: number | null | undefined) =>
-  number == null ? "—" : Number(number).toLocaleString("zh-CN", { maximumFractionDigits: 20 });
+const value = (number: number | null | undefined, lang: Lang) =>
+  number == null
+    ? "—"
+    : Number(number).toLocaleString(lang === "en" ? "en-US" : "zh-CN", { maximumFractionDigits: 20 });
 
-function evidenceFor(answer: Answer, row: Record<string, unknown>) {
+function evidenceFor(answer: Answer, row: Record<string, unknown>, tr: (zh: string, en: string) => string) {
   const steps = answer.steps_executed || [];
   const stepMap = new Map(steps.map((step) => [step.step, step]));
   const source = (id: string): string => {
@@ -98,9 +101,9 @@ function evidenceFor(answer: Answer, row: Record<string, unknown>) {
         c.source +
         " · " +
         c.measure +
-        " 累计 " +
+        tr(" 累计 ", " total ") +
         c.total +
-        (c.minimum != null ? "，最低要求 " + c.minimum : ""),
+        (c.minimum != null ? tr("，最低要求 ", ", min required ") + c.minimum : ""),
     );
   let node = steps.at(-1);
   while (node) {
@@ -112,17 +115,25 @@ function evidenceFor(answer: Answer, row: Record<string, unknown>) {
     ) {
       const via = stepMap.get(node.right);
       const action =
-        node.kind === "anti_join" ? "未命中排除项" : node.kind === "left_join" ? "左连接" : "匹配";
+        node.kind === "anti_join"
+          ? tr("未命中排除项", "Not in exclusion set")
+          : node.kind === "left_join"
+            ? tr("左连接", "Left join")
+            : tr("匹配", "Matched");
       refs.push(
-        `${action} · ${source(node.right)}.${node.right_key} = ${row[node.key]}${via?.kind === "group_sum" ? "（汇总后）" : ""}`,
+        `${action} · ${source(node.right)}.${node.right_key} = ${row[node.key]}${via?.kind === "group_sum" ? tr("（汇总后）", " (aggregated)") : ""}`,
       );
     }
-    if (node.class_name) refs.push("来源对象 · " + node.class_name);
+    if (node.class_name) refs.push(tr("来源对象 · ", "Source object · ") + node.class_name);
     node = !node.class_name && node.input ? stepMap.get(node.input) : undefined;
   }
   return refs.reverse();
 }
-function alternatives(i: ChangesetDetail["items"][number], detail?: ChangesetDetail) {
+function alternatives(
+  i: ChangesetDetail["items"][number],
+  tr: (zh: string, en: string) => string,
+  detail?: ChangesetDetail,
+) {
   const refs = (i.payload_json.involved_refs || []) as {
     ref?: string;
     kind?: string;
@@ -133,8 +144,8 @@ function alternatives(i: ChangesetDetail["items"][number], detail?: ChangesetDet
   const doc = refs.find((ref) => ref.kind === "doc_table");
   if (code && doc)
     return [
-      ["policy", "按文档 · " + doc.value],
-      ["model", "按代码 · " + code.value],
+      ["policy", tr("按文档 · ", "Use doc · ") + doc.value],
+      ["model", tr("按代码 · ", "Use code · ") + code.value],
     ];
   if (
     detail?.items.some(
@@ -145,10 +156,10 @@ function alternatives(i: ChangesetDetail["items"][number], detail?: ChangesetDet
     )
   )
     return [
-      ["policy", "按文档口径试算"],
-      ["model", "按原始报表试算"],
+      ["policy", tr("按文档口径试算", "Simulate with Doc Spec")],
+      ["model", tr("按原始报表试算", "Simulate with Raw Report")],
     ];
-  return [["", "认可建议口径"]];
+  return [["", tr("认可建议口径", "Accept Recommended Spec")]];
 }
 const amount = (v: unknown) => {
   const [integer, ...fraction] = String(v ?? "—").split(".");
@@ -174,6 +185,9 @@ export function DecisionDesk({
   settings,
   inbox,
 }: Props) {
+  const { tr, lang } = useI18n();
+  const locale = lang === "en" ? "en-US" : "zh-CN";
+  const formatUnit = (u?: string) => (u === "CNY" ? tr("元", "CNY") : u || "");
   const reader = role === "consumer";
   const canApprove = role === "admin" || role === "steward";
   const builder = role === "admin" || role === "data_engineer";
@@ -230,7 +244,7 @@ export function DecisionDesk({
     try {
       await fn();
     } catch (e) {
-      setError(e instanceof Error ? e.message : "操作未完成，请重试");
+      setError(e instanceof Error ? e.message : tr("操作未完成，请重试", "Action did not complete. Please retry."));
     } finally {
       setWorking(false);
     }
@@ -262,7 +276,7 @@ export function DecisionDesk({
                 String(metric.name),
                 {
                   title: title || String(metric.name),
-                  unit: metric.unit === "CNY" ? "元" : plain(metric.unit),
+                  unit: plain(metric.unit),
                 },
               ];
             }),
@@ -350,8 +364,14 @@ export function DecisionDesk({
     if (!agent) {
       setError(
         role === "admin"
-          ? "当前没有可用的本地助手。请在平台设置中查看启动步骤。"
-          : "当前没有可用的本地助手。请联系管理员启动已授权的运行端。",
+          ? tr(
+              "当前没有可用的本地助手。请在平台设置中查看启动步骤。",
+              "No local assistant is currently available. Check Platform Settings for startup instructions.",
+            )
+          : tr(
+              "当前没有可用的本地助手。请联系管理员启动已授权的运行端。",
+              "No local assistant is currently available. Contact your administrator to start an authorized runtime.",
+            ),
       );
       return;
     }
@@ -362,7 +382,7 @@ export function DecisionDesk({
       await api.createAgentTask(ns, {
         runtime_id: agent.id,
         task_type: diagnose ? "eval_diagnose" : "mine_ontology",
-        title: diagnose ? "诊断候选版本" : question.trim().slice(0, 100),
+        title: diagnose ? tr("诊断候选版本", "Diagnose Candidate Changeset") : question.trim().slice(0, 100),
         prompt: `目标 ontology_slug 为 ${domain}。${prompt}`,
       }),
     );
@@ -374,7 +394,7 @@ export function DecisionDesk({
         const result = await api.createAgentTask(ns, {
           runtime_id: runtimeId,
           task_type: "mine_ontology",
-          title: goal.slice(0, 100) || "本体挖掘",
+          title: goal.slice(0, 100) || tr("本体挖掘", "Ontology Mining"),
           prompt: `目标 ontology_slug 为 ${domain}。仅分析所选来源 ${JSON.stringify(names)}。根据证据提出对象、关系和业务规则，标明分歧。
 ${goal}`,
           context: { ontology_slug: domain, source_ids: sourceIds },
@@ -385,7 +405,12 @@ ${goal}`,
       const cs = await api.runMining(ns, domain, live?.name || candidate?.name, sourceIds);
       setSelected(cs.id);
       await refresh();
-      setNotice("已生成候选方案，请核对以下变更并试算。");
+      setNotice(
+        tr(
+          "已生成候选方案，请核对以下变更并试算。",
+          "Candidate changeset generated. Review the items below and run a trial simulation.",
+        ),
+      );
     });
   }
   const decisions =
@@ -399,32 +424,46 @@ ${goal}`,
     !answer.incomplete &&
     !answer.has_more &&
     ["tier1_governed_metric", "tier2_recipe"].includes(answer.tier);
+  const flowSteps = [
+    tr("接入数据", "Connect Data"),
+    tr("扫描结构", "Scan Schema"),
+    tr("本体挖掘", "Mine Ontology"),
+    tr("核对分歧", "Resolve Conflicts"),
+    tr("试算发布", "Simulate & Publish"),
+  ];
   return (
     <main className="desk" key={mining ? "mine" : "desk"}>
       <div className="desk-inner">
-        {mining && <h1>本体挖掘</h1>}
+        {mining && <h1>{tr("本体挖掘", "Ontology Mining")}</h1>}
         <div className="desk-line">
           {reader ? (
-            <span className="desk-kicker">按当前账号的授权范围查询</span>
+            <span className="desk-kicker">
+              {tr("按当前账号的授权范围查询", "Querying within your account's authorized scope")}
+            </span>
           ) : (
             <span className="desk-kicker">
               <span className={ready === sources.length && ready ? "dot-on" : "dot-off"} />
-              {sources.length ? `${ready} / ${sources.length} 个来源已就绪` : "尚未接入数据"}
+              {sources.length
+                ? tr(`${ready} / ${sources.length} 个来源已就绪`, `${ready} / ${sources.length} sources ready`)
+                : tr("尚未接入数据", "No sources connected")}
             </span>
           )}
           {builder && sources.length > 0 && (
             <span className="runtime-state" title={online?.display_name}>
               {online
-                ? `${online.display_name || online.provider} 在线`
+                ? tr(
+                    `${online.display_name || online.provider} 在线`,
+                    `${online.display_name || online.provider} online`,
+                  )
                 : agents.some((a) => a.status === "busy")
-                  ? "助手正在处理任务"
-                  : "本地助手离线"}
+                  ? tr("助手正在处理任务", "Assistant busy")
+                  : tr("本地助手离线", "Local assistant offline")}
             </span>
           )}
           {domains.length > 1 && (
             <select
               disabled={blocked}
-              aria-label="业务域"
+              aria-label={tr("业务域", "Business domain")}
               value={domain}
               onChange={(e) => {
                 setAnswer(undefined);
@@ -442,32 +481,50 @@ ${goal}`,
           )}
           {builder && sources.length > 0 && (
             <button className="btn btn-ghost" onClick={add} disabled={blocked}>
-              接入数据
+              {tr("接入数据", "Add Source")}
             </button>
           )}
         </div>
         {!reader && !live && (mining || !sources.length) && (
-          <ol className="desk-flow" aria-label="首次接入进度">
-            {["接入数据", "扫描结构", "本体挖掘", "核对分歧", "试算发布"].map((name, i) => {
+          <ol className="desk-flow" aria-label={tr("首次接入进度", "Onboarding progress")}>
+            {flowSteps.map((name, i) => {
               const current = !sources.length ? 0 : !ready ? 1 : !change ? 2 : decisions.length ? 3 : 4;
               return (
-                <li key={name} aria-current={i === current ? "step" : undefined}>
+                <li key={i} aria-current={i === current ? "step" : undefined}>
                   {i < current ? <Check size={14} /> : i + 1} {name}
                 </li>
               );
             })}
           </ol>
         )}
-        {!mining && <h1>{sources.length || reader ? "业务查询" : "接入第一个数据源"}</h1>}
+        {!mining && (
+          <h1>
+            {sources.length || reader
+              ? tr("业务查询", "Business Query")
+              : tr("接入第一个数据源", "Connect Your First Data Source")}
+          </h1>
+        )}
         {!sources.length && !reader ? (
           <section className="desk-start">
-            <p>{builder ? "接入数据源后，系统会扫描结构、挖掘本体，并把有分歧的地方交给你确认。" : "请联系数据工程师接入数据并生成候选方案。"}</p>
-            {builder && <button className="btn btn-secondary" onClick={add} disabled={blocked}>
-              {ns ? "接入数据源" : "创建工作空间"}
-            </button>}
+            <p>
+              {builder
+                ? tr(
+                    "接入数据源后，系统会扫描结构、挖掘本体，并把有分歧的地方交给你确认。",
+                    "Connect a data source to scan its schema, mine the ontology, and surface any cross-source conflicts for confirmation.",
+                  )
+                : tr(
+                    "请联系数据工程师接入数据并生成候选方案。",
+                    "Ask a data engineer to connect data sources and generate a candidate ontology.",
+                  )}
+            </p>
+            {builder && (
+              <button className="btn btn-secondary" onClick={add} disabled={blocked}>
+                {ns ? tr("接入数据源", "Connect Data Source") : tr("创建工作空间", "Create Workspace")}
+              </button>
+            )}
             {role === "admin" && (
               <button disabled={blocked} className="btn btn-primary" onClick={() => void demo()}>
-                用订单示例体验 <ArrowRight size={15} />
+                {tr("用订单示例体验", "Try Order Demo")} <ArrowRight size={15} />
               </button>
             )}
           </section>
@@ -493,7 +550,7 @@ ${goal}`,
             >
               <Search size={19} />
               <input
-                aria-label="业务问题"
+                aria-label={tr("业务问题", "Business question")}
                 disabled={blocked}
                 maxLength={1200}
                 value={question}
@@ -501,18 +558,23 @@ ${goal}`,
                   setAnswer(undefined);
                   setQuestion(e.target.value);
                 }}
-                placeholder="输入业务问题，例如哪些订单需要跟进？"
+                placeholder={tr(
+                  "输入业务问题，例如哪些订单需要跟进？",
+                  "Ask a business question, e.g. Which orders require follow-up?",
+                )}
               />
               <button className="btn btn-primary" disabled={blocked || !question.trim()}>
-                查看结果
+                {tr("查看结果", "Run Query")}
               </button>
             </form>
             {!answer && (
               <div className="desk-choices">
                 {choices.map((q) => (
                   <button key={q} title={q} disabled={blocked} onClick={() => void ask(q)}>
-                    {q.startsWith("查询指标 ") && labels[q.slice(5)]
-                      ? labels[q.slice(5)].title + "是多少？"
+                    {q.startsWith("查询指标 ")
+                      ? labels[q.slice(5)]
+                        ? tr(labels[q.slice(5)].title + "是多少？", `What is ${labels[q.slice(5)].title}?`)
+                        : tr(q, `Query metric ${q.slice(5)}`)
                       : q}
                   </button>
                 ))}
@@ -522,27 +584,27 @@ ${goal}`,
               <section className="desk-answer" aria-live="polite">
                 <div className="desk-kicker">
                   {answer.tier === "clarification"
-                    ? "需要确认范围"
+                    ? tr("需要确认范围", "Scope Clarification Needed")
                     : answer.incomplete || answer.has_more
-                      ? "数据不完整 · 暂停决策"
+                      ? tr("数据不完整 · 暂停决策", "Incomplete Data · Decision Paused")
                       : trusted
-                        ? "按已发布口径计算"
-                        : "仅供探索 · 还没有匹配的确定性口径"}
+                        ? tr("按已发布口径计算", "Computed from Published Spec")
+                        : tr("仅供探索 · 还没有匹配的确定性口径", "Exploratory Only · No Governed Spec Matched")}
                 </div>
                 {trusted ? (
                   <h2 className="answer-amount">
                     {Array.isArray(ids) ? (
                       <>
-                        {amount(answer.data?.[0].amount)} {answer.unit === "CNY" ? "元" : answer.unit}
-                        <small>共 {ids.length} 项</small>
+                        {amount(answer.data?.[0].amount)} {formatUnit(answer.unit)}
+                        <small>{tr(`共 ${ids.length} 项`, `${ids.length} items`)}</small>
                       </>
                     ) : scalar != null ? (
                       <>
-                        {amount(scalar)} {label?.unit || answer.unit}
+                        {amount(scalar)} {formatUnit(label?.unit || answer.unit)}
                         <small>{label?.title || answer.metric_name}</small>
                       </>
                     ) : (
-                      `共 ${answer.data?.length ?? 0} 条记录`
+                      tr(`共 ${answer.data?.length ?? 0} 条记录`, `${answer.data?.length ?? 0} records`)
                     )}
                   </h2>
                 ) : (
@@ -556,7 +618,7 @@ ${goal}`,
                 {answer.scope && (
                   <p>
                     {Object.entries(answer.scope)
-                      .map(([k, v]) => (k === "lot" ? "批次" : k) + " " + v)
+                      .map(([k, v]) => (k === "lot" ? tr("批次", "Lot") : k) + " " + v)
                       .join(" · ")}
                   </p>
                 )}
@@ -573,14 +635,14 @@ ${goal}`,
                         (answer.unit || "") +
                         " · " +
                         String(answer.data?.[0].count) +
-                        " 项"
+                        tr(" 项", " items")
                       }
                       inbox={inbox}
                     />
                   ))}
                 {trusted && scalar == null && !!answer.data?.length && (
                   <ResultTable
-                    lineage={(row) => evidenceFor(answer, row)}
+                    lineage={(row) => evidenceFor(answer, row, tr)}
                     rows={
                       answer.details?.length
                         ? answer.details
@@ -593,7 +655,7 @@ ${goal}`,
                 )}
                 {trusted && !!answer.citations?.length && (
                   <details>
-                    <summary>查看依据与数据时间</summary>
+                    <summary>{tr("查看依据与数据时间", "View Evidence & Data Timestamps")}</summary>
                     {answer.citations.map((c, i) => (
                       <p key={i}>
                         {c.ref}　{plain(c.summary)}
@@ -602,8 +664,11 @@ ${goal}`,
                     {answer.watermarks?.map((m, i) => (
                       <p key={i}>
                         {m.source} ·{" "}
-                        {m.as_of ? "业务时间 " + new Date(m.as_of).toLocaleString() : "未提供业务时间"} ·
-                        读取于 {new Date(m.read_at).toLocaleString()}
+                        {m.as_of
+                          ? tr("业务时间 ", "As of ") + new Date(m.as_of).toLocaleString(locale)
+                          : tr("未提供业务时间", "No business timestamp")}{" "}
+                        · {tr("读取于 ", "Read at ")}
+                        {new Date(m.read_at).toLocaleString(locale)}
                       </p>
                     ))}
                   </details>
@@ -612,7 +677,9 @@ ${goal}`,
                   className="btn btn-ghost"
                   onClick={() =>
                     void act(async () => {
-                      const note = await askText("哪一项结果需要复核？");
+                      const note = await askText(
+                        tr("哪一项结果需要复核？", "Which part of this result needs review?"),
+                      );
                       if (note) {
                         await workspace(ns, "traces", {
                           question: answered,
@@ -620,29 +687,39 @@ ${goal}`,
                           feedback_signal: "correction",
                           correction_note: note,
                         });
-                        setNotice("反馈已提交。");
+                        setNotice(tr("反馈已提交。", "Feedback submitted."));
                       }
                     })
                   }
                 >
-                  反馈问题
+                  {tr("反馈问题", "Report Issue")}
                 </button>
                 {!!answer.steps_executed?.length && (
                   <details>
                     <summary>
-                      核对计算过程 · {answer.steps_executed.length} 步
+                      {tr(
+                        `核对计算过程 · ${answer.steps_executed.length} 步`,
+                        `Verify Computation · ${answer.steps_executed.length} steps`,
+                      )}
                       {answer.ontology_version ? " · v" + answer.ontology_version : ""}
                     </summary>
                     {answer.steps_executed.map((s) => (
                       <div key={s.step} className="desk-line">
-                        <span>{s.class_name || stepTitles[s.kind || ""] || s.step}</span>
+                        <span>
+                          {s.class_name ||
+                            (STEP_TITLES[s.kind || ""]
+                              ? tr(STEP_TITLES[s.kind || ""][0], STEP_TITLES[s.kind || ""][1])
+                              : s.step)}
+                        </span>
                         {s.started_at && (
                           <time dateTime={s.started_at}>
-                            {s.kind === "object_query" ? "读取于" : "计算于"}{" "}
-                            {new Date(s.started_at).toLocaleString("zh-CN")}
+                            {s.kind === "object_query"
+                              ? tr("读取于", "Read at")
+                              : tr("计算于", "Computed at")}{" "}
+                            {new Date(s.started_at).toLocaleString(locale)}
                           </time>
                         )}
-                        <span>{s.row_count} 条</span>
+                        <span>{tr(`${s.row_count} 条`, `${s.row_count} rows`)}</span>
                       </div>
                     ))}
                   </details>
@@ -655,7 +732,10 @@ ${goal}`,
                       void act(async () => {
                         if (
                           !(await approve(
-                            "只适用于结果固定的测试数据。确认将本次数值和编号作为以后每次发布的验收标准？源数据变化也会触发拦截。",
+                            tr(
+                              "只适用于结果固定的测试数据。确认将本次数值和编号作为以后每次发布的验收标准？源数据变化也会触发拦截。",
+                              "Only suitable for static test datasets. Save these exact values and IDs as a release acceptance gate? Any upstream data change will also trigger a block.",
+                            ),
                           ))
                         )
                           return;
@@ -664,17 +744,22 @@ ${goal}`,
                           ...(Array.isArray(ids) ? [{ type: "ids_equal", field: "ids", value: ids }] : []),
                         ];
                         await api.createEvalScenario(ns, {
-                          name: "验收 · " + answered.slice(0, 60),
+                          name: tr("验收 · ", "Acceptance · ") + answered.slice(0, 60),
                           question: answered,
                           scope: { domain: live?.slug },
                           assertions,
                         });
                         setTrial(undefined);
-                        setNotice("已加入发布检查。请在数据变化时复核基准。");
+                        setNotice(
+                          tr(
+                            "已加入发布检查。请在数据变化时复核基准。",
+                            "Added to release checks. Re-verify baselines if source data changes.",
+                          ),
+                        );
                       })
                     }
                   >
-                    保存为固定样本检查
+                    {tr("保存为固定样本检查", "Save as Fixed Sample Check")}
                   </button>
                 )}
               </section>
@@ -687,11 +772,11 @@ ${goal}`,
                   className="btn btn-ghost"
                   onClick={() => void act(() => delegate(false))}
                 >
-                  请本地助手建立计算方案
+                  {tr("请本地助手建立计算方案", "Ask Local Assistant to Build Recipe")}
                 </button>
                 {!live && (
                   <button disabled={blocked} className="btn btn-ghost" onClick={openMining}>
-                    前往本体挖掘 <ArrowRight size={14} />
+                    {tr("前往本体挖掘", "Go to Ontology Mining")} <ArrowRight size={14} />
                   </button>
                 )}
               </div>
@@ -704,24 +789,26 @@ ${goal}`,
             {task.runtime_name} ·{" "}
             {task.error_message ||
               task.result_summary ||
-              (task.status === "cancelled" ? "已取消" : "正在处理，完成后自动更新")}
+              (task.status === "cancelled"
+                ? tr("已取消", "Cancelled")
+                : tr("正在处理，完成后自动更新", "Processing — will update automatically when done"))}
             {["queued", "claimed", "running"].includes(task.status) && (
               <button
                 className="btn btn-ghost"
                 onClick={() => void act(async () => setTask(await api.cancelTask(ns, task.id)))}
               >
-                取消任务
+                {tr("取消任务", "Cancel Task")}
               </button>
             )}
           </p>
         )}
-        {blocked && <p role="status">正在核对数据，请稍候…</p>}
+        {blocked && <p role="status">{tr("正在核对数据，请稍候…", "Verifying data, please wait…")}</p>}
         {error && (
           <div className="desk-warning" role="alert">
             {error}{" "}
-            {role === "admin" && error.includes("平台设置") && (
+            {role === "admin" && (error.includes("平台设置") || error.includes("Platform Settings")) && (
               <button className="btn" onClick={settings}>
-                平台设置
+                {tr("平台设置", "Platform Settings")}
               </button>
             )}
           </div>
@@ -732,7 +819,7 @@ ${goal}`,
             <section>
               <div className="desk-line">
                 <h2>
-                  待确认变更 <small>{pending.length}</small>
+                  {tr("待确认变更", "Pending Changes")} <small>{pending.length}</small>
                 </h2>
                 {id && canApprove && (
                   <button
@@ -740,20 +827,24 @@ ${goal}`,
                     disabled={blocked}
                     onClick={() => void act(() => review(id))}
                   >
-                    查看全部证据
+                    {tr("查看全部证据", "Inspect All Evidence")}
                   </button>
                 )}
               </div>
               {!change ? (
                 <>
-                  <p>当前没有待确认的变更。</p>
-                  {live && openGraph && <button className="btn" onClick={openGraph}>查看本体图谱</button>}
+                  <p>{tr("当前没有待确认的变更。", "No pending changes to confirm.")}</p>
+                  {live && openGraph && (
+                    <button className="btn" onClick={openGraph}>
+                      {tr("查看本体图谱", "View Ontology Graph")}
+                    </button>
+                  )}
                 </>
               ) : (
                 <>
                   {pending.length > 1 ? (
                     <select
-                      aria-label="待确认的方案"
+                      aria-label={tr("待确认的方案", "Pending changeset")}
                       value={id}
                       disabled={blocked}
                       onChange={(e) => {
@@ -765,7 +856,7 @@ ${goal}`,
                         <option key={c.id} value={c.id}>
                           {c.title}
                           {pending.some((other) => other.id !== c.id && other.title === c.title)
-                            ? " · " + new Date(c.created_at).toLocaleString("zh-CN")
+                            ? " · " + new Date(c.created_at).toLocaleString(locale)
                             : ""}
                         </option>
                       ))}
@@ -774,7 +865,11 @@ ${goal}`,
                     <h3>{change.title}</h3>
                   )}
                   <p>
-                    {plain(change.summary_json.summary) || "先试算变更对业务结果的影响，线上数据保持原样。"}
+                    {plain(change.summary_json.summary) ||
+                      tr(
+                        "先试算变更对业务结果的影响，线上数据保持原样。",
+                        "Simulate impact on business results before publishing; production data stays untouched.",
+                      )}
                   </p>
                   {detail?.items
                     .filter((i) => i.entity_kind === "action")
@@ -782,7 +877,15 @@ ${goal}`,
                       <ActionReview key={i.id} payload={i.payload_json} sources={sources} />
                     ))}
                   {decisions.length > 0 && (
-                    <p>有 {decisions.length} 项需要核对。{canApprove ? "选择口径后将自动试算。" : "请业务审批人确认口径并发布。"}</p>
+                    <p>
+                      {tr(`有 ${decisions.length} 项需要核对。`, `${decisions.length} items require review. `)}
+                      {canApprove
+                        ? tr("选择口径后将自动试算。", "Selecting a spec will trigger a trial simulation.")
+                        : tr(
+                            "请业务审批人确认口径并发布。",
+                            "A business steward must confirm the definitions and publish.",
+                          )}
+                    </p>
                   )}
                   {decisions.map((i) => (
                     <div className="desk-decision" key={i.id}>
@@ -792,7 +895,7 @@ ${goal}`,
                         <p key={k}>{plain(e.summary)}</p>
                       ))}
                       {canApprove &&
-                        alternatives(i, detail).map(([choice, title]) => (
+                        alternatives(i, tr, detail).map(([choice, title]) => (
                           <button
                             className="btn"
                             key={title}
@@ -823,22 +926,23 @@ ${goal}`,
                         disabled={blocked}
                         onClick={() => void act(() => review(id))}
                       >
-                        需要调整
+                        {tr("需要调整", "Needs Adjustment")}
                       </button>
                     </div>
                   ))}
                   {trial && (
                     <div className="desk-trial">
-                      <strong>线上值与试算值</strong>
+                      <strong>{tr("线上值与试算值", "Live vs. Simulated Values")}</strong>
                       {Object.entries(trial.after).map(([key, metric]) => (
                         <div key={key} className="desk-line">
                           <span>{metric.label || labels[key]?.title || key}</span>
                           <strong>
-                            {value(trial.before[key]?.value)} → {value(metric.value)}{" "}
-                            {metric.unit === "CNY" ? "元" : metric.unit}
+                            {value(trial.before[key]?.value, lang)} → {value(metric.value, lang)}{" "}
+                            {formatUnit(metric.unit)}
                           </strong>
                           {metric.field &&
-                            canApprove && typeof metric.value === "number" &&
+                            canApprove &&
+                            typeof metric.value === "number" &&
                             !trial.business.some((b) => b.question === "查询指标 " + key) && (
                               <button
                                 className="btn btn-ghost"
@@ -847,20 +951,30 @@ ${goal}`,
                                   void act(async () => {
                                     const label = metric.label || key;
                                     const input = await askText(
-                                      `请从独立对账单中输入「${label}」的预期值（${metric.unit || "数值"}）。仅适用于固定样本，后续结果变化会阻止发布。`,
+                                      tr(
+                                        `请从独立对账单中输入「${label}」的预期值（${metric.unit || "数值"}）。仅适用于固定样本，后续结果变化会阻止发布。`,
+                                        `Enter the expected value for "${label}" (${metric.unit || "number"}) from an independent reconciliation report. Only for static datasets; future drift will block publishing.`,
+                                      ),
                                     );
                                     if (input === null) return;
                                     const raw = input.trim();
                                     if (!/^[+-]?(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d+)?$/.test(raw))
-                                      throw new Error("请填写对账单上的数字");
+                                      throw new Error(
+                                        tr(
+                                          "请填写对账单上的数字",
+                                          "Please enter a valid number from the reconciliation report.",
+                                        ),
+                                      );
                                     const expected = Number(raw.replaceAll(",", ""));
                                     if (
                                       !Number.isFinite(expected) ||
                                       Math.abs(expected) > Number.MAX_SAFE_INTEGER
                                     )
-                                      throw new Error("数值超出可核对范围");
+                                      throw new Error(
+                                        tr("数值超出可核对范围", "Value exceeds verifiable numeric range."),
+                                      );
                                     await api.createEvalScenario(ns, {
-                                      name: "固定样本 · " + key,
+                                      name: tr("固定样本 · ", "Fixed sample · ") + key,
                                       question: "查询指标 " + key,
                                       expected_tier: "tier1_governed_metric",
                                       assertions: [
@@ -870,42 +984,66 @@ ${goal}`,
                                     setTrial(undefined);
                                     setTrial(await api.preview(ns, id));
                                     setNotice(
-                                      "已加入对账检查并重新试算。可在“本体评测 → 评测场景”中管理固定样本。",
+                                      tr(
+                                        "已加入对账检查并重新试算。可在“本体评测 → 评测场景”中管理固定样本。",
+                                        'Added reconciliation check and re-ran simulation. Manage fixed samples under "Evaluation → Scenarios".',
+                                      ),
                                     );
                                   })
                                 }
                               >
-                                添加对账值
+                                {tr("添加对账值", "Add Reconciliation Value")}
                               </button>
                             )}
                         </div>
                       ))}
                       {trial.samples?.map((s) => (
-                        <p key={s.name}>试算结果 · {s.answer}</p>
+                        <p key={s.name}>
+                          {tr("试算结果 · ", "Simulation Result · ")}
+                          {s.answer}
+                        </p>
                       ))}
                       {trial.business?.map((b) => (
                         <p key={b.question}>
-                          {b.passed ? "通过" : "未通过"} · {plain(b.question)}
+                          {b.passed ? tr("通过", "Passed") : tr("未通过", "Failed")} · {plain(b.question)}
                           <br />
                           {plain(b.answer)}
                         </p>
                       ))}
                       <p>
-                        {trial.checks ? `${trial.passed} / ${trial.checks} 项检查通过` : "尚未配置检查"}
-                        {trial.unresolved ? ` · 还有 ${trial.unresolved} 项分歧` : ""}
+                        {trial.checks
+                          ? tr(
+                              `${trial.passed} / ${trial.checks} 项检查通过`,
+                              `${trial.passed} / ${trial.checks} checks passed`,
+                            )
+                          : tr("尚未配置检查", "No checks configured")}
+                        {trial.unresolved
+                          ? tr(
+                              ` · 还有 ${trial.unresolved} 项分歧`,
+                              ` · ${trial.unresolved} unresolved conflicts`,
+                            )
+                          : ""}
                       </p>
                       {!trial.business?.length && (
-                        <p className="desk-warning">缺少精确的业务样本，当前检查无法证明金额或名单正确。</p>
+                        <p className="desk-warning">
+                          {tr(
+                            "缺少精确的业务样本，当前检查无法证明金额或名单正确。",
+                            "Missing exact business samples — current checks cannot prove exact amounts or record lists.",
+                          )}
+                        </p>
                       )}
                       {!!trial.failures.length && (
                         <div className="desk-warning">
-                          保留线上版本。未通过的检查有 {trial.failures.join("、")}{" "}
+                          {tr(
+                            `保留线上版本。未通过的检查有 ${trial.failures.join("、")}`,
+                            `Keeping live version. Failed checks: ${trial.failures.join(", ")}`,
+                          )}{" "}
                           <button
                             className="btn"
                             disabled={!builder || !online}
                             onClick={() => void act(() => delegate(true))}
                           >
-                            请助手诊断
+                            {tr("请助手诊断", "Ask Assistant to Diagnose")}
                           </button>
                         </div>
                       )}
@@ -922,7 +1060,7 @@ ${goal}`,
                         })
                       }
                     >
-                      {trial ? "重新试算" : "试算影响"}
+                      {trial ? tr("重新试算", "Re-run Simulation") : tr("试算影响", "Simulate Impact")}
                     </button>
                     <button
                       className="btn btn-primary"
@@ -932,7 +1070,10 @@ ${goal}`,
                         void act(async () => {
                           if (
                             !(await approve(
-                              `确认发布此方案中所有未拒绝的变更？${trial?.business?.length ? "" : "本次缺少业务样本检查。"}`,
+                              tr(
+                                `确认发布此方案中所有未拒绝的变更？${trial?.business?.length ? "" : "本次缺少业务样本检查。"}`,
+                                `Publish all non-rejected changes in this proposal?${trial?.business?.length ? "" : " Note: no business sample checks are configured."}`,
+                              ),
                             ))
                           )
                             return;
@@ -940,11 +1081,16 @@ ${goal}`,
                           setTrial(undefined);
                           setAnswer(undefined);
                           await refresh();
-                          setNotice(`已发布 v${published.published_version}。可在本体图谱查看结果，或运行本体评测。`);
+                          setNotice(
+                            tr(
+                              `已发布 v${published.published_version}。可在本体图谱查看结果，或运行本体评测。`,
+                              `Published v${published.published_version}. Inspect it in Ontology Graph or run Ontology Evaluation.`,
+                            ),
+                          );
                         })
                       }
                     >
-                      确认发布
+                      {tr("确认发布", "Confirm & Publish")}
                     </button>
                   </div>
                 </>
@@ -952,29 +1098,41 @@ ${goal}`,
             </section>
             <aside>
               <h2>
-                <ShieldCheck size={18} /> 本体评测
+                <ShieldCheck size={18} /> {tr("本体评测", "Ontology Evaluation")}
               </h2>
-              {live && <p>
-                {run
-                  ? `最近通过 ${run.passed_scenarios} / ${run.total_scenarios} 项检查`
-                  : "还没有线上检查记录"}
-              </p>}
-              {live && run && <p>{new Date(run.created_at).toLocaleString("zh-CN")}</p>}
+              {live && (
+                <p>
+                  {run
+                    ? tr(
+                        `最近通过 ${run.passed_scenarios} / ${run.total_scenarios} 项检查`,
+                        `Latest: ${run.passed_scenarios} / ${run.total_scenarios} checks passed`,
+                      )
+                    : tr("还没有线上检查记录", "No live evaluation runs yet")}
+                </p>
+              )}
+              {live && run && <p>{new Date(run.created_at).toLocaleString(locale)}</p>}
               {live ? (
                 <button className="btn btn-secondary" disabled={blocked} onClick={openEvaluation}>
-                  前往本体评测 <ArrowRight size={14} />
+                  {tr("前往本体评测", "Open Evaluation")} <ArrowRight size={14} />
                 </button>
-              ) : <p>先试算并发布首个版本，再评测线上结果。</p>}
+              ) : (
+                <p>
+                  {tr(
+                    "先试算并发布首个版本，再评测线上结果。",
+                    "Simulate and publish your first version before running live evaluations.",
+                  )}
+                </p>
+              )}
               {history.length > 0 && (
                 <>
                   <h2 className="desk-history">
-                    <History size={17} /> 发布记录
+                    <History size={17} /> {tr("发布记录", "Release History")}
                   </h2>
                   {history.map((h) => (
                     <div className="desk-version" key={h.version}>
                       <strong>v{h.version}</strong> {h.title}
                       {h.version === live?.version ? (
-                        <small>当前</small>
+                        <small>{tr("当前", "Current")}</small>
                       ) : (
                         <button
                           className="btn btn-ghost"
@@ -985,7 +1143,10 @@ ${goal}`,
                               if (
                                 !live ||
                                 !(await approve(
-                                  `使用当前检查重新验证 v${h.version} 并恢复？将保留发布记录。`,
+                                  tr(
+                                    `使用当前检查重新验证 v${h.version} 并恢复？将保留发布记录。`,
+                                    `Re-validate v${h.version} with current checks and restore it? Release history will be preserved.`,
+                                  ),
                                 ))
                               )
                                 return;
@@ -993,11 +1154,16 @@ ${goal}`,
                               setAnswer(undefined);
                               setTrial(undefined);
                               await refresh();
-                              setNotice(`已恢复并发布为 v${out.published_version}`);
+                              setNotice(
+                                tr(
+                                  `已恢复并发布为 v${out.published_version}`,
+                                  `Restored and published as v${out.published_version}`,
+                                ),
+                              );
                             })
                           }
                         >
-                          恢复
+                          {tr("恢复", "Restore")}
                         </button>
                       )}
                     </div>

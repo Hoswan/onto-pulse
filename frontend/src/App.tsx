@@ -19,6 +19,7 @@ import {
 } from "lucide-react";
 import { DecisionDesk } from "./components/DecisionDesk";
 import { api, workspace, type Identity } from "./api";
+import { LanguageSwitcher, useI18n } from "./i18n";
 import { approve, askText } from "./components/dialog";
 import { Alerts, PlatformAccess } from "./components/Operations";
 import { ActionInbox } from "./components/ActionInbox";
@@ -70,28 +71,34 @@ type ActiveView =
   | "eval"
   | "settings";
 
-const VIEW_META: Record<ActiveView, { group: string; label: string }> = {
-  inbox: { group: "业务", label: "我的待办" },
-  actions: { group: "配置", label: "业务动作" },
-  access: { group: "平台设置", label: "用户与权限" },
-  alerts: { group: "平台设置", label: "告警通知" },
-  audit: { group: "平台设置", label: "审计日志" },
-  desk: { group: "业务", label: "决策台" },
-  mine: { group: "本体", label: "本体挖掘" },
-  scenarios: { group: "本体评测", label: "评测场景" },
-  live: { group: "本体", label: "本体图谱" },
-  review: { group: "本体挖掘", label: "变更评审" },
-  ontologies: { group: "本体图谱", label: "本体目录" },
-  metrics: { group: "本体图谱", label: "指标口径" },
-  playbooks: { group: "本体图谱", label: "场景手册" },
-  sources: { group: "配置", label: "数据源" },
-  playground: { group: "本体评测", label: "检索验证" },
-  serving: { group: "配置", label: "Agent 接入" },
-  eval: { group: "本体", label: "本体评测" },
-  settings: { group: "平台设置", label: "助手与运行端" },
+const VIEW_META: Record<
+  ActiveView,
+  { group: string; groupEn: string; label: string; labelEn: string }
+> = {
+  inbox: { group: "业务", groupEn: "Business", label: "我的待办", labelEn: "My Inbox" },
+  actions: { group: "配置", groupEn: "Configure", label: "业务动作", labelEn: "Actions" },
+  access: { group: "平台设置", groupEn: "Settings", label: "用户与权限", labelEn: "Users & Access" },
+  alerts: { group: "平台设置", groupEn: "Settings", label: "告警通知", labelEn: "Alerts" },
+  audit: { group: "平台设置", groupEn: "Settings", label: "审计日志", labelEn: "Audit Log" },
+  desk: { group: "业务", groupEn: "Business", label: "决策台", labelEn: "Decision Desk" },
+  mine: { group: "本体", groupEn: "Ontology", label: "本体挖掘", labelEn: "Mining" },
+  scenarios: { group: "本体评测", groupEn: "Evaluation", label: "评测场景", labelEn: "Scenarios" },
+  live: { group: "本体", groupEn: "Ontology", label: "本体图谱", labelEn: "Ontology Graph" },
+  review: { group: "本体挖掘", groupEn: "Mining", label: "变更评审", labelEn: "Review Workbench" },
+  ontologies: { group: "本体图谱", groupEn: "Ontology Graph", label: "本体目录", labelEn: "Catalog" },
+  metrics: { group: "本体图谱", groupEn: "Ontology Graph", label: "指标口径", labelEn: "Metrics" },
+  playbooks: { group: "本体图谱", groupEn: "Ontology Graph", label: "场景手册", labelEn: "Playbooks" },
+  sources: { group: "配置", groupEn: "Configure", label: "数据源", labelEn: "Data Sources" },
+  playground: { group: "本体评测", groupEn: "Evaluation", label: "检索验证", labelEn: "Playground" },
+  serving: { group: "配置", groupEn: "Configure", label: "Agent 接入", labelEn: "Agent Serving" },
+  eval: { group: "本体", groupEn: "Ontology", label: "本体评测", labelEn: "Evaluation" },
+  settings: { group: "平台设置", groupEn: "Settings", label: "助手与运行端", labelEn: "Runtimes & LLM" },
 };
 
 export function App() {
+  const { lang, tr } = useI18n();
+  const viewLabel = (v: ActiveView) => (lang === "en" ? VIEW_META[v].labelEn : VIEW_META[v].label);
+  const viewGroup = (v: ActiveView) => (lang === "en" ? VIEW_META[v].groupEn : VIEW_META[v].group);
   const [namespaces, setNamespaces] = useState<Namespace[]>([]);
   const [activeNs, setActiveNs] = useState<string>("");
   const currentSpace = useRef(activeNs);
@@ -418,26 +425,26 @@ export function App() {
   };
   const groups: { label: string; items: NavItem[] }[] = [
     {
-      label: "业务",
+      label: tr("业务", "Business"),
       items: [
         { key: "desk", icon: Activity, visible: true },
         { key: "inbox", icon: Inbox, visible: !!activeNs, badge: todoCount },
       ],
     },
     {
-      label: "本体",
+      label: tr("本体", "Ontology"),
       items: [
         { key: "live", icon: Network, visible: admin, tabs: ["live", "ontologies", "metrics", "playbooks"],
-          badge: driftHasChanges ? "漂移" : undefined },
+          badge: driftHasChanges ? tr("漂移", "Drift") : undefined },
         { key: "mine", icon: ScanSearch, visible: builder, badge: pendingCount,
           tabs: admin ? ["mine", "review"] : undefined },
         { key: "review", icon: GitPullRequest, visible: role === "steward", badge: pendingCount },
-        { key: "eval", icon: ListChecks, visible: showWorkbench, badge: failures ? `${failures} 未通过` : undefined,
+        { key: "eval", icon: ListChecks, visible: showWorkbench, badge: failures ? tr(`${failures} 未通过`, `${failures} failed`) : undefined,
           tabs: reviewer ? ["eval", "scenarios", "playground"] : ["eval", "playground"] },
       ],
     },
     {
-      label: "配置",
+      label: tr("配置", "Configure"),
       items: [
         { key: "sources", icon: Database, visible: builder },
         { key: "actions", icon: Workflow, visible: showWorkbench },
@@ -453,7 +460,9 @@ export function App() {
     view === "eval" || view === "scenarios" || view === "settings";
   const needsSpace = !activeNs && view !== "desk" && view !== "mine";
   const tabLabels: Partial<Record<ActiveView, string>> = {
-    live: "图谱视图", mine: "挖掘与发布", eval: "评测结果",
+    live: tr("图谱视图", "Graph"),
+    mine: tr("挖掘与发布", "Mine & Publish"),
+    eval: tr("评测结果", "Eval Runs"),
   };
 
   return (
@@ -468,22 +477,25 @@ export function App() {
                 await api.login(attempt.trim());
                 location.reload();
               } catch {
-                setStatusBanner("凭据无效或服务不可达，请重试");
+                setStatusBanner(tr("凭据无效或服务不可达，请重试", "Invalid credentials or service unreachable."));
               }
             }}
           >
-            <h2>登录工作台</h2>
-            <p>用工作空间密钥或管理员密钥登录，会话有效期为 8 小时。</p>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+              <h2>{tr("登录工作台", "Sign in to Studio")}</h2>
+              <LanguageSwitcher compact />
+            </div>
+            <p>{tr("用工作空间密钥或管理员密钥登录，会话有效期为 8 小时。", "Sign in with a workspace grant key or admin token (8-hour session).")}</p>
             <input
               required
               type="password"
-              aria-label="登录密钥"
+              aria-label={tr("登录密钥", "Access key")}
               value={attempt}
               onChange={(e) => setAttempt(e.target.value)}
             />
             <p role="alert">{statusBanner}</p>
-            <button className="btn btn-primary">进入工作台</button>
-            {oidc && <a href="/api/v1/session/oidc">企业登录</a>}
+            <button className="btn btn-primary">{tr("进入工作台", "Sign In")}</button>
+            {oidc && <a href="/api/v1/session/oidc">{tr("企业登录", "Enterprise SSO")}</a>}
           </form>
         </div>
       )}
@@ -501,8 +513,8 @@ export function App() {
           <button
             className="btn btn-ghost btn-icon"
             onClick={() => setSidebarCollapsed((v) => !v)}
-            title={sidebarCollapsed ? "展开导航栏" : "折叠导航栏"}
-            aria-label={sidebarCollapsed ? "展开导航栏" : "折叠导航栏"}
+            title={sidebarCollapsed ? tr("展开导航栏", "Expand sidebar") : tr("折叠导航栏", "Collapse sidebar")}
+            aria-label={sidebarCollapsed ? tr("展开导航栏", "Expand sidebar") : tr("折叠导航栏", "Collapse sidebar")}
           >
             {sidebarCollapsed ? (
               <PanelLeftOpen size={16} strokeWidth={1.5} />
@@ -518,7 +530,7 @@ export function App() {
             <button
               className="btn btn-ghost btn-icon"
               onClick={() => setSidebarCollapsed(false)}
-              title={activeNsObj ? `当前空间：${activeNsObj.name}` : "选择工作空间"}
+              title={activeNsObj ? `${tr("当前空间：", "Workspace: ")}${activeNsObj.name}` : tr("选择工作空间", "Select workspace")}
             >
               <span
                 className="brand-mark"
@@ -537,7 +549,7 @@ export function App() {
                 <div className="workspace-picker">
                   <select
                     className="ns-select"
-                    aria-label="切换工作空间"
+                    aria-label={tr("切换工作空间", "Switch workspace")}
                     title={activeNsObj ? `${activeNsObj.name} · ${activeNsObj.slug}` : undefined}
                     value={activeNs}
                     onChange={(e) => {
@@ -568,8 +580,8 @@ export function App() {
                 disabled={busy}
                 hidden={!admin}
                 onClick={handleCreateNamespace}
-                title="新建工作空间"
-                aria-label="新建工作空间"
+                title={tr("新建工作空间", "New workspace")}
+                aria-label={tr("新建工作空间", "New workspace")}
               >
                 <Plus size={16} strokeWidth={1.5} />
               </button>
@@ -577,7 +589,7 @@ export function App() {
           )}
         </div>
 
-        <nav className="sidebar-nav" aria-label="主导航">
+        <nav className="sidebar-nav" aria-label={tr("主导航", "Main navigation")}>
           {groups.map(({ label, items }, groupIndex) => {
             const visible = items.filter((item) => item.visible);
             if (!visible.length) return null;
@@ -587,7 +599,7 @@ export function App() {
                   ? <div className="sidebar-divider" />
                   : <div className="sidebar-group-label">{label}</div>)}
                 {visible.map(({ key, icon: Icon, badge }) => {
-                  const title = VIEW_META[key].label;
+                  const title = viewLabel(key);
                   const active = parent?.key === key;
                   return (
                     <button
@@ -610,16 +622,17 @@ export function App() {
           })}
         </nav>
 
-        {/* Account and platform settings */}
+        {/* Account, language switcher, and platform settings */}
         <div className="sidebar-footer">
+          <LanguageSwitcher compact={sidebarCollapsed} />
           {identity?.actor !== "local" && (
             <button
-              title="退出登录"
+              title={tr("退出登录", "Sign out")}
               className="sidebar-item"
               onClick={() => api.logout().then(() => location.reload())}
             >
               <KeyRound size={16} />
-              {!sidebarCollapsed && "退出登录"}
+              {!sidebarCollapsed && tr("退出登录", "Sign out")}
             </button>
           )}
           {showWorkbench && (
@@ -627,10 +640,10 @@ export function App() {
               type="button"
               className={`sidebar-item ${platform ? "active" : ""}`}
               onClick={() => navigate(admin ? "settings" : role === "steward" ? "audit" : "alerts")}
-              title="平台设置"
+              title={tr("平台设置", "Platform Settings")}
             >
               <Settings size={16} />
-              {!sidebarCollapsed && <span className="sidebar-item-label">平台设置</span>}
+              {!sidebarCollapsed && <span className="sidebar-item-label">{tr("平台设置", "Platform Settings")}</span>}
             </button>
           )}
         </div>
@@ -643,16 +656,16 @@ export function App() {
         <header className="context-bar">
           <div className="breadcrumb">
             <span className="breadcrumb-muted" title={activeNsObj?.name || activeNs}>
-              {activeNsObj?.name || activeNs || "未选择空间"}
+              {activeNsObj?.name || activeNs || tr("未选择空间", "No workspace")}
             </span>
             <span className="breadcrumb-sep">/</span>
             {currentMeta.group !== "本体" && (
               <>
-                <span className="breadcrumb-muted">{currentMeta.group}</span>
+                <span className="breadcrumb-muted">{viewGroup(view)}</span>
                 <span className="breadcrumb-sep">/</span>
               </>
             )}
-            <span className="breadcrumb-current">{currentMeta.label}</span>
+            <span className="breadcrumb-current">{viewLabel(view)}</span>
           </div>
 
           <div className="context-actions">
@@ -662,7 +675,7 @@ export function App() {
                 disabled={busy || !activeNs}
                 onClick={() => setShowAddSource(true)}
               >
-                <Plus size={15} strokeWidth={1.5} /> 添加数据源
+                <Plus size={15} strokeWidth={1.5} /> {tr("添加数据源", "Add Source")}
               </button>
             )}
             {activeNs && (
@@ -670,8 +683,8 @@ export function App() {
                 className="btn btn-ghost btn-icon"
                 disabled={busy}
                 onClick={() => void loadWorkspace(activeNs)}
-                title="刷新工作区"
-                aria-label="刷新工作区"
+                title={tr("刷新工作区", "Refresh workspace")}
+                aria-label={tr("刷新工作区", "Refresh workspace")}
               >
                 <RefreshCw size={15} strokeWidth={1.5} />
               </button>
@@ -688,7 +701,7 @@ export function App() {
             <button
               className="btn btn-ghost btn-icon"
               onClick={() => setStatusBanner("")}
-              aria-label="关闭通知"
+              aria-label={tr("关闭通知", "Dismiss")}
             >
               <X size={14} strokeWidth={1.5} />
             </button>
@@ -696,10 +709,10 @@ export function App() {
         )}
 
         {tabs && !needsSpace && (
-          <nav className="platform-tabs" aria-label={platform ? "平台设置" : VIEW_META[tabs[0]].label}>
+          <nav className="platform-tabs" aria-label={platform ? tr("平台设置", "Platform Settings") : viewLabel(tabs[0])}>
             {tabs.map((v) => (
               <button key={v} aria-current={view === v ? "page" : undefined} onClick={() => navigate(v)}>
-                {tabLabels[v] || VIEW_META[v].label}
+                {tabLabels[v] || viewLabel(v)}
               </button>
             ))}
           </nav>
@@ -714,13 +727,13 @@ export function App() {
         {admin && activeNs && view === "access" && <PlatformAccess key={activeNs} ns={activeNs} />}
         {needsSpace && (
           <main className="empty-state">
-            <h2>先创建工作空间</h2>
+            <h2>{tr("先创建工作空间", "Create a Workspace First")}</h2>
             <p>{admin
-              ? "创建工作空间后，从「本体挖掘」接入数据、核对并发布本体。也可以先用订单示例体验。"
-              : "请联系管理员分配工作空间。"}</p>
+              ? tr("创建工作空间后，从「本体挖掘」接入数据、核对并发布本体。也可以先用订单示例体验。", "Create a workspace to connect sources, mine and publish an ontology, or try the built-in OMS demo.")
+              : tr("请联系管理员分配工作空间。", "Ask an administrator to assign you to a workspace.")}</p>
             {admin && <div className="action-buttons">
-              <button className="btn btn-primary" disabled={busy} onClick={handleCreateNamespace}>创建工作空间</button>
-              <button className="btn" disabled={busy} onClick={handleBootstrapDemo}>用订单示例体验</button>
+              <button className="btn btn-primary" disabled={busy} onClick={handleCreateNamespace}>{tr("创建工作空间", "Create Workspace")}</button>
+              <button className="btn" disabled={busy} onClick={handleBootstrapDemo}>{tr("用订单示例体验", "Try OMS Demo")}</button>
             </div>}
           </main>
         )}
@@ -839,21 +852,23 @@ export function App() {
               <div className="page-container">
                 <div className="page-header">
                   <div>
-                    <h1 className="page-title">数据源连接</h1>
+                    <h1 className="page-title">{tr("数据源连接", "Data Sources")}</h1>
                     <p className="page-subtitle">
-                      按需读取业务数据，定期巡检来源变化。支持关系型数据库、湖仓、代码库、文档、REST API
-                      与外部 MCP
+                      {tr(
+                        "按需读取业务数据，定期巡检来源变化。支持关系型数据库、湖仓、代码库、文档、REST API 与外部 MCP",
+                        "Keep data in place and monitor upstream changes automatically. Supports RDBMS, lakehouse files, codebases, documents, REST APIs, and external MCP servers.",
+                      )}
                     </p>
                   </div>
                   <div style={{ display: "flex", gap: 8 }}>
                     {admin && !sources.length && (
                       <button className="btn" disabled={busy} onClick={handleBootstrapDemo}>
-                        用订单示例体验
+                        {tr("用订单示例体验", "Try OMS Demo")}
                       </button>
                     )}
                     {sources.length > 0 && (
                       <button className="btn" disabled={busy} onClick={() => navigate("mine")}>
-                        <ScanSearch size={15} /> 前往本体挖掘
+                        <ScanSearch size={15} /> {tr("前往本体挖掘", "Go to Mining")}
                       </button>
                     )}
                   </div>
@@ -862,18 +877,21 @@ export function App() {
                 <div className="card" style={{ padding: 0, overflow: "hidden" }}>
                   {sources.length === 0 ? (
                     <div style={{ padding: "36px 24px", textAlign: "center", color: "var(--ink-muted)" }}>
-                      尚未连接数据源，点击右上角「添加数据源」接入你的数据库、代码库、文档或 API。
+                      {tr(
+                        "尚未连接数据源，点击右上角「添加数据源」接入你的数据库、代码库、文档或 API。",
+                        "No data sources connected yet. Click 'Add Source' in the top right to connect your database, codebase, documents, or API.",
+                      )}
                     </div>
                   ) : (
                     <table className="table-clean">
                       <thead>
                         <tr>
-                          <th>名称</th>
-                          <th>类型</th>
-                          <th>自动增量巡检</th>
-                          <th>上次变更</th>
-                          <th>状态</th>
-                          <th style={{ textAlign: "right" }}>操作</th>
+                          <th>{tr("名称", "Name")}</th>
+                          <th>{tr("类型", "Kind")}</th>
+                          <th>{tr("自动增量巡检", "Auto Drift Sync")}</th>
+                          <th>{tr("上次变更", "Last Change")}</th>
+                          <th>{tr("状态", "Status")}</th>
+                          <th style={{ textAlign: "right" }}>{tr("操作", "Actions")}</th>
                         </tr>
                       </thead>
                       <tbody>
@@ -924,13 +942,13 @@ export function App() {
                                     }
                                   }}
                                 >
-                                  <option value="5">每 5 分钟</option>
-                                  <option value="15">每 15 分钟</option>
-                                  <option value="30">每 30 分钟</option>
-                                  <option value="60">每小时</option>
-                                  <option value="360">每 6 小时</option>
-                                  <option value="1440">每天</option>
-                                  <option value="0">仅手动</option>
+                                  <option value="5">{tr("每 5 分钟", "Every 5m")}</option>
+                                  <option value="15">{tr("每 15 分钟", "Every 15m")}</option>
+                                  <option value="30">{tr("每 30 分钟", "Every 30m")}</option>
+                                  <option value="60">{tr("每小时", "Hourly")}</option>
+                                  <option value="360">{tr("每 6 小时", "Every 6h")}</option>
+                                  <option value="1440">{tr("每天", "Daily")}</option>
+                                  <option value="0">{tr("仅手动", "Manual")}</option>
                                 </select>
                               </td>
                               <td
@@ -938,14 +956,14 @@ export function App() {
                                 style={{ fontSize: 12, color: "var(--ink-secondary)" }}
                               >
                                 {!s.last_synced_at ? (
-                                  <span style={{ color: "var(--ink-muted)" }}>未扫描</span>
+                                  <span style={{ color: "var(--ink-muted)" }}>{tr("未扫描", "Never")}</span>
                                 ) : hasChg ? (
                                   <span className="tag tag-accent mono tabular">
                                     +{added} / ~{mod}
                                     {rem > 0 ? ` / -${rem}` : ""}
                                   </span>
                                 ) : (
-                                  <span style={{ color: "var(--ink-muted)" }}>结构无变化</span>
+                                  <span style={{ color: "var(--ink-muted)" }}>{tr("结构无变化", "No drift")}</span>
                                 )}
                               </td>
                               <td>
@@ -981,15 +999,21 @@ export function App() {
                                       await loadWorkspace(activeNs);
                                       setStatusBanner(
                                         res.has_meaningful_changes
-                                          ? `数据源 ${s.name} 检测到上游变化，已自动生成增量提案。`
-                                          : `数据源 ${s.name} 扫描完成，结构无变化。`,
+                                          ? tr(
+                                              `数据源 ${s.name} 检测到上游变化，已自动生成增量提案。`,
+                                              `Upstream drift detected in ${s.name}; incremental proposal created.`,
+                                            )
+                                          : tr(
+                                              `数据源 ${s.name} 扫描完成，结构无变化。`,
+                                              `Scan finished for ${s.name} with no schema drift.`,
+                                            ),
                                       );
                                     } finally {
                                       setBusy(false);
                                     }
                                   }}
                                 >
-                                  <RefreshCw size={13} strokeWidth={1.5} /> 立即扫描
+                                  <RefreshCw size={13} strokeWidth={1.5} /> {tr("立即扫描", "Scan Now")}
                                 </button>
                               </td>
                             </tr>
@@ -1004,17 +1028,17 @@ export function App() {
                   <>
                     <div className="stat-row">
                       <div className="stat-card">
-                        <div className="stat-label">上游漂移状态</div>
+                        <div className="stat-label">{tr("上游漂移状态", "Upstream Drift")}</div>
                         <div className="stat-value" style={{ fontSize: 18 }}>
-                          {driftHasChanges ? "检测到变更" : "结构一致"}
+                          {driftHasChanges ? tr("检测到变更", "Drift Detected") : tr("结构一致", "In Sync")}
                         </div>
                       </div>
                       <div className="stat-card">
-                        <div className="stat-label">已接入数据源</div>
+                        <div className="stat-label">{tr("已接入数据源", "Connected Sources")}</div>
                         <div className="stat-value">{sources.length}</div>
                       </div>
                       <div className="stat-card">
-                        <div className="stat-label">漂移条目</div>
+                        <div className="stat-label">{tr("漂移条目", "Drift Events")}</div>
                         <div className="stat-value">{driftEvents.length}</div>
                       </div>
                     </div>
@@ -1022,7 +1046,7 @@ export function App() {
                     {driftEvents.length > 0 && (
                       <div className="card">
                         <div className="card-header">
-                          <h2 className="card-title">漂移详情</h2>
+                          <h2 className="card-title">{tr("漂移详情", "Drift Details")}</h2>
                         </div>
                         <pre className="code-block">{JSON.stringify(drift, null, 2)}</pre>
                       </div>

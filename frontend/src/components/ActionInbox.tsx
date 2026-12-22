@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Check, ChevronRight, RefreshCw } from "lucide-react";
 import { workspace } from "../api";
+import { type Lang, useI18n } from "../i18n";
 import { approve, askText } from "./dialog";
 import { ResultTable } from "./ResultTable";
 import "./actions.css";
@@ -70,25 +71,29 @@ export type Ticket = {
   params: Row;
   history: { at: string; actor: string; state: string; note: string }[];
 };
-const states: Record<string, string> = {
-  pending: "待审批",
-  first_approved: "初审通过",
-  manual_check: "人工核实",
-  matched: "回执匹配",
-  not_executed: "已确认未执行",
-  approved: "待执行",
-  rejected: "已拒绝",
-  expired: "已过期",
-  invalidated: "已失效",
-  dispatching: "提交中，等待确认",
-  uncertain: "结果待核实",
-  succeeded: "执行成功",
-  consumed: "旧版已提交",
+const STATES_MAP: Record<string, [string, string]> = {
+  pending: ["待审批", "Pending Approval"],
+  first_approved: ["初审通过", "First Approved"],
+  manual_check: ["人工核实", "Manual Verification"],
+  matched: ["回执匹配", "Receipt Matched"],
+  not_executed: ["已确认未执行", "Confirmed Not Executed"],
+  approved: ["待执行", "Ready to Execute"],
+  rejected: ["已拒绝", "Rejected"],
+  expired: ["已过期", "Expired"],
+  invalidated: ["已失效", "Invalidated"],
+  dispatching: ["提交中，等待确认", "Dispatching, Awaiting Confirmation"],
+  uncertain: ["结果待核实", "Outcome Pending Verification"],
+  succeeded: ["执行成功", "Succeeded"],
+  consumed: ["旧版已提交", "Legacy Submitted"],
 };
-const stamp = (v: string) => new Date(v).toLocaleString("zh-CN", { hour12: false });
-function total(d: Ticket["decision"]) {
+const stateLabel = (state: string, tr: (zh: string, en: string) => string) =>
+  STATES_MAP[state] ? tr(STATES_MAP[state][0], STATES_MAP[state][1]) : state;
+const stamp = (v: string, lang: Lang) =>
+  new Date(v).toLocaleString(lang === "en" ? "en-US" : "zh-CN", { hour12: false });
+function total(d: Ticket["decision"], lang: Lang, tr: (zh: string, en: string) => string) {
+  const locale = lang === "en" ? "en-US" : "zh-CN";
   return d.summary
-    ? `${Number(d.summary.amount).toLocaleString("zh-CN", { maximumFractionDigits: 20 })} ${d.unit || ""} · ${d.summary.count} 项`
+    ? `${Number(d.summary.amount).toLocaleString(locale, { maximumFractionDigits: 20 })} ${d.unit || ""} · ${tr(`${d.summary.count} 项`, `${d.summary.count} items`)}`
     : "";
 }
 
@@ -103,6 +108,8 @@ export function DecisionAction({
   summary: string;
   inbox: () => void;
 }) {
+  const { tr, lang } = useI18n();
+  const locale = lang === "en" ? "en-US" : "zh-CN";
   const [resume, setResume] = useState(false);
   const [open, setOpen] = useState(false),
     [busy, setBusy] = useState(false);
@@ -115,23 +122,23 @@ export function DecisionAction({
           <dl className="action-balances">
             {(
               [
-                ["已确认", offer.outcomes.completed],
-                ["待核实", offer.outcomes.uncertain],
-                ["尚未发送", offer.outcomes.outstanding],
+                ["completed", tr("已确认", "Confirmed"), offer.outcomes.completed],
+                ["uncertain", tr("待核实", "Pending Verification"), offer.outcomes.uncertain],
+                ["outstanding", tr("尚未发送", "Not Yet Sent"), offer.outcomes.outstanding],
               ] as const
-            ).map(([label, v]) => (
-              <div key={label}>
+            ).map(([key, label, v]) => (
+              <div key={key}>
                 <dt>
-                  {label} · {v.count} 项
+                  {label} · {tr(`${v.count} 项`, `${v.count} items`)}
                 </dt>
-                <dd>{Number(v.amount).toLocaleString("zh-CN", { maximumFractionDigits: 20 })}</dd>
+                <dd>{Number(v.amount).toLocaleString(locale, { maximumFractionDigits: 20 })}</dd>
               </div>
             ))}
           </dl>
         )}
         <p>{offer.blocked}</p>
         <button className="btn" onClick={inbox}>
-          查看处理记录
+          {tr("查看处理记录", "View Processing History")}
         </button>
       </div>
     );
@@ -139,9 +146,12 @@ export function DecisionAction({
     return (
       <div className="action-sent" role="status">
         <Check size={16} />
-        {offer.required_levels === 0 ? "已自动批准" : "已提交审批"} · {submitted.slice(0, 8)}
+        {offer.required_levels === 0
+          ? tr("已自动批准", "Auto-approved")
+          : tr("已提交审批", "Submitted for Approval")}{" "}
+        · {submitted.slice(0, 8)}
         <button className="btn" onClick={inbox}>
-          查看我的待办
+          {tr("查看我的待办", "Open Action Inbox")}
           <ChevronRight size={14} />
         </button>
       </div>
@@ -168,7 +178,7 @@ export function DecisionAction({
             resume,
             note,
           });
-          if (!r.ok) throw Error(r.error || "无法申请");
+          if (!r.ok) throw Error(r.error || tr("无法申请", "Unable to submit request"));
           setSubmitted(r.request_id);
         } catch (err) {
           setError(String(err));
@@ -182,13 +192,16 @@ export function DecisionAction({
       </h3>
       {offer.description && <p>{offer.description}</p>}
       <p>
-        申请包含全部查询结果，表格筛选不改变范围。
+        {tr(
+          "申请包含全部查询结果，表格筛选不改变范围。",
+          "The request covers all query results; table filters do not alter the scope. ",
+        )}
         {offer.required_levels === 0
-          ? "符合自动审批规则。"
+          ? tr("符合自动审批规则。", "Eligible for auto-approval. ")
           : offer.required_levels === 2
-            ? "需两位负责人依次批准。"
-            : "需另一位负责人批准。"}
-        有效期 {offer.ttl_minutes} 分钟。
+            ? tr("需两位负责人依次批准。", "Requires sequential approval from two reviewers. ")
+            : tr("需另一位负责人批准。", "Requires approval from another reviewer. ")}
+        {tr(`有效期 ${offer.ttl_minutes} 分钟。`, `Valid for ${offer.ttl_minutes} minutes.`)}
       </p>
       <ul>
         {offer.checks?.map((c, i) => (
@@ -200,33 +213,36 @@ export function DecisionAction({
         {offer.once_per_object && (
           <li>
             <Check size={14} />
-            每个对象只允许提交执行一次
+            {tr("每个对象只允许提交执行一次", "Each object may only be executed once")}
           </li>
         )}
       </ul>
       <label>
-        申请说明（选填）
+        {tr("申请说明（选填）", "Request Note (optional)")}
         <input name="note" maxLength={500} />
       </label>
       {error && <p role="alert">{error}</p>}
       {offer.can_resume && (
         <label className="action-resume">
           <input type="checkbox" checked={resume} onChange={(e) => setResume(e.target.checked)} />
-          授权系统在批准后自动复核并执行一次，无需我再次确认
+          {tr(
+            "授权系统在批准后自动复核并执行一次，无需我再次确认",
+            "Authorize automatic re-check and single execution upon approval without requiring my re-confirmation",
+          )}
         </label>
       )}
       <div className="action-buttons">
         <button className="btn btn-primary" disabled={busy}>
           {busy
-            ? "正在复核…"
+            ? tr("正在复核…", "Verifying…")
             : resume
-              ? "提交并授权执行"
+              ? tr("提交并授权执行", "Submit & Authorize Execution")
               : offer.required_levels === 0
-                ? "提交申请"
-                : "提交审批"}
+                ? tr("提交申请", "Submit Request")
+                : tr("提交审批", "Submit for Approval")}
         </button>
         <button type="button" className="btn" disabled={busy} onClick={() => setOpen(false)}>
-          取消
+          {tr("取消", "Cancel")}
         </button>
       </div>
     </form>
@@ -242,51 +258,77 @@ function TicketRecord({
   process?: (t: Ticket, op: string) => void;
   busy?: boolean;
 }) {
+  const { tr, lang } = useI18n();
   const d = t.decision;
   const last = t.history.at(-1);
   const active = process && (t.can_review || t.can_execute || t.can_reconcile);
+  const sep = tr("、", ", ");
   return (
     <article className="ticket" data-state={t.state}>
       <div className="desk-line">
         <h3>{t.label}</h3>
         <span className="ticket-state">
           {t.state === "approved" && t.resume
-            ? "已批准，等待自动执行"
+            ? tr("已批准，等待自动执行", "Approved · Auto-execution Pending")
             : t.state === "pending" && t.required_levels === 2
               ? t.completed_levels
-                ? "待复审"
-                : "待初审"
-              : states[t.state] || t.state}
+                ? tr("待复审", "Pending Second Review")
+                : tr("待初审", "Pending First Review")
+              : stateLabel(t.state, tr)}
         </span>
       </div>
-      {d.summary && <strong className="ticket-total">{total(d)}</strong>}
+      {d.summary && <strong className="ticket-total">{total(d, lang, tr)}</strong>}
       <p className="ticket-meta" title={t.actor}>
-        {t.own ? "我" : t.applicant_name || t.actor}申请 · {stamp(t.created_at)}
-        {["pending", "approved"].includes(t.state) && ` · 有效至 ${stamp(t.expires_at)}`}
+        {tr(
+          `${t.own ? "我" : t.applicant_name || t.actor}申请 · ${stamp(t.created_at, lang)}`,
+          `Requested by ${t.own ? "Me" : t.applicant_name || t.actor} · ${stamp(t.created_at, lang)}`,
+        )}
+        {["pending", "approved"].includes(t.state) &&
+          tr(` · 有效至 ${stamp(t.expires_at, lang)}`, ` · Expires ${stamp(t.expires_at, lang)}`)}
       </p>
-      {t.resume && t.state === "pending" && <p>申请人已授权，审批完成后将自动执行。</p>}
-      {t.can_reconcile && <p>请按申请编号核对目标账本。确认之前请勿再次发送。</p>}
+      {t.resume && t.state === "pending" && (
+        <p>
+          {tr(
+            "申请人已授权，审批完成后将自动执行。",
+            "Authorized by requester for automatic execution once approved.",
+          )}
+        </p>
+      )}
+      {t.can_reconcile && (
+        <p>
+          {tr(
+            "请按申请编号核对目标账本。确认之前请勿再次发送。",
+            "Reconcile against the target ledger using the request ID. Do not resend until verified.",
+          )}
+        </p>
+      )}
       {d.question && <p>{d.question}</p>}
       {active && d.impact && <p>{d.impact}</p>}
       {d.scope && Object.keys(d.scope).length > 0 && (
         <p>
-          范围 ·{" "}
+          {tr("范围", "Scope")} ·{" "}
           {Object.entries(d.scope)
-            .map(([k, v]) => `${k === "lot" ? "批次" : k} ${v}`)
-            .join("、")}
+            .map(([k, v]) => `${k === "lot" ? tr("批次", "Lot") : k} ${v}`)
+            .join(sep)}
         </p>
       )}
       {last?.note && (
         <p>
-          {t.state === "succeeded" ? "回执编号" : t.state === "pending" ? "申请说明" : "处理说明"}　
+          {t.state === "succeeded"
+            ? tr("回执编号", "Receipt ID")
+            : t.state === "pending"
+              ? tr("申请说明", "Request Note")
+              : tr("处理说明", "Processing Note")}
+          {"　"}
           {last.note}
         </p>
       )}
       {d.items && (
         <details open={!!active}>
-          <summary>核对明细与依据</summary>
+          <summary>{tr("核对明细与依据", "Review Details & Evidence")}</summary>
           <p>
-            {d.basis}　口径版本 {d.version}
+            {d.basis}
+            {tr(`　口径版本 ${d.version}`, ` · Spec v${d.version}`)}
           </p>
           <p>{d.checks?.join(" · ")}</p>
           <ResultTable rows={d.items.map(({ id, amount }) => ({ id, amount }))} />
@@ -303,49 +345,92 @@ function TicketRecord({
         </dl>
       )}
       <details>
-        <summary>处理记录 · {t.id.slice(0, 8)}</summary>
+        <summary>
+          {tr("处理记录", "Processing Log")} · {t.id.slice(0, 8)}
+        </summary>
         <ol className="ticket-history">
           {d.issued && (
             <li>
-              <time>{stamp(new Date(d.issued * 1000).toISOString())}</time>推导完成 · {d.recipe}
+              <time>{stamp(new Date(d.issued * 1000).toISOString(), lang)}</time>
+              {tr("推导完成", "Derived")} · {d.recipe}
             </li>
           )}
           {t.history.map((e, i) => (
             <li key={i}>
-              <time>{stamp(e.at)}</time>
-              {({ pending: "申请", approved: "批准", dispatching: "提交执行" } as Record<string, string>)[
-                e.state
-              ] || states[e.state]}{" "}
+              <time>{stamp(e.at, lang)}</time>
+              {(
+                {
+                  pending: tr("申请", "Submitted"),
+                  approved: tr("批准", "Approved"),
+                  dispatching: tr("提交执行", "Dispatched"),
+                } as Record<string, string>
+              )[e.state] || stateLabel(e.state, tr)}{" "}
               ·{" "}
               <span title={e.actor}>
                 {e.actor === t.actor
                   ? t.applicant_name || t.actor
                   : t.approvals?.find((a) => a.actor === e.actor)?.name ||
-                    (e.actor.startsWith("policy:") ? "自动审批" : e.actor)}
+                    (e.actor.startsWith("policy:") ? tr("自动审批", "Auto-approval") : e.actor)}
               </span>{" "}
               {e.note}
             </li>
           ))}
         </ol>
-        {d.target_name && <p>目标系统　{d.target_name}</p>}
-        {d.steps && (
-          <p>申请时复算　{d.steps.map((s) => `${s.class_name || s.step}（${s.row_count}）`).join(" → ")}</p>
+        {d.target_name && (
+          <p>
+            {tr("目标系统", "Target System")}
+            {"　"}
+            {d.target_name}
+          </p>
         )}
-        <p>申请编号　{t.id}</p>
-        <p>申请身份　{t.actor}</p>
-        {t.reviewer && <p>审批身份　{t.reviewer}</p>}
-        {d.fingerprint && <p>结果摘要　{d.fingerprint}</p>}
-        {d.action && <p>动作版本　{d.action}</p>}
+        {d.steps && (
+          <p>
+            {tr("申请时复算", "Recomputed at Submission")}
+            {"　"}
+            {d.steps.map((s) => `${s.class_name || s.step}（${s.row_count}）`).join(" → ")}
+          </p>
+        )}
+        <p>
+          {tr("申请编号", "Request ID")}
+          {"　"}
+          {t.id}
+        </p>
+        <p>
+          {tr("申请身份", "Requester")}
+          {"　"}
+          {t.actor}
+        </p>
+        {t.reviewer && (
+          <p>
+            {tr("审批身份", "Approver")}
+            {"　"}
+            {t.reviewer}
+          </p>
+        )}
+        {d.fingerprint && (
+          <p>
+            {tr("结果摘要", "Result Digest")}
+            {"　"}
+            {d.fingerprint}
+          </p>
+        )}
+        {d.action && (
+          <p>
+            {tr("动作版本", "Action Version")}
+            {"　"}
+            {d.action}
+          </p>
+        )}
       </details>
       {active && (
         <div className="action-buttons">
           {t.can_review && (
             <>
               <button className="btn btn-primary" disabled={busy} onClick={() => process(t, "approve")}>
-                批准
+                {tr("批准", "Approve")}
               </button>
               <button className="btn" disabled={busy} onClick={() => process(t, "reject")}>
-                拒绝
+                {tr("拒绝", "Reject")}
               </button>
             </>
           )}
@@ -353,17 +438,17 @@ function TicketRecord({
             <>
               {t.lookup_available && (
                 <button className="btn btn-primary" disabled={busy} onClick={() => process(t, "lookup")}>
-                  查询并核对回执
+                  {tr("查询并核对回执", "Lookup & Verify Receipt")}
                 </button>
               )}
               <button className="btn" disabled={busy} onClick={() => process(t, "manual")}>
-                补录已核实回执
+                {tr("补录已核实回执", "Record Verified Receipt")}
               </button>
             </>
           )}
           {t.can_execute && (
             <button className="btn btn-primary" disabled={busy} onClick={() => process(t, "execute")}>
-              确认执行
+              {tr("确认执行", "Confirm Execution")}
             </button>
           )}
         </div>
@@ -381,6 +466,7 @@ export function ActionInbox({
   audit?: boolean;
   onCount?: (n: number) => void;
 }) {
+  const { tr, lang } = useI18n();
   const [queue, setQueue] = useState<Ticket[]>([]),
     [records, setRecords] = useState<Ticket[]>([]);
   const [raw, setRaw] = useState<Row[]>([]),
@@ -430,20 +516,43 @@ export function ActionInbox({
     const execute = op === "execute",
       pass = op === "approve";
     const check = op === "manual" || op === "lookup";
-    const receipt = op === "manual" ? await askText("请输入已在目标账本核实的回执编号") : "";
+    const receipt =
+      op === "manual"
+        ? await askText(
+            tr(
+              "请输入已在目标账本核实的回执编号",
+              "Enter the receipt ID verified in the target ledger",
+            ),
+          )
+        : "";
     if (receipt === null || (op === "manual" && !receipt.trim())) return;
     const note =
       op === "reject"
-        ? await askText("请填写拒绝原因")
+        ? await askText(tr("请填写拒绝原因", "Enter rejection reason"))
         : op === "manual"
-          ? await askText("填写对账依据，核销后将标记成功")
+          ? await askText(
+              tr(
+                "填写对账依据，核销后将标记成功",
+                "Enter reconciliation note (will mark request as succeeded)",
+              ),
+            )
           : "";
     if (note === null) return;
+    const summaryText = total(t.decision, lang, tr);
     if (
       !check &&
       op !== "reject" &&
       !(await approve(
-        `${execute ? "将提交到业务系统，可能产生不可撤销的变更。确认执行" : t.required_levels === 2 && !t.completed_levels ? "通过后交给复审人。确认初审通过" : t.resume ? "批准后将自动执行。确认批准" : "批准后需由申请人执行。确认批准"}“${t.label}”${total(t.decision)}？`,
+        tr(
+          `${execute ? "将提交到业务系统，可能产生不可撤销的变更。确认执行" : t.required_levels === 2 && !t.completed_levels ? "通过后交给复审人。确认初审通过" : t.resume ? "批准后将自动执行。确认批准" : "批准后需由申请人执行。确认批准"}“${t.label}”${summaryText}？`,
+          execute
+            ? `This will submit to the target business system and may cause irreversible changes. Confirm execution of "${t.label}"${summaryText ? ` (${summaryText})` : ""}?`
+            : t.required_levels === 2 && !t.completed_levels
+              ? `After first approval, this will route to the second reviewer. Confirm first approval for "${t.label}"${summaryText ? ` (${summaryText})` : ""}?`
+              : t.resume
+                ? `This will execute automatically upon approval. Confirm approval for "${t.label}"${summaryText ? ` (${summaryText})` : ""}?`
+                : `After approval, the requester must confirm execution. Confirm approval for "${t.label}"${summaryText ? ` (${summaryText})` : ""}?`,
+        ),
       ))
     )
       return;
@@ -456,20 +565,23 @@ export function ActionInbox({
           : await workspace<Response>(ns, `action-requests/${t.id}/approve?approve=${pass}`, { note });
       setMessage(
         !r.ok
-          ? r.error || r.summary || "处理失败"
+          ? r.error || r.summary || tr("处理失败", "Processing failed")
           : check
             ? r.state === "not_executed"
-              ? "已核实未执行，可重新申请。"
-              : "已核销 · " + r.receipt
+              ? tr("已核实未执行，可重新申请。", "Verified not executed; safe to resubmit.")
+              : tr("已核销 · ", "Reconciled · ") + r.receipt
             : execute
-              ? `执行成功${r.receipt ? " · 回执 " + r.receipt : ""}`
+              ? tr(
+                  `执行成功${r.receipt ? " · 回执 " + r.receipt : ""}`,
+                  `Executed successfully${r.receipt ? " · Receipt " + r.receipt : ""}`,
+                )
               : pass
                 ? r.state === "pending"
-                  ? "已通过初审，等待复审。"
+                  ? tr("已通过初审，等待复审。", "First review passed; awaiting second review.")
                   : r.resume
-                    ? "已批准，等待自动执行。"
-                    : "已批准，等待申请人执行。"
-                : "已拒绝。",
+                    ? tr("已批准，等待自动执行。", "Approved; awaiting automatic execution.")
+                    : tr("已批准，等待申请人执行。", "Approved; awaiting requester execution.")
+                : tr("已拒绝。", "Rejected."),
       );
     } catch (err) {
       setMessage(String(err));
@@ -482,39 +594,47 @@ export function ActionInbox({
     <main className="desk">
       <div className="desk-inner action-page">
         <div className="desk-line">
-          <h1>{audit ? "审计日志" : "我的待办"}</h1>
+          <h1>{audit ? tr("审计日志", "Audit Log") : tr("我的待办", "Action Inbox")}</h1>
           <button className="btn" disabled={busy} onClick={() => void load()}>
             <RefreshCw size={14} />
-            刷新记录
+            {tr("刷新记录", "Refresh")}
           </button>
         </div>
         {message && <p role="status">{message}</p>}
-        {!loaded && !message && <p>正在读取记录…</p>}
+        {!loaded && !message && <p>{tr("正在读取记录…", "Loading records…")}</p>}
         {!audit && loaded && (
           <>
             <h2>
-              等待我处理 <small>{queue.length}</small>
+              {tr("等待我处理", "Pending My Action")} <small>{queue.length}</small>
             </h2>
-            {!queue.length && <p>暂无需要你审批或执行的申请。</p>}
+            {!queue.length && <p>{tr("暂无需要你审批或执行的申请。", "No requests awaiting your approval or execution.")}</p>}
             {queue.map((t) => (
               <TicketRecord ticket={t} key={t.id} process={process} busy={busy} />
             ))}
           </>
         )}
         <h2>
-          {audit ? "业务动作" : "我的申请"} <small>最近 {audit ? 250 : 50} 条</small>
+          {audit ? tr("业务动作", "Business Actions") : tr("我的申请", "My Requests")}{" "}
+          <small>{tr(`最近 ${audit ? 250 : 50} 条`, `Latest ${audit ? 250 : 50}`)}</small>
         </h2>
         {records.length > 0 && (
           <input
             className="ticket-filter"
-            aria-label="搜索申请"
-            placeholder="按名称、申请编号或回执搜索"
+            aria-label={tr("搜索申请", "Search requests")}
+            placeholder={tr("按名称、申请编号或回执搜索", "Search by name, request ID, or receipt")}
             value={filter}
             onChange={(e) => setFilter(e.target.value)}
           />
         )}
         {loaded && !records.length && (
-          <p>{audit ? "暂无业务动作记录。" : "在决策台查询后，可从符合条件的结果发起申请。"}</p>
+          <p>
+            {audit
+              ? tr("暂无业务动作记录。", "No business action records yet.")
+              : tr(
+                  "在决策台查询后，可从符合条件的结果发起申请。",
+                  "Run a query in Decision Desk to submit a request from eligible results.",
+                )}
+          </p>
         )}
         {records
           .filter((t) =>
@@ -525,7 +645,7 @@ export function ActionInbox({
           ))}
         {audit && (
           <details>
-            <summary>接口访问记录 · 最近 250 条</summary>
+            <summary>{tr("接口访问记录 · 最近 250 条", "API Access Log · Latest 250")}</summary>
             <ResultTable rows={raw} />
           </details>
         )}

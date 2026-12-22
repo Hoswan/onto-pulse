@@ -1,5 +1,6 @@
 import { Fragment, useState } from "react";
 import { Database, MessageSquare, Send } from "lucide-react";
+import { useI18n } from "../i18n";
 import type { ChangesetDetail, ChangesetItem } from "../types";
 
 interface Props {
@@ -93,6 +94,7 @@ function renderProbeData(data: unknown) {
 }
 
 export function CopilotPanel({ detail, selectedItem, busy, isPublished = false, onSendChat }: Props) {
+  const { tr } = useI18n();
   const [input, setInput] = useState("");
   const { messages, items } = detail;
 
@@ -110,28 +112,37 @@ export function CopilotPanel({ detail, selectedItem, busy, isPublished = false, 
   };
 
   const quickPrompts = isPublished
-    ? ["查看来源证据", "现场查数复核"]
+    ? [tr("查看来源证据", "Show source evidence"), tr("现场查数复核", "Run live probe")]
     : selectedItem
     ? selectedItem.entity_kind === "conflict"
-      ? ["展示两边证据", "现场查数核实分布", "以文档为准确认", "以代码为准确认"]
-      : ["为什么这样判断", "现场查数验证", "确认通过"]
-    : ["把常规项批量通过"];
+      ? [
+          tr("展示两边证据", "Show both evidences"),
+          tr("现场查数核实分布", "Probe live distribution"),
+          tr("以文档为准确认", "Approve doc definition"),
+          tr("以代码为准确认", "Approve code definition"),
+        ]
+      : [
+          tr("为什么这样判断", "Explain rationale"),
+          tr("现场查数验证", "Verify with live probe"),
+          tr("确认通过", "Approve item"),
+        ]
+    : [tr("把常规项批量通过", "Batch approve P2 items")];
 
   return (
     <aside className="copilot-rail">
       <div className="copilot-header">
         <div className="copilot-title">
           <MessageSquare size={15} strokeWidth={1.5} color="var(--ink-muted)" />
-          <span>评审助手</span>
+          <span>{tr("评审助手", "Review Copilot")}</span>
         </div>
         <span className="tabular" style={{ fontSize: 12, color: "var(--ink-muted)" }}>
-          {isPublished ? "只读复核" : `待审 ${pendingCount} / ${items.length}`}
+          {isPublished ? tr("只读复核", "Read-only") : tr(`待审 ${pendingCount} / ${items.length}`, `Pending ${pendingCount} / ${items.length}`)}
         </span>
       </div>
 
       {focusTitle && (
         <div className="copilot-focus-bar" title={focusTitle}>
-          <span className="copilot-focus-label">当前项</span>
+          <span className="copilot-focus-label">{tr("当前项", "Focus")}</span>
           <span className="copilot-focus-name">{focusTitle}</span>
         </div>
       )}
@@ -150,7 +161,7 @@ export function CopilotPanel({ detail, selectedItem, busy, isPublished = false, 
                 <div className="probe-box">
                   <div className="probe-box-head">
                     <Database size={13} strokeWidth={1.5} color="var(--ink-muted)" />
-                    <span>实时只读探查实证</span>
+                    <span>{tr("实时只读探查实证", "Live Read-Only Probe Evidence")}</span>
                   </div>
                   {m.probe_results.map((pr, idx) => (
                     <div key={idx} style={{ marginTop: idx > 0 ? 8 : 0 }}>
@@ -186,8 +197,11 @@ export function CopilotPanel({ detail, selectedItem, busy, isPublished = false, 
           className="input"
           placeholder={
             focusTitle
-              ? `围绕「${focusTitle.slice(0, 18)}」追问证据或查数…`
-              : "追问判断依据、现场查数或直接下达决策…"
+              ? tr(
+                  `围绕「${focusTitle.slice(0, 18)}」追问证据或查数…`,
+                  `Ask for evidence or live probe on "${focusTitle.slice(0, 18)}"…`,
+                )
+              : tr("追问判断依据、现场查数或直接下达决策…", "Ask for rationale, run a live probe, or issue a decision…")
           }
           value={input}
           onChange={(e) => setInput(e.target.value)}
@@ -196,8 +210,8 @@ export function CopilotPanel({ detail, selectedItem, busy, isPublished = false, 
         <button
           className="btn btn-primary btn-icon"
           type="submit"
-          title="发送"
-          aria-label="发送消息"
+          title={tr("发送", "Send")}
+          aria-label={tr("发送消息", "Send message")}
           disabled={busy || !input.trim()}
         >
           <Send size={15} strokeWidth={1.5} />

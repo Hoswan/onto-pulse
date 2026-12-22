@@ -1,18 +1,19 @@
 import { useMemo, useState } from "react";
 import { ChevronDown, ChevronRight, ArrowUpDown, Download } from "lucide-react";
+import { useI18n } from "../i18n";
 type Row = Record<string, unknown>;
 const display = (v: unknown): string =>
   v == null
     ? ""
     : Array.isArray(v)
-      ? v.map(display).join("、")
+      ? v.map(display).join(", ")
       : typeof v === "object"
         ? Object.entries(v)
             .map(([k, x]) => k + " " + display(x))
-            .join("，")
+            .join(", ")
         : String(v);
 const numeric = (v: unknown) => typeof v === "number" || (typeof v === "string" && /^-?\d+(\.\d+)?$/.test(v));
-const labels: Record<string, string> = {
+const labelsZh: Record<string, string> = {
   id: "编号",
   lot: "批次",
   amount: "金额",
@@ -26,7 +27,7 @@ const labels: Record<string, string> = {
   client_id: "客户编号",
   minutes_over: "超温分钟数",
 };
-const label = (key: string) => labels[key] || key;
+const label = (key: string, lang: "zh" | "en" = "zh") => (lang === "en" ? key : labelsZh[key] || key);
 const escapeXml = (s: string) =>
   s
     .replace(/[\x00-\x08\x0b\x0c\x0e-\x1f]/g, "")
@@ -81,7 +82,7 @@ async function download(matrix: unknown[][], format: "csv" | "xlsx") {
       "_rels/.rels": link("officeDocument", "xl/workbook.xml"),
       "xl/_rels/workbook.xml.rels": link("worksheet", "worksheets/sheet1.xml"),
       "xl/workbook.xml": strToU8(
-        `<workbook xmlns="${main}" xmlns:r="${rel}"><sheets><sheet name="明细" sheetId="1" r:id="rId1"/></sheets></workbook>`,
+        `<workbook xmlns="${main}" xmlns:r="${rel}"><sheets><sheet name="Records" sheetId="1" r:id="rId1"/></sheets></workbook>`,
       ),
       "xl/worksheets/sheet1.xml": strToU8(
         `<worksheet xmlns="${main}"><sheetData>${sheet}</sheetData></worksheet>`,
@@ -93,7 +94,7 @@ async function download(matrix: unknown[][], format: "csv" | "xlsx") {
   }
   const a = document.createElement("a");
   a.href = URL.createObjectURL(file);
-  a.download = "查询明细." + format;
+  a.download = "records." + format;
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 30000);
 }
@@ -107,6 +108,7 @@ export function ResultTable({
   evidence?: string[];
   lineage?: (row: Row) => string[];
 }) {
+  const { lang, tr } = useI18n();
   const [search, setSearch] = useState("");
   const [column, sort] = useState("");
   const [direction, setDirection] = useState(1);
@@ -123,19 +125,19 @@ export function ResultTable({
           direction *
           (numeric(a[column]) && numeric(b[column])
             ? Number(a[column]) - Number(b[column])
-            : display(a[column]).localeCompare(display(b[column]), "zh", { numeric: true })),
+            : display(a[column]).localeCompare(display(b[column]), lang, { numeric: true })),
       );
     return list;
-  }, [column, search, direction, rows]);
+  }, [column, search, direction, rows, lang]);
   const start = Math.min(page, Math.max(0, Math.ceil(filtered.length / size) - 1)) * size;
   return (
     <div className="records">
       <div className="record-tools">
-        <strong>明细 · {filtered.length} 条</strong>
+        <strong>{tr(`明细 · ${filtered.length} 条`, `Records · ${filtered.length}`)}</strong>
         <input
           type="search"
-          placeholder="筛选明细"
-          aria-label="筛选明细"
+          placeholder={tr("筛选明细", "Filter records")}
+          aria-label={tr("筛选明细", "Filter records")}
           value={search}
           onChange={(e) => {
             setSearch(e.target.value);
@@ -159,7 +161,7 @@ export function ResultTable({
         <table>
           <thead>
             <tr>
-              <th aria-label="展开明细" />
+              <th aria-label={tr("展开明细", "Expand row")} />
               {cols.map((c) => (
                 <th
                   key={c}
@@ -174,7 +176,7 @@ export function ResultTable({
                       setPage(0);
                     }}
                   >
-                    {label(c)}
+                    {label(c, lang)}
                     {column === c ? direction > 0 ? " ↑" : " ↓" : <ArrowUpDown size={12} />}
                   </button>
                 </th>
@@ -189,7 +191,10 @@ export function ResultTable({
                 onClick={() => select(r === selected ? undefined : r)}
               >
                 <td>
-                  <button aria-expanded={r === selected} aria-label={`查看第 ${start + i + 1} 行依据`}>
+                  <button
+                    aria-expanded={r === selected}
+                    aria-label={tr(`查看第 ${start + i + 1} 行依据`, `Inspect row ${start + i + 1}`)}
+                  >
                     {r === selected ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
                   </button>
                 </td>
@@ -203,31 +208,31 @@ export function ResultTable({
           </tbody>
         </table>
       </div>
-      {!filtered.length && <p>没有符合条件的记录。</p>}
+      {!filtered.length && <p>{tr("没有符合条件的记录。", "No matching records.")}</p>}
       {filtered.length > size && (
         <div className="record-tools">
           <span>
             {start + 1}–{Math.min(start + size, filtered.length)} / {filtered.length}
           </span>
           <button className="btn" disabled={!start} onClick={() => setPage(start / size - 1)}>
-            上一页
+            {tr("上一页", "Prev")}
           </button>
           <button
             className="btn"
             disabled={start + size >= filtered.length}
             onClick={() => setPage(start / size + 1)}
           >
-            下一页
+            {tr("下一页", "Next")}
           </button>
         </div>
       )}
       {selected && rows.includes(selected) && (
         <section className="record-evidence">
-          <strong>记录与关联字段</strong>
+          <strong>{tr("记录与关联字段", "Record Details")}</strong>
           <dl>
             {cols.map((k) => (
               <div key={k}>
-                <dt>{label(k)}</dt>
+                <dt>{label(k, lang)}</dt>
                 <dd>{display(selected[k]) || "—"}</dd>
               </div>
             ))}
@@ -237,7 +242,7 @@ export function ResultTable({
           ))}
           {evidence.length > 0 && (
             <>
-              <strong>本次计算依据</strong>
+              <strong>{tr("本次计算依据", "Computation Evidence")}</strong>
               {evidence.map((s, i) => (
                 <p key={i}>{s}</p>
               ))}
