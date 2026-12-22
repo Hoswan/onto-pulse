@@ -63,9 +63,42 @@ async function req<T>(path: string, init?: RequestInit): Promise<T> {
   return (await res.json()) as T;
 }
 
+export interface ActionCandidate {
+  asset_id: string;
+  data_source_id: string;
+  data_source_name: string;
+  source_kind: string;
+  suggested_name: string;
+  suggested_display_name: string;
+  description: string;
+  binding_kind: "api_endpoint" | "mcp_tool";
+  binding_spec: { method?: string; path?: string; tool_name?: string };
+  input_schema: { type?: string; required?: string[]; properties?: Record<string, unknown> };
+  required_params: string[];
+  all_params: string[];
+  suggested_receipt_path: string;
+  suggested_receipt_field: string;
+  already_published: boolean;
+}
+
 export const api = {
   retireAction: (slug: string, id: string) =>
     req(`/namespaces/${slug}/actions/${id}`, { method: "DELETE" }),
+  listActionCandidates: (slug: string) =>
+    req<ActionCandidate[]>(`/namespaces/${slug}/actions/candidates`),
+  proposeActionCandidate: (
+    slug: string,
+    body: {
+      asset_id: string;
+      preset: "standard_approval" | "admin_only" | "strict_review";
+      display_name?: string;
+      description?: string;
+    },
+  ) =>
+    req<{ id: string; changeset_id: string; name: string; status: string; ontology_slug: string }>(
+      `/namespaces/${slug}/actions/propose-candidate`,
+      { method: "POST", body: JSON.stringify(body) },
+    ),
   options: () => req<{ oidc: boolean }>("/session/options"),
   identity: () => req<Identity>("/session"),
   login: (key: string) =>

@@ -222,6 +222,10 @@ async def extract_mining_baseline(
         elif str(src.kind) == "documents":
             document_sources.append(summary_entry)
 
+    from ontopulse.api.governance import discover_action_candidates
+
+    write_action_candidates = await discover_action_candidates(session, ns)
+
     return {
         "ok": True,
         "mining_stage": "l1_baseline",
@@ -240,7 +244,8 @@ async def extract_mining_baseline(
                 "objects, columns, PII markers, ORM/FK/business-key relations, and P0 conflicts; "
                 "then perform Stage 2 (L2) deep mining on the codebase, documents, and live samples "
                 "to enrich bilingual descriptions and add state-machine/SoD rules, governed metrics, "
-                "read-only QueryOperators (with sample_params), extracted Concept Wikis, and Playbooks. "
+                "read-only QueryOperators (with sample_params), governed write Actions (entity_kind='action'), "
+                "extracted Concept Wikis, and Playbooks. "
                 "Submit ONE unified proposal with `mining_mode: \"agent_l1_l2\"`."
             ),
             "missing_l2_dimensions": [
@@ -248,10 +253,12 @@ async def extract_mining_baseline(
                 "Frontend vs. backend validation discrepancies (entity_kind='conflict' or 'rule')",
                 "Governed business KPIs with validated SQL (entity_kind='metric')",
                 "Parameterized read-only QueryOperators with sample_params (entity_kind='operator')",
+                "Controlled write Actions with guardrails & approval policies (entity_kind='action')",
                 "Domain-rich bilingual display_name/description & doc-grounded Concept Wikis (entity_kind='wiki')",
             ],
             "codebase_sources": codebase_sources,
             "document_sources": document_sources,
+            "write_action_candidates": write_action_candidates,
         },
     }
 

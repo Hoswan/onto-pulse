@@ -354,7 +354,7 @@ async def publish_changeset_endpoint(
 
 class ExternalProposalItem(BaseModel):
     entity_kind: str = Field(
-        ..., pattern=r"^(class|relation|rule|metric|conflict|recipe|operator|playbook|wiki)$"
+        ..., pattern=r"^(class|relation|rule|metric|conflict|recipe|operator|playbook|wiki|action)$"
     )
     operation: str = "upsert"
     domain_tag: str = "general"
@@ -517,6 +517,13 @@ async def submit_external_proposal(
             bk = str(p.get("binding_kind") or "rest_api").lower()
             if bk not in ("rest_api", "mcp_tool", "sql"):
                 validation_errors.append(f"{prefix}: `binding_kind` 仅支持 rest_api / mcp_tool / sql")
+        elif it.entity_kind == "action":
+            from ontopulse.api.governance import ActionCreate
+
+            try:
+                ActionCreate.model_validate(p)
+            except Exception as exc:
+                validation_errors.append(f"{prefix}: 动作定义校验失败 ({exc})")
         elif it.entity_kind in ("playbook", "wiki"):
             if not str(p.get("content_markdown") or p.get("content") or "").strip():
                 validation_errors.append(f"{prefix}: 缺少必填正文 `content_markdown`")
@@ -542,7 +549,7 @@ async def submit_external_proposal(
     for it in body.items:
         bucket = (
             TriageBucket.P0_CONFLICT
-            if it.entity_kind in {"recipe", "metric", "conflict"}
+            if it.entity_kind in {"recipe", "metric", "conflict", "action"}
             else it.triage_bucket
             if it.triage_bucket
             in (TriageBucket.P0_CONFLICT, TriageBucket.P1_CORE, TriageBucket.P2_BATCH)

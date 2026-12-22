@@ -806,6 +806,8 @@ export function App() {
             ontologies={ontologies}
             refresh={() => loadWorkspace(activeNs)}
             inbox={() => navigate("inbox")}
+            openSources={() => navigate("sources")}
+            openReview={() => navigate("review")}
           />
         )}
         {identity && (view === "desk" || view === "mine") && loadedSpace === activeNs && (

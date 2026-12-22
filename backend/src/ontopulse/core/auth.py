@@ -249,12 +249,12 @@ class OptionalAdminTokenMiddleware(BaseHTTPMiddleware):
                     allowed = True
                 if profile.role in ("steward", "data_engineer"):
                     allowed = allowed or re.fullmatch(
-                        r"GET (sources|changesets(/[^/]+)?|evaluations/.*|ontologies(/.*)?|metrics|actions|experiences|runtimes|tasks(/events)?|mining/drift|action-requests|alerts)|POST (changesets/[^/]+/preview|evaluations/runs|exec/action)",
+                        r"GET (sources|changesets(/[^/]+)?|evaluations/.*|ontologies(/.*)?|metrics|actions(/candidates)?|experiences|runtimes|tasks(/events)?|mining/drift|action-requests|alerts)|POST (changesets/[^/]+/preview|evaluations/runs|exec/action)",
                         route,
                     )
                 if profile.role == "data_engineer":
                     allowed = allowed or re.fullmatch(
-                        r"(GET|POST|PUT|PATCH|DELETE) (sources(/.*)?|mining(/.*)?|runtimes(/.*)?|jobs(/.*)?|tasks(/.*)?|metrics|actions|experiences|ontologies/import/w3c|changesets/propose)",
+                        r"(GET|POST|PUT|PATCH|DELETE) (sources(/.*)?|mining(/.*)?|runtimes(/.*)?|jobs(/.*)?|tasks(/.*)?|metrics|actions(/.*)?|experiences|ontologies/import/w3c|changesets/propose)",
                         route,
                     )
                 if profile.role == "steward":

@@ -176,15 +176,16 @@ class RestApiConnector(BaseConnector):
                 )
             )
 
-        # 2. Extract OpenAPI GET/POST endpoints
+        # 2. Extract OpenAPI GET/POST/PUT/PATCH/DELETE endpoints
         paths = spec.get("paths") or {}
+        comp_schemas = (spec.get("components") or {}).get("schemas") or {}
         chunk_idx = 0
         for path_str, methods in paths.items():
             if not isinstance(methods, dict):
                 continue
             for method_name, op in methods.items():
                 method_up = method_name.upper()
-                if method_up not in ("GET", "POST"):
+                if method_up not in ("GET", "POST", "PUT", "PATCH", "DELETE"):
                     continue
                 if not isinstance(op, dict):
                     continue
@@ -204,6 +205,23 @@ class RestApiConnector(BaseConnector):
                     for pr in (op.get("parameters") or [])
                     if isinstance(pr, dict)
                 ]
+                req_input_schema: dict[str, Any] = {}
+                try:
+                    rb = (op.get("requestBody") or {}).get("content") or {}
+                    rb_json = rb.get("application/json") or {}
+                    rb_sch = rb_json.get("schema") or {}
+                    if isinstance(rb_sch, dict) and "$ref" in rb_sch:
+                        ref_name = str(rb_sch["$ref"]).rsplit("/", 1)[-1]
+                        rb_sch = comp_schemas.get(ref_name) or {}
+                    if isinstance(rb_sch, dict) and rb_sch:
+                        req_input_schema = {
+                            "type": "object",
+                            "properties": dict(rb_sch.get("properties") or {}),
+                            "required": list(rb_sch.get("required") or []),
+                        }
+                except Exception:
+                    req_input_schema = {}
+
                 resp_200 = (op.get("responses") or {}).get("200") or {}
                 schema_ref = ""
                 try:
@@ -229,6 +247,7 @@ class RestApiConnector(BaseConnector):
                             "path": path_str,
                             "read_only": method_up == "GET",
                             "parameters": params,
+                            "input_schema": req_input_schema,
                             "response_schema_ref": schema_ref,
                             "tags": op.get("tags") or [],
                         },

@@ -86,8 +86,8 @@ async def apply_manual(
                 .values(status="published")
             )
         return
-    if cs.origin != "manual":
-        raise HTTPException(422, "业务动作须由工作空间提交")
+    if cs.origin not in ("manual", "mining", "external_agent"):
+        raise HTTPException(422, "业务动作须由工作空间或受控挖掘提案提交")
     if item.entity_kind == "retire_action":
         act = await db.scalar(
             select(OntologyAction).where(

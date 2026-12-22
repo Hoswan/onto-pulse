@@ -1,8 +1,9 @@
 """Governance, Governed Metrics, Grant Profiles (RBAC/Firewall), Trace Feedback, Eval Suite, and BYOO Import."""
 
+import re
 import secrets
 import uuid
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, Field
@@ -17,18 +18,21 @@ from ontopulse.curation.manual import propose
 from ontopulse.curation.tickets import Settlement, reconcile, requests, ticket
 from ontopulse.evaluation.evaluator import auto_generate_eval_scenarios, run_evaluation_suite
 from ontopulse.evaluation.trace_miner import mine_traces_to_changeset, record_agent_trace
-from ontopulse.models.enums import LifecycleStatus, PersonaRole, RecipeTrustStatus
+from ontopulse.models.enums import AssetKind, LifecycleStatus, PersonaRole, RecipeTrustStatus
 from ontopulse.models.orm import (
     AgentTrace,
+    DataSource,
     EvalRun,
     EvalScenario,
     ExecutionRecipe,
     GovernedMetric,
     GrantProfile,
+    Namespace,
     Ontology,
     OntologyAction,
     OntologyClass,
     OntologyProperty,
+    PhysicalAsset,
 )
 from ontopulse.retrieval.sql_firewall import validate_sql_firewall
 from ontopulse.w3c.importer import import_ontology_turtle
@@ -688,6 +692,236 @@ async def list_actions(
         }
         for a in rows
     ]
+
+
+class ActionCandidatePropose(BaseModel):
+    asset_id: uuid.UUID
+    preset: Literal["standard_approval", "admin_only", "strict_review"] = "standard_approval"
+    display_name: str | None = None
+    description: str | None = None
+    ontology_slug: str | None = None
+
+
+def _slugify_action_name(raw: str) -> str:
+    cleaned = re.sub(r"[^A-Za-z0-9_]+", "_", raw.strip()).strip("_").lower()
+    if not cleaned:
+        return "custom_action"
+    if cleaned[0].isdigit():
+        cleaned = f"act_{cleaned}"
+    return cleaned[:96]
+
+
+async def discover_action_candidates(
+    session: AsyncSession, ns: Namespace
+) -> list[dict[str, Any]]:
+    """Discover write-capable REST endpoints and MCP tools from connected data sources."""
+    sources = list(
+        (
+            await session.scalars(
+                select(DataSource).where(
+                    DataSource.namespace_id == ns.id,
+                    DataSource.kind.in_(["rest_api", "sap_odata", "mcp_server"]),
+                )
+            )
+        ).all()
+    )
+    if not sources:
+        return []
+    src_by_id = {s.id: s for s in sources}
+    assets = list(
+        (
+            await session.scalars(
+                select(PhysicalAsset).where(
+                    PhysicalAsset.data_source_id.in_(list(src_by_id.keys())),
+                    PhysicalAsset.kind.in_([AssetKind.API_ENDPOINT, AssetKind.MCP_TOOL]),
+                )
+            )
+        ).all()
+    )
+    existing_actions = list(
+        (
+            await session.scalars(
+                select(OntologyAction).where(
+                    OntologyAction.namespace_id == ns.id,
+                    OntologyAction.status == LifecycleStatus.PUBLISHED,
+                )
+            )
+        ).all()
+    )
+    published_keys: set[tuple[str, str]] = set()
+    for act in existing_actions:
+        sid = str(act.data_source_id or "")
+        spec = act.binding_spec_json or {}
+        key_val = str(spec.get("tool_name") or spec.get("path") or "").strip()
+        if sid and key_val:
+            published_keys.add((sid, key_val))
+
+    # Index potential receipt lookup GET endpoints per REST data source
+    receipt_paths_by_src: dict[uuid.UUID, str] = {}
+    for a in assets:
+        if a.kind != AssetKind.API_ENDPOINT:
+            continue
+        meta = a.metadata_json or {}
+        method_up = str(meta.get("method") or "GET").upper()
+        path_str = str(meta.get("path") or "")
+        if method_up == "GET" and "{request_id}" in path_str:
+            receipt_paths_by_src.setdefault(a.data_source_id, path_str)
+
+    candidates: list[dict[str, Any]] = []
+    for a in assets:
+        src = src_by_id.get(a.data_source_id)
+        if not src:
+            continue
+        meta = a.metadata_json or {}
+        if a.kind == AssetKind.API_ENDPOINT:
+            method_up = str(meta.get("method") or "GET").upper()
+            path_str = str(meta.get("path") or "")
+            is_read_only = meta.get("read_only")
+            if is_read_only is True or method_up == "GET" or not path_str.startswith("/"):
+                continue
+            if method_up not in ("POST", "PUT", "PATCH", "DELETE"):
+                continue
+            raw_schema = dict(meta.get("input_schema") or {})
+            props = dict(raw_schema.get("properties") or {})
+            req_list = [str(r) for r in (raw_schema.get("required") or []) if r]
+            for pr in meta.get("parameters") or []:
+                if isinstance(pr, dict) and pr.get("name"):
+                    pname = str(pr["name"])
+                    props.setdefault(
+                        pname,
+                        {"type": "string", "description": str(pr.get("description") or "")},
+                    )
+                    if pr.get("required") and pname not in req_list:
+                        req_list.append(pname)
+            # Extract {param} path placeholders as required inputs
+            for placeholder in re.findall(r"\{([A-Za-z0-9_]+)\}", path_str):
+                props.setdefault(placeholder, {"type": "string"})
+                if placeholder not in req_list:
+                    req_list.append(placeholder)
+            input_schema: dict[str, Any] = {
+                "type": "object",
+                "properties": props,
+                "required": req_list,
+            }
+            binding_kind = "api_endpoint"
+            binding_spec = {"method": method_up, "path": path_str}
+            dedup_key = (str(src.id), path_str)
+            rec_path = receipt_paths_by_src.get(src.id, "")
+            rec_field = "receipt_id" if rec_path else ""
+        else:
+            if meta.get("read_only") is True:
+                continue
+            tool_name = str(meta.get("tool_name") or a.name)
+            raw_schema = dict(meta.get("input_schema") or {})
+            props = dict(raw_schema.get("properties") or {})
+            req_list = [str(r) for r in (raw_schema.get("required") or []) if r]
+            input_schema = {
+                "type": "object",
+                "properties": props,
+                "required": req_list,
+            }
+            binding_kind = "mcp_tool"
+            binding_spec = {"tool_name": tool_name}
+            dedup_key = (str(src.id), tool_name)
+            rec_path = ""
+            rec_field = ""
+
+        suggested_name = _slugify_action_name(a.name)
+        desc = (a.description or "").strip()
+        disp = desc if (desc and len(desc) <= 36) else a.name
+        candidates.append(
+            {
+                "asset_id": str(a.id),
+                "data_source_id": str(src.id),
+                "data_source_name": src.name,
+                "source_kind": src.kind,
+                "suggested_name": suggested_name,
+                "suggested_display_name": disp,
+                "description": desc or f"Execute {a.name} via {src.name}",
+                "binding_kind": binding_kind,
+                "binding_spec": binding_spec,
+                "input_schema": input_schema,
+                "required_params": req_list,
+                "all_params": list(props.keys()),
+                "suggested_receipt_path": rec_path,
+                "suggested_receipt_field": rec_field,
+                "already_published": dedup_key in published_keys,
+            }
+        )
+
+    candidates.sort(key=lambda c: (c["already_published"], c["data_source_name"], c["suggested_name"]))
+    return candidates
+
+
+@router.get("/actions/candidates")
+async def list_action_candidates(
+    slug: str,
+    session: AsyncSession = Depends(get_db_session),
+) -> list[dict[str, Any]]:
+    ns = await get_namespace_or_404(session, slug)
+    return await discover_action_candidates(session, ns)
+
+
+@router.post("/actions/propose-candidate", status_code=status.HTTP_201_CREATED)
+async def propose_action_candidate(
+    slug: str,
+    body: ActionCandidatePropose,
+    session: AsyncSession = Depends(get_db_session),
+) -> dict[str, Any]:
+    ns = await get_namespace_or_404(session, slug)
+    candidates = await discover_action_candidates(session, ns)
+    cand = next((c for c in candidates if c["asset_id"] == str(body.asset_id)), None)
+    if cand is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="候选动作资产不存在或非可写接口")
+
+    # Pick active published domain ontology slug unless explicitly specified
+    onto_slug = body.ontology_slug
+    if not onto_slug:
+        dom_onto = await session.scalar(
+            select(Ontology)
+            .where(
+                Ontology.namespace_id == ns.id,
+                Ontology.kind == "induced",
+                Ontology.status == LifecycleStatus.PUBLISHED,
+            )
+            .order_by(Ontology.updated_at.desc())
+        )
+        onto_slug = dom_onto.slug if dom_onto else "manual"
+
+    if body.preset == "admin_only":
+        submit_roles: list[Literal["admin", "steward", "data_engineer", "consumer"]] = ["admin", "steward"]
+        review_roles: list[Literal["admin", "steward"]] = ["admin"]
+        ttl_minutes = 30
+    elif body.preset == "strict_review":
+        submit_roles = ["steward", "data_engineer"]
+        review_roles = ["admin"]
+        ttl_minutes = 15
+    else:
+        submit_roles = ["admin", "steward", "data_engineer"]
+        review_roles = ["admin", "steward"]
+        ttl_minutes = 30
+
+    policy = ActionPolicy(
+        mode="generic",
+        submit_roles=submit_roles,
+        review_roles=review_roles,
+        ttl_minutes=ttl_minutes,
+        receipt_path=cand["suggested_receipt_path"],
+        receipt_field=cand["suggested_receipt_field"],
+    )
+    action_body = ActionCreate(
+        ontology_slug=onto_slug,
+        name=cand["suggested_name"],
+        display_name=(body.display_name or cand["suggested_display_name"]).strip(),
+        description=(body.description or cand["description"]).strip(),
+        data_source_id=uuid.UUID(cand["data_source_id"]),
+        binding_kind=cand["binding_kind"],
+        binding_spec=cand["binding_spec"],
+        input_schema=cand["input_schema"],
+        policy=policy,
+        requires_confirmation=True,
+    )
+    return await propose(session, ns, "action", action_body.model_dump(mode="json"), onto_slug)
 
 
 @router.post("/actions", status_code=status.HTTP_201_CREATED)
