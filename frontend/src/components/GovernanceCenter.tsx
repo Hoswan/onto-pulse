@@ -225,6 +225,7 @@ export function GovernanceCenter({
   const [byooSlug, setByooSlug] = useState("");
   const [byooName, setByooName] = useState("");
   const [byooTurtle, setByooTurtle] = useState("");
+  const [opsAnalytics, setOpsAnalytics] = useState<Awaited<ReturnType<typeof api.getOperationalAnalytics>> | null>(null);
 
   const evaluation = section === "eval" || section === "scenarios";
   const published = ontologies.some((o) => o.kind !== "builtin" && o.status === "published");
@@ -232,12 +233,14 @@ export function GovernanceCenter({
   const loadGovernance = useCallback(async () => {
     // Evaluating a published version never requires admin settings or grant details.
     if (evaluation) {
-      const [scenarios, available] = await Promise.all([
+      const [scenarios, available, analytics] = await Promise.all([
         api.listEvalScenarios(namespaceSlug),
         admin ? api.listRuntimes(namespaceSlug) : Promise.resolve([]),
+        api.getOperationalAnalytics(namespaceSlug).catch(() => null),
       ]);
       setEvalScenarios(scenarios);
       setRuntimes(available);
+      setOpsAnalytics(analytics);
       return;
     }
     const [llmCfg, mList, expList, gList, scList, lgRes, rtList, taskList, viewList] =
@@ -1978,6 +1981,64 @@ export function GovernanceCenter({
                   </button>
                 )}
               </div>
+              {opsAnalytics && (
+                <div className="living-stat-grid" style={{ marginBottom: 16 }}>
+                  <div className="living-stat-card">
+                    <div className="living-stat-label">{tr("Wiki 覆盖率", "Wiki Coverage")}</div>
+                    <div className="living-stat-val tabular">
+                      {opsAnalytics.coverage.wiki_coverage_pct}%
+                      <span className="living-stat-meta">
+                        {tr(
+                          `${opsAnalytics.coverage.published_wikis} Wiki · ${opsAnalytics.coverage.published_playbooks} Playbook`,
+                          `${opsAnalytics.coverage.published_wikis} Wikis · ${opsAnalytics.coverage.published_playbooks} Playbooks`,
+                        )}
+                      </span>
+                    </div>
+                  </div>
+                  <div className="living-stat-card">
+                    <div className="living-stat-label">{tr("消费轨迹统计", "Trace Telemetry")}</div>
+                    <div className="living-stat-val tabular">
+                      {opsAnalytics.traces.total}
+                      <span className="living-stat-meta">
+                        {opsAnalytics.traces.avg_latency_ms} ms ·{" "}
+                        {tr(
+                          `${opsAnalytics.traces.top_error_codes.reduce((s, e) => s + e.count, 0)} 异常`,
+                          `${opsAnalytics.traces.top_error_codes.reduce((s, e) => s + e.count, 0)} errors`,
+                        )}
+                      </span>
+                    </div>
+                  </div>
+                  <div className="living-stat-card">
+                    <div className="living-stat-label">{tr("受控写动作", "Action Requests")}</div>
+                    <div className="living-stat-val tabular">
+                      {opsAnalytics.actions.total_requests}
+                      <span className="living-stat-meta">
+                        {tr(
+                          `成功 ${opsAnalytics.actions.by_state.succeeded || 0} · 待核实 ${opsAnalytics.actions.by_state.uncertain || 0}`,
+                          `OK ${opsAnalytics.actions.by_state.succeeded || 0} · Pending ${opsAnalytics.actions.by_state.uncertain || 0}`,
+                        )}
+                      </span>
+                    </div>
+                  </div>
+                  <div className="living-stat-card">
+                    <div className="living-stat-label">{tr("运行时韧性", "Runtime Resilience")}</div>
+                    <div className="living-stat-val tabular">
+                      {opsAnalytics.resilience.backend.toUpperCase()}
+                      <span className="living-stat-meta">
+                        RPM {opsAnalytics.resilience.rate_limits_rpm.global}/
+                        {opsAnalytics.resilience.rate_limits_rpm.source}/
+                        {opsAnalytics.resilience.rate_limits_rpm.actor}
+                        {opsAnalytics.resilience.open_circuits.length > 0
+                          ? tr(
+                              ` · ${opsAnalytics.resilience.open_circuits.length} 熔断`,
+                              ` · ${opsAnalytics.resilience.open_circuits.length} open`,
+                            )
+                          : ""}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              )}
               {(!published || pendingCount > 0) && (
                 <div className="eval-guidance">
                   <span>

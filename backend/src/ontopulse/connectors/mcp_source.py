@@ -365,7 +365,11 @@ class McpSourceConnector(BaseConnector):
 
         endpoint = self._endpoint()
         src_key = f"mcp:{endpoint}"
+        from ontopulse.core.auth import actor
+
         cb = get_circuit_breaker()
+        if rl_err := cb.check_rate_limit(src_key, actor.get()):
+            return ProbeResult(ok=False, summary=rl_err.error, error_info=rl_err.to_dict())
         if open_err := cb.check_open(src_key):
             return ProbeResult(ok=False, summary=open_err.error, error_info=open_err.to_dict())
 

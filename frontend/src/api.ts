@@ -443,4 +443,39 @@ export const api = {
     req<TargetWikiResponse>(
       `/namespaces/${slug}/schema/wiki/${encodeURIComponent(targetRef)}?kind=${encodeURIComponent(kind)}`,
     ),
+  getOperationalAnalytics: (slug: string) =>
+    req<{
+      namespace: string;
+      coverage: {
+        published_objects: number;
+        published_relations: number;
+        published_operators: number;
+        published_metrics: number;
+        published_actions: number;
+        published_wikis: number;
+        published_playbooks: number;
+        wiki_coverage_pct: number;
+        unused_objects: string[];
+      };
+      traces: {
+        total: number;
+        avg_latency_ms: number;
+        positive_feedback: number;
+        negative_feedback: number;
+        routes: Record<string, number>;
+        top_error_codes: Array<{ error_code: string; count: number }>;
+        top_entities: Array<{ name: string; hits: number }>;
+      };
+      actions: {
+        total_requests: number;
+        by_state: Record<string, number>;
+      };
+      sources: { total: number; active: number };
+      resilience: {
+        backend: string;
+        rate_limits_rpm: { global: number; source: number; actor: number };
+        open_circuits: Array<{ source_key: string; remaining_seconds: number; last_error_code: string }>;
+        max_concurrent_per_source: number;
+      };
+    }>(`/namespaces/${slug}/operations/analytics`),
 };

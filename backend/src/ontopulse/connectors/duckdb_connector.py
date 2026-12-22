@@ -122,21 +122,38 @@ class DuckDbConnector(BaseConnector):
             except Exception:
                 pass
 
+            profile_cols_enabled = bool(self.scope_filter.get("profile_columns", True))
+            max_profile_cols = int(
+                self.scope_filter.get("max_profile_columns") or settings.max_profile_columns
+            )
+            exact_count = bool(self.scope_filter.get("exact_row_count", False))
+            count_cap = int(
+                self.scope_filter.get("max_exact_count_rows") or settings.max_exact_count_rows
+            )
+
             for logical_name, sql_ref in tables:
                 tbl_qname = f"{path_label}.{logical_name}"
                 short_name = logical_name.split(".")[-1]
-                row_count_res = conn.execute(f"SELECT COUNT(*) FROM {sql_ref}").fetchone()
-                row_count = int(row_count_res[0]) if row_count_res else 0
+                if exact_count:
+                    row_count_res = conn.execute(f"SELECT COUNT(*) FROM {sql_ref}").fetchone()
+                    row_count = int(row_count_res[0]) if row_count_res else 0
+                else:
+                    row_count_res = conn.execute(
+                        f"SELECT COUNT(*) FROM (SELECT 1 FROM {sql_ref} LIMIT {count_cap})"
+                    ).fetchone()
+                    row_count = int(row_count_res[0]) if row_count_res else 0
 
                 desc_rows = conn.execute(f"DESCRIBE SELECT * FROM {sql_ref}").fetchall()
                 table_pk_cols = list(declared_pks.get(short_name.lower()) or [])
 
                 col_records: list[dict[str, Any]] = []
                 col_assets: list[DiscoveredAsset] = []
+                profiled_so_far = 0
                 for col_name, col_type, nullable, key_flag, default_val, _extra in desc_rows:
                     q_col = _quote_duck(col_name)
                     col_stats: dict[str, Any] = {}
-                    if row_count > 0:
+                    if row_count > 0 and profile_cols_enabled and profiled_so_far < max_profile_cols:
+                        profiled_so_far += 1
                         try:
                             agg = conn.execute(
                                 f"SELECT COUNT(*), COUNT({q_col}), COUNT(DISTINCT {q_col}) "

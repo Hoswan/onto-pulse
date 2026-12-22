@@ -18,7 +18,6 @@ Welcome to the **onto-pulse** documentation center. All core guides are maintain
 
 - [Decision Workflows & Governance](decision-workflows.md) — End-to-end decision desk workflows, access grants, row-level scoping, and release verification.
 - [Controlled Write Actions, Approvals & Reconciliation](decision-actions.md) — Risk tiers, 3-point recomputation, `ActionClaim` idempotency, auto-resume, and destination receipt reconciliation.
-- [Validation Reports](validation-2026-12-16.md) — Multi-round independent Agent validation logs ([Dec 12](validation-2026-12-12.md), [Dec 14](validation-2026-12-14.md), [Dec 16](validation-2026-12-16.md)).
 
 ## Examples
 

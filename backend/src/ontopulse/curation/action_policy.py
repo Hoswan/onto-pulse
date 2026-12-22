@@ -67,12 +67,78 @@ class Condition(BaseModel):
         return {"gt": a > b, "gte": a >= b, "lt": a < b, "lte": a <= b}[self.op]
 
 
+class FactCheck(BaseModel):
+    """Declarative cross-ontology real-time fact guardrail evaluated before submit/approve/execute."""
+
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+    label: str = Field(min_length=1, max_length=160)
+    target_class: str = Field(min_length=1, max_length=128)
+    filters: dict[str, Any] = Field(default_factory=dict)
+    op: Literal[
+        "count_eq",
+        "count_gt",
+        "count_gte",
+        "count_lt",
+        "count_lte",
+        "any_field_eq",
+        "no_field_eq",
+        "all_field_eq",
+    ] = "count_eq"
+    field: str = Field(default="", max_length=128)
+    value: str | int | float | bool = 0
+    failure_policy: Literal["block", "warn"] = "block"
+
+    @model_validator(mode="after")
+    def validate_fact_check(self) -> "FactCheck":
+        if self.op.endswith("_field_eq") and not self.field:
+            raise ValueError("字段类跨本体护栏必须指定 field")
+        if self.op.startswith("count_"):
+            try:
+                number(self.value)
+            except (InvalidOperation, ValueError) as exc:
+                raise ValueError("计数类跨本体护栏需要数值阈值") from exc
+        return self
+
+    def resolve_filters(self, params: Row) -> dict[str, Any]:
+        resolved: dict[str, Any] = {}
+        for k, raw in self.filters.items():
+            if isinstance(raw, str) and raw.startswith("{{params.") and raw.endswith("}}"):
+                param_key = raw[len("{{params.") : -2].strip()
+                if param_key not in params or params[param_key] in (None, ""):
+                    raise ValueError(f"缺少跨本体护栏所需参数：{param_key}")
+                resolved[k] = params[param_key]
+            else:
+                resolved[k] = raw
+        return resolved
+
+    def matches_rows(self, rows: list[Row]) -> bool:
+        cnt = len(rows)
+        if self.op.startswith("count_"):
+            target = number(self.value)
+            actual = Decimal(cnt)
+            return {
+                "count_eq": actual == target,
+                "count_gt": actual > target,
+                "count_gte": actual >= target,
+                "count_lt": actual < target,
+                "count_lte": actual <= target,
+            }[self.op]
+        if self.op == "any_field_eq":
+            return any(r.get(self.field) == self.value for r in rows)
+        if self.op == "no_field_eq":
+            return all(r.get(self.field) != self.value for r in rows)
+        if self.op == "all_field_eq":
+            return bool(rows) and all(r.get(self.field) == self.value for r in rows)
+        return False
+
+
 class ActionPolicy(BaseModel):
     model_config = ConfigDict(extra="forbid")
     mode: Literal["decision_batch", "generic"] = "decision_batch"
     recipe: str = Field(default="", max_length=128)
     bindings: dict[str, Literal["ids", "amount", "count", "items"]] = Field(default_factory=dict)
     conditions: list[Condition] = Field(default_factory=list, max_length=24)
+    fact_checks: list[FactCheck] = Field(default_factory=list, max_length=12)
     submit_roles: list[Literal["admin", "steward", "data_engineer", "consumer"]] = Field(
         default=["admin", "steward", "data_engineer"], min_length=1
     )
@@ -123,7 +189,12 @@ class ActionPolicy(BaseModel):
             if not {"ids", "items"}.intersection(self.bindings.values()) or not all(self.bindings):
                 raise ValueError("必须绑定对象编号或明细")
         else:
-            if self.bindings or self.once_per_object or "consumer" in self.submit_roles:
+            if self.bindings or self.once_per_object:
+                raise ValueError("业务查询角色与对象约束必须绑定已验证的计算方案")
+            if "consumer" in self.submit_roles and not (
+                self.mode == "generic"
+                and (self.submit_grants or self.conditions or self.fact_checks)
+            ):
                 raise ValueError("业务查询角色与对象约束必须绑定已验证的计算方案")
             if any(c.scope != "params" for c in self.conditions):
                 raise ValueError("未绑定计算方案时，护栏条件仅支持 params 作用域")
@@ -170,6 +241,79 @@ class ActionPolicy(BaseModel):
         return role in (self.review_roles if review else self.submit_roles) and (
             not allow or (grant is not None and grant.id in allow)
         )
+
+
+async def evaluate_fact_guardrails(
+    db: AsyncSession,
+    namespace_id: uuid.UUID,
+    policy: ActionPolicy,
+    params: Row,
+    grant: GrantProfile | None = None,
+) -> tuple[list[str], list[str], list[Row]]:
+    """Query live published ontology facts before action submit/approve/execute."""
+    if not policy.fact_checks:
+        return [], [], []
+
+    from ontopulse.retrieval.resolver import query_ontology_object
+
+    passed: list[str] = []
+    warnings: list[str] = []
+    evidences: list[Row] = []
+
+    for fc in policy.fact_checks:
+        try:
+            resolved_filters = fc.resolve_filters(params)
+        except ValueError as exc:
+            if fc.failure_policy == "warn":
+                warnings.append(f"{fc.label}（{exc}）")
+                continue
+            raise ValueError(f"未满足跨本体事实护栏：{fc.label}（{exc}）") from exc
+
+        res = await query_ontology_object(
+            db,
+            namespace_id=namespace_id,
+            class_name=fc.target_class,
+            filters=resolved_filters,
+            limit=100,
+            grant=grant,
+        )
+        if not res.get("ok") or res.get("incomplete"):
+            reason = str(res.get("error") or "目标本体数据不可用或返回不完整")
+            evidences.append(
+                {
+                    "label": fc.label,
+                    "target_class": fc.target_class,
+                    "filters": resolved_filters,
+                    "passed": False,
+                    "error": reason,
+                }
+            )
+            if fc.failure_policy == "warn":
+                warnings.append(f"{fc.label}（核验降级：{reason}）")
+                continue
+            raise ValueError(f"无法核验跨本体事实护栏：{fc.label}（{reason}）")
+
+        rows = list(res.get("rows") or [])
+        ok = fc.matches_rows(rows)
+        evidences.append(
+            {
+                "label": fc.label,
+                "target_class": fc.target_class,
+                "filters": resolved_filters,
+                "row_count": len(rows),
+                "op": fc.op,
+                "passed": ok,
+                "failure_policy": fc.failure_policy,
+            }
+        )
+        if ok:
+            passed.append(fc.label)
+        elif fc.failure_policy == "warn":
+            warnings.append(fc.label)
+        else:
+            raise ValueError(f"未满足跨本体事实护栏：{fc.label}")
+
+    return passed, warnings, evidences
 
 
 def policy_for(action: OntologyAction) -> ActionPolicy:

@@ -48,14 +48,23 @@ class Settings(BaseSettings):
     llm_base_url: str = "https://api.openai.com/v1"
     llm_api_key: str = ""
     llm_model: str = "gpt-4o"
+    eval_judge_model: str = ""
     embedding_model: str = "text-embedding-3-small"
     embedding_dim: int = 1536
 
     # Connector & safety limits
     query_timeout_seconds: int = Field(default=15, ge=1, le=300)
     max_sample_rows: int = Field(default=5000, ge=10, le=100000)
+    max_exact_count_rows: int = Field(default=100_000, ge=1000, le=10_000_000)
+    max_profile_columns: int = Field(default=40, ge=1, le=500)
     max_top_k_values: int = Field(default=20, ge=1, le=100)
     max_file_size_mb: int = Field(default=50, ge=1, le=500)
+
+    # Distributed resilience & 3-tier RPM rate limiting (Redis optional; falls back to memory)
+    redis_url: str = ""
+    rate_limit_global_rpm: int = Field(default=600, ge=0, le=100000)
+    rate_limit_source_rpm: int = Field(default=180, ge=0, le=100000)
+    rate_limit_actor_rpm: int = Field(default=120, ge=0, le=100000)
 
     # Worker settings
     worker_poll_interval: float = Field(default=1.0, ge=0.1, le=60.0)

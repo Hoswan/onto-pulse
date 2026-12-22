@@ -362,8 +362,13 @@ class RestApiConnector(BaseConnector):
         cb = get_circuit_breaker()
         src_key = self._source_key()
 
-        if action != "call_request" and (open_err := cb.check_open(src_key)):
-            return ProbeResult(ok=False, summary=open_err.error, error_info=open_err.to_dict())
+        if action != "call_request":
+            from ontopulse.core.auth import actor
+
+            if rl_err := cb.check_rate_limit(src_key, actor.get()):
+                return ProbeResult(ok=False, summary=rl_err.error, error_info=rl_err.to_dict())
+            if open_err := cb.check_open(src_key):
+                return ProbeResult(ok=False, summary=open_err.error, error_info=open_err.to_dict())
 
         try:
             with cb.bulkhead(src_key), httpx.Client(

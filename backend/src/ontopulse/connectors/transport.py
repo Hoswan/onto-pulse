@@ -17,8 +17,11 @@ _OAUTH_TOKEN_CACHE: dict[str, tuple[str, float]] = {}
 
 
 def clear_token_cache() -> None:
+    from ontopulse.connectors.resilience import get_circuit_breaker
+
     with _TOKEN_CACHE_LOCK:
         _OAUTH_TOKEN_CACHE.clear()
+    get_circuit_breaker().clear_cached_tokens()
 
 
 def tls(config: Row) -> ssl.SSLContext | bool:
@@ -33,12 +36,19 @@ def tls(config: Row) -> ssl.SSLContext | bool:
 def headers(config: Row, base: dict[str, str]) -> dict[str, str]:
     oauth = config.get("oauth2")
     if oauth:
+        from ontopulse.connectors.resilience import get_circuit_breaker
+
         url = oauth["token_url"]
         if not url.startswith("https://"):
             raise ValueError("OAuth 令牌地址需要 HTTPS")
         cache_key = hashlib.sha256(
             f"{url}|{oauth['client_id']}|{oauth.get('scope', '')}".encode()
         ).hexdigest()
+        cb = get_circuit_breaker()
+        shared_tok = cb.get_cached_token(cache_key)
+        if shared_tok:
+            base["Authorization"] = "Bearer " + shared_tok
+            return base
         now = time.monotonic()
         with _TOKEN_CACHE_LOCK:
             cached = _OAUTH_TOKEN_CACHE.get(cache_key)
@@ -64,6 +74,7 @@ def headers(config: Row, base: dict[str, str]) -> dict[str, str]:
                 ttl = max(5.0, expires_in - margin)
                 with _TOKEN_CACHE_LOCK:
                     _OAUTH_TOKEN_CACHE[cache_key] = (token, now + ttl)
+                cb.set_cached_token(cache_key, token, ttl)
         base["Authorization"] = "Bearer " + token
     return base
 

@@ -175,6 +175,8 @@ async def requests(
                         "unit",
                         "summary",
                         "checks",
+                        "warnings",
+                        "fact_evidence",
                         "items",
                         "evidence",
                         "fingerprint",

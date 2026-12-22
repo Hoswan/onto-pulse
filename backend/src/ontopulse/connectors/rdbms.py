@@ -119,6 +119,79 @@ class RdbmsConnector(BaseConnector):
         finally:
             engine.dispose()
 
+    def _estimate_row_count(
+        self,
+        conn: Any,
+        dialect: str,
+        schema: str | None,
+        table: str,
+        q_tbl: str,
+    ) -> tuple[int, bool]:
+        """Estimate row count via O(1) catalog metadata on PG/MySQL or bounded probe, avoiding full-table COUNT(*)."""
+        settings = get_settings()
+        exact_requested = bool(self.scope_filter.get("exact_row_count", False))
+        cap = int(self.scope_filter.get("max_exact_count_rows") or settings.max_exact_count_rows)
+
+        if exact_requested:
+            return int(conn.execute(text(f"SELECT COUNT(*) FROM {q_tbl}")).scalar() or 0), False
+
+        if dialect == "postgresql":
+            try:
+                est = conn.execute(
+                    text(
+                        "SELECT c.reltuples::bigint FROM pg_catalog.pg_class c "
+                        "JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace "
+                        "WHERE c.relname = :tbl AND n.nspname = :sch"
+                    ),
+                    {"tbl": table, "sch": schema or "public"},
+                ).scalar()
+                if est is not None and int(est) > 0:
+                    return int(est), True
+            except Exception:
+                pass
+        elif dialect in ("mysql", "starrocks"):
+            try:
+                est = conn.execute(
+                    text(
+                        "SELECT TABLE_ROWS FROM information_schema.tables "
+                        "WHERE table_schema = COALESCE(:sch, DATABASE()) AND table_name = :tbl"
+                    ),
+                    {"tbl": table, "sch": schema},
+                ).scalar()
+                if est is not None and int(est) > 0:
+                    return int(est), True
+            except Exception:
+                pass
+
+        # Safe bounded probe for small/unanalyzed tables or SQLite/warehouse dialects
+        bounded = int(
+            conn.execute(
+                text(f"SELECT COUNT(*) FROM (SELECT 1 FROM {q_tbl} LIMIT :cap) AS _c"),
+                {"cap": cap},
+            ).scalar()
+            or 0
+        )
+        return bounded, bounded >= cap
+
+    @staticmethod
+    def _prioritize_profile_columns(columns: Any, limit: int) -> list[dict[str, Any]]:
+        """Keep PK/FK/status/type/code/time columns first when capping ultra-wide enterprise tables."""
+        cols = list(columns)
+        if len(cols) <= limit:
+            return cols
+
+        def _score(col: dict[str, Any]) -> int:
+            name = str(col.get("name", "")).lower()
+            if name == "id" or name.endswith("_id"):
+                return 0
+            if any(k in name for k in ("status", "state", "type", "code", "kind", "tier", "env", "region")):
+                return 1
+            if any(k in name for k in ("time", "date", "_at", "amount", "price", "total", "count")):
+                return 2
+            return 3
+
+        return sorted(cols, key=_score)[:limit]
+
     def _profile_table(
         self,
         conn: Any,
@@ -128,8 +201,12 @@ class RdbmsConnector(BaseConnector):
         columns: Any,
     ) -> tuple[dict[str, Any], dict[str, dict[str, Any]]]:
         settings = get_settings()
-        sample_limit = settings.max_sample_rows
+        sample_limit = int(self.scope_filter.get("max_sample_rows") or settings.max_sample_rows)
         top_k = settings.max_top_k_values
+        profile_cols_enabled = bool(self.scope_filter.get("profile_columns", True))
+        max_profile_cols = int(
+            self.scope_filter.get("max_profile_columns") or settings.max_profile_columns
+        )
 
         q_tbl = (
             f"{_quote_ident(schema, dialect)}.{_quote_ident(table, dialect)}"
@@ -137,17 +214,24 @@ class RdbmsConnector(BaseConnector):
             else _quote_ident(table, dialect)
         )
 
-        row_count = int(conn.execute(text(f"SELECT COUNT(*) FROM {q_tbl}")).scalar() or 0)
+        row_count, row_count_estimated = self._estimate_row_count(conn, dialect, schema, table, q_tbl)
         table_stats: dict[str, Any] = {
             "row_count": row_count,
+            "row_count_estimated": row_count_estimated,
             "profiled_sample_limit": sample_limit,
         }
 
         col_stats: dict[str, dict[str, Any]] = {}
-        if row_count == 0:
+        if row_count == 0 or not profile_cols_enabled:
+            table_stats["profiled_columns_count"] = 0
             return table_stats, col_stats
 
-        for col in columns:
+        target_cols = self._prioritize_profile_columns(columns, max_profile_cols)
+        table_stats["profiled_columns_count"] = len(target_cols)
+        if len(list(columns)) > len(target_cols):
+            table_stats["columns_profiling_capped"] = True
+
+        for col in target_cols:
             col_name = col["name"]
             q_col = _quote_ident(col_name, dialect)
             stats: dict[str, Any] = {}

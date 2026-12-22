@@ -179,6 +179,17 @@ async def verify(
         ctx["checks"] = [*list(ctx.get("checks") or []), *passed_param_checks]
     if param_warnings:
         ctx["warnings"] = [*list(ctx.get("warnings") or []), *param_warnings]
+    if policy.fact_checks:
+        from ontopulse.curation.action_policy import evaluate_fact_guardrails
+
+        fact_passed, fact_warnings, fact_evidence = await evaluate_fact_guardrails(
+            db, action.namespace_id, policy, params, grant
+        )
+        if fact_passed:
+            ctx["checks"] = [*list(ctx.get("checks") or []), *fact_passed]
+        if fact_warnings:
+            ctx["warnings"] = [*list(ctx.get("warnings") or []), *fact_warnings]
+        ctx["fact_evidence"] = fact_evidence
     return params, sha256_json(
         [
             ctx["action"],

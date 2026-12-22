@@ -171,7 +171,7 @@ Browse the complete bilingual documentation index in **[docs/README.md](docs/REA
 - [Production Deployment & Operations](docs/deployment.md) ([中文](docs/zh-CN/deployment.md))
 - [Decision Workflows & Governance](docs/decision-workflows.md)
 - [Controlled Actions, Approvals & Reconciliation](docs/decision-actions.md)
-- [Validation Reports](docs/validation-2026-12-16.md) · [CHANGELOG](CHANGELOG.md) · [CONTRIBUTING](CONTRIBUTING.md) · [SECURITY](SECURITY.md) · [CODE OF CONDUCT](CODE_OF_CONDUCT.md)
+- [CHANGELOG](CHANGELOG.md) · [CONTRIBUTING](CONTRIBUTING.md) · [SECURITY](SECURITY.md) · [CODE OF CONDUCT](CODE_OF_CONDUCT.md)
 
 ---
 

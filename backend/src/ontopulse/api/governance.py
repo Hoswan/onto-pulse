@@ -934,6 +934,7 @@ class TraceGradeRequest(BaseModel):
     tools_called: list[dict[str, Any]] = Field(default_factory=list)
     retrieved_entities: list[str] = Field(default_factory=list)
     rubric: dict[str, Any] = Field(default_factory=dict)
+    use_llm_judge: bool = False
 
 
 @router.post("/evaluations/traces/grade")
@@ -943,7 +944,7 @@ async def grade_trace_endpoint(
     session: AsyncSession = Depends(get_db_session),
 ) -> dict[str, Any]:
     """Grade a multi-turn consumer Agent trajectory against a blind investigation / RCA rubric."""
-    from ontopulse.evaluation.trace_eval import grade_agent_trace
+    from ontopulse.evaluation.trace_eval import grade_agent_trace_with_judge
 
     ns = await get_namespace_or_404(session, slug)
     question = body.question
@@ -960,13 +961,222 @@ async def grade_trace_endpoint(
         tools_called = tools_called or list(tr.tools_called or [])
         retrieved_entities = retrieved_entities or list(tr.retrieved_entities or [])
 
-    return grade_agent_trace(
+    return await grade_agent_trace_with_judge(
         question=question,
         final_answer=final_answer,
         tools_called=tools_called,
         retrieved_entities=retrieved_entities,
         rubric=body.rubric,
+        use_llm_judge=body.use_llm_judge,
     )
+
+
+@router.get("/operations/analytics")
+async def get_operational_analytics(
+    slug: str,
+    session: AsyncSession = Depends(get_db_session),
+) -> dict[str, Any]:
+    """Operational telemetry: trace health, ontology & Wiki coverage, action outcomes, and resilience status."""
+    from collections import Counter
+
+    from ontopulse.connectors.resilience import get_circuit_breaker
+    from ontopulse.models.orm import (
+        ActionRequest,
+        DataSource,
+        KnowledgeBinding,
+        KnowledgeDoc,
+        OntologyQueryOperator,
+        OntologyRelation,
+    )
+
+    ns = await get_namespace_or_404(session, slug)
+
+    # 1. Published primitives & knowledge coverage
+    ontos = (
+        await session.scalars(
+            select(Ontology).where(
+                Ontology.namespace_id == ns.id,
+                Ontology.status == LifecycleStatus.PUBLISHED,
+                Ontology.kind != "builtin",
+            )
+        )
+    ).all()
+    onto_ids = [o.id for o in ontos]
+
+    classes = (
+        (
+            await session.scalars(
+                select(OntologyClass).where(OntologyClass.ontology_id.in_(onto_ids))
+            )
+        ).all()
+        if onto_ids
+        else []
+    )
+    relations = (
+        (
+            await session.scalars(
+                select(OntologyRelation).where(OntologyRelation.ontology_id.in_(onto_ids))
+            )
+        ).all()
+        if onto_ids
+        else []
+    )
+    operators = (
+        (
+            await session.scalars(
+                select(OntologyQueryOperator).where(
+                    OntologyQueryOperator.namespace_id == ns.id,
+                    OntologyQueryOperator.ontology_id.in_(onto_ids),
+                )
+            )
+        ).all()
+        if onto_ids
+        else []
+    )
+    metrics = (
+        await session.scalars(
+            select(GovernedMetric).where(
+                GovernedMetric.namespace_id == ns.id,
+                GovernedMetric.status == LifecycleStatus.PUBLISHED,
+            )
+        )
+    ).all()
+    actions_def = (
+        await session.scalars(
+            select(OntologyAction).where(
+                OntologyAction.namespace_id == ns.id,
+                OntologyAction.status == LifecycleStatus.PUBLISHED,
+            )
+        )
+    ).all()
+
+    docs = (
+        await session.scalars(
+            select(KnowledgeDoc).where(
+                KnowledgeDoc.namespace_id == ns.id,
+                KnowledgeDoc.status == LifecycleStatus.PUBLISHED,
+            )
+        )
+    ).all()
+    wikis = [d for d in docs if d.kind == "wiki"]
+    playbooks = [d for d in docs if d.kind == "playbook"]
+
+    wiki_ids = [d.id for d in wikis]
+    bindings = (
+        (
+            await session.scalars(
+                select(KnowledgeBinding).where(KnowledgeBinding.doc_id.in_(wiki_ids))
+            )
+        ).all()
+        if wiki_ids
+        else []
+    )
+    covered_targets = {(b.target_kind, b.target_name) for b in bindings}
+    total_primitives = len(classes) + len(relations) + len(operators) + len(metrics) + len(actions_def)
+    covered_primitives = sum(
+        1
+        for k, n in (
+            [("object", c.name) for c in classes]
+            + [("relation", r.name) for r in relations]
+            + [("operator", f"{op.name}") for op in operators]
+            + [("metric", m.name) for m in metrics]
+            + [("action", a.name) for a in actions_def]
+        )
+        if (k, n) in covered_targets
+    )
+    wiki_coverage_pct = (
+        round((covered_primitives / total_primitives) * 100.0, 1) if total_primitives else 0.0
+    )
+
+    # 2. Agent trace telemetry (last 500 traces)
+    traces = (
+        await session.scalars(
+            select(AgentTrace)
+            .where(AgentTrace.namespace_id == ns.id)
+            .order_by(AgentTrace.created_at.desc())
+            .limit(500)
+        )
+    ).all()
+
+    error_counter: Counter[str] = Counter()
+    route_counter: Counter[str] = Counter()
+    hit_entities: Counter[str] = Counter()
+    latencies: list[int] = []
+    positive_feedback = 0
+    negative_feedback = 0
+
+    for t in traces:
+        if t.tier_used:
+            route_counter[t.tier_used] += 1
+        sig = (t.feedback_signal or "").lower()
+        if sig in ("positive", "thumbs_up", "approved"):
+            positive_feedback += 1
+        elif sig in ("negative", "thumbs_down", "corrected"):
+            negative_feedback += 1
+        for ent in t.retrieved_entities or []:
+            hit_entities[str(ent)] += 1
+        for tc in t.tools_called or []:
+            if isinstance(tc, dict):
+                lat = tc.get("latency_ms")
+                if isinstance(lat, (int, float)) and lat >= 0:
+                    latencies.append(int(lat))
+                ec = tc.get("error_code")
+                if not ec and isinstance(tc.get("output"), dict):
+                    ec = tc["output"].get("error_code")
+                if ec:
+                    error_counter[str(ec)] += 1
+
+    unused_objects = [c.name for c in classes if hit_entities.get(c.name, 0) == 0][:20]
+
+    # 3. Controlled Action governance stats
+    action_reqs = (
+        await session.scalars(
+            select(ActionRequest).where(ActionRequest.namespace_id == ns.id).limit(500)
+        )
+    ).all()
+    action_state_counts: Counter[str] = Counter(r.state for r in action_reqs)
+
+    # 4. Data source health
+    sources = (
+        await session.scalars(select(DataSource).where(DataSource.namespace_id == ns.id))
+    ).all()
+
+    return {
+        "namespace": ns.slug,
+        "coverage": {
+            "published_objects": len(classes),
+            "published_relations": len(relations),
+            "published_operators": len(operators),
+            "published_metrics": len(metrics),
+            "published_actions": len(actions_def),
+            "published_wikis": len(wikis),
+            "published_playbooks": len(playbooks),
+            "wiki_coverage_pct": wiki_coverage_pct,
+            "unused_objects": unused_objects,
+        },
+        "traces": {
+            "total": len(traces),
+            "avg_latency_ms": round(sum(latencies) / len(latencies), 1) if latencies else 0.0,
+            "positive_feedback": positive_feedback,
+            "negative_feedback": negative_feedback,
+            "routes": dict(route_counter.most_common(10)),
+            "top_error_codes": [
+                {"error_code": code, "count": cnt} for code, cnt in error_counter.most_common(10)
+            ],
+            "top_entities": [
+                {"name": name, "hits": cnt} for name, cnt in hit_entities.most_common(10)
+            ],
+        },
+        "actions": {
+            "total_requests": len(action_reqs),
+            "by_state": dict(action_state_counts),
+        },
+        "sources": {
+            "total": len(sources),
+            "active": sum(1 for s in sources if s.sync_status != "error"),
+        },
+        "resilience": get_circuit_breaker().snapshot(),
+    }
 
 
 @router.get("/semantic-review")

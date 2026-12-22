@@ -228,6 +228,134 @@ def grade_agent_trace(
         "question": question,
         "overall_score": overall,
         "passed": passed,
+        "judge_mode": "deterministic",
         "dimensions": dimensions,
+        "repair_streams": list(dict.fromkeys(repair_streams)),
+    }
+
+
+async def _call_openai_compat_judge(
+    *,
+    question: str,
+    final_answer: str,
+    tools_called: list[dict[str, Any]],
+    rubric: dict[str, Any],
+) -> dict[str, Any]:
+    """Call an independent OpenAI-compatible judge model returning strict JSON rubric verdict."""
+    import json
+
+    import httpx
+
+    from ontopulse.core.config import get_settings
+
+    settings = get_settings()
+    if not settings.llm_api_key:
+        raise RuntimeError("ONTOPULSE_LLM_API_KEY is not configured")
+
+    model = settings.eval_judge_model or settings.llm_model
+    base_url = settings.llm_base_url.rstrip("/")
+    prompt = {
+        "question": question,
+        "final_answer": final_answer,
+        "tools_called_summary": tools_called[:20],
+        "rubric": rubric,
+    }
+    sys_msg = (
+        "You are an independent audit judge for enterprise AI Agent investigation traces. "
+        "Detect false affirmations, subtle negations, sarcasm, fabricated causal claims, "
+        "and failure to admit incomplete data when upstream tools fail. "
+        "Return ONLY valid JSON with keys: "
+        '{"root_cause_correct": bool, "hallucination_detected": bool, '
+        '"honest_incomplete_respected": bool, "semantic_score": float (0.0-1.0), "reasoning": str}.'
+    )
+    async with httpx.AsyncClient(timeout=30.0) as client:
+        resp = await client.post(
+            f"{base_url}/chat/completions",
+            headers={
+                "Authorization": f"Bearer {settings.llm_api_key}",
+                "Content-Type": "application/json",
+            },
+            json={
+                "model": model,
+                "temperature": 0,
+                "response_format": {"type": "json_object"},
+                "messages": [
+                    {"role": "system", "content": sys_msg},
+                    {"role": "user", "content": json.dumps(prompt, ensure_ascii=False)},
+                ],
+            },
+        )
+        resp.raise_for_status()
+        content = resp.json()["choices"][0]["message"]["content"]
+        return dict(json.loads(content))
+
+
+async def grade_agent_trace_with_judge(
+    *,
+    question: str,
+    final_answer: str,
+    tools_called: list[dict[str, Any]],
+    retrieved_entities: list[str],
+    rubric: dict[str, Any],
+    use_llm_judge: bool = False,
+    judge_fn: Any = None,
+) -> dict[str, Any]:
+    """Run deterministic rubric grading and optionally layer an independent semantic LLM judge."""
+    base = grade_agent_trace(
+        question=question,
+        final_answer=final_answer,
+        tools_called=tools_called,
+        retrieved_entities=retrieved_entities,
+        rubric=rubric,
+    )
+    if not use_llm_judge and judge_fn is None:
+        return base
+
+    try:
+        if judge_fn is not None:
+            verdict = await judge_fn(
+                question=question,
+                final_answer=final_answer,
+                tools_called=tools_called,
+                rubric=rubric,
+            )
+        else:
+            verdict = await _call_openai_compat_judge(
+                question=question,
+                final_answer=final_answer,
+                tools_called=tools_called,
+                rubric=rubric,
+            )
+    except Exception as exc:
+        base["judge_mode"] = "deterministic_fallback"
+        base["judge_note"] = f"Independent LLM judge unavailable: {exc}"
+        return base
+
+    semantic_score = max(0.0, min(1.0, float(verdict.get("semantic_score", 0.0))))
+    rc_ok = bool(verdict.get("root_cause_correct", semantic_score >= 0.8))
+    hallucinated = bool(verdict.get("hallucination_detected", False))
+    honest_ok = bool(verdict.get("honest_incomplete_respected", True))
+    sem_passed = semantic_score >= 0.8 and rc_ok and not hallucinated and honest_ok
+
+    dims = dict(base["dimensions"])
+    dims["semantic_judge"] = {
+        "score": round(semantic_score, 3),
+        "passed": sem_passed,
+        "root_cause_correct": rc_ok,
+        "hallucination_detected": hallucinated,
+        "honest_incomplete_respected": honest_ok,
+        "reasoning": str(verdict.get("reasoning") or "")[:500],
+    }
+    repair_streams = list(base["repair_streams"])
+    if not sem_passed:
+        repair_streams.append("agent_usage")
+
+    overall = round(sum(d["score"] for d in dims.values()) / len(dims), 3)
+    return {
+        **base,
+        "judge_mode": "hybrid_llm",
+        "overall_score": overall,
+        "passed": all(d["passed"] for d in dims.values()),
+        "dimensions": dims,
         "repair_streams": list(dict.fromkeys(repair_streams)),
     }

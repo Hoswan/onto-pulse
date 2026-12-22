@@ -171,7 +171,7 @@ flowchart LR
 - [生产部署与运维指南](docs/zh-CN/deployment.md) ([EN](docs/deployment.md))
 - [决策工作流与治理详解](docs/decision-workflows.md)
 - [受控业务动作、审批与对账指南](docs/decision-actions.md)
-- [多轮独立 Agent 验收记录](docs/validation-2026-12-16.md) · [变更日志 (CHANGELOG)](CHANGELOG.md) · [贡献指南 (CONTRIBUTING)](CONTRIBUTING.md) · [安全说明 (SECURITY)](SECURITY.md) · [行为准则 (CODE OF CONDUCT)](CODE_OF_CONDUCT.md)
+- [变更日志 (CHANGELOG)](CHANGELOG.md) · [贡献指南 (CONTRIBUTING)](CONTRIBUTING.md) · [安全说明 (SECURITY)](SECURITY.md) · [行为准则 (CODE OF CONDUCT)](CODE_OF_CONDUCT.md)
 
 ---
 
