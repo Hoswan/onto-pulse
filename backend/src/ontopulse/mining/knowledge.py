@@ -258,21 +258,39 @@ async def enrich_mining_with_playbooks_and_wikis(
             if key not in existing_wiki_by_target or b.binding_role == DocBindingRole.PRIMARY_WIKI:
                 existing_wiki_by_target[key] = d
 
-    # Collect all concepts (newly mined in bundle + already published in workspace for reverse-association!)
+    # Collect all concepts (newly mined in bundle + already published in NON-BUILTIN domain ontologies)
     concepts: dict[tuple[str, str], dict[str, Any]] = {}
 
-    # 1) Already published concepts in workspace
-    pub_classes = list(
+    from ontopulse.models.orm import Ontology
+
+    domain_onto_ids = list(
         (
             await session.scalars(
-                select(OntologyClass)
-                .where(
-                    OntologyClass.namespace_id == namespace_id,
-                    OntologyClass.status == LifecycleStatus.PUBLISHED,
+                select(Ontology.id).where(
+                    Ontology.namespace_id == namespace_id,
+                    Ontology.kind != "builtin",
                 )
-                .options(selectinload(OntologyClass.properties))
             )
         ).all()
+    )
+
+    # 1) Already published concepts in non-builtin domain ontologies
+    pub_classes = (
+        list(
+            (
+                await session.scalars(
+                    select(OntologyClass)
+                    .where(
+                        OntologyClass.namespace_id == namespace_id,
+                        OntologyClass.ontology_id.in_(domain_onto_ids),
+                        OntologyClass.status == LifecycleStatus.PUBLISHED,
+                    )
+                    .options(selectinload(OntologyClass.properties))
+                )
+            ).all()
+        )
+        if domain_onto_ids
+        else []
     )
     cls_id_to_name = {c.id: c.name for c in pub_classes}
     for c in pub_classes:
@@ -305,20 +323,25 @@ async def enrich_mining_with_playbooks_and_wikis(
             ],
             "usage_commands": [
                 f"ontopulse schema show {c.name}",
-                f"ontopulse query object {c.name} --limit 10",
+                f"ontopulse query instance {c.name} --limit 10",
             ],
             "anchors": [],
         }
 
-    pub_rels = list(
-        (
-            await session.scalars(
-                select(OntologyRelation).where(
-                    OntologyRelation.namespace_id == namespace_id,
-                    OntologyRelation.status == LifecycleStatus.PUBLISHED,
+    pub_rels = (
+        list(
+            (
+                await session.scalars(
+                    select(OntologyRelation).where(
+                        OntologyRelation.namespace_id == namespace_id,
+                        OntologyRelation.ontology_id.in_(domain_onto_ids),
+                        OntologyRelation.status == LifecycleStatus.PUBLISHED,
+                    )
                 )
-            )
-        ).all()
+            ).all()
+        )
+        if domain_onto_ids
+        else []
     )
     for r in pub_rels:
         src_n = cls_id_to_name.get(r.source_class_id, "")
@@ -347,15 +370,20 @@ async def enrich_mining_with_playbooks_and_wikis(
             "anchors": [],
         }
 
-    pub_ops = list(
-        (
-            await session.scalars(
-                select(OntologyQueryOperator).where(
-                    OntologyQueryOperator.namespace_id == namespace_id,
-                    OntologyQueryOperator.status == LifecycleStatus.PUBLISHED,
+    pub_ops = (
+        list(
+            (
+                await session.scalars(
+                    select(OntologyQueryOperator).where(
+                        OntologyQueryOperator.namespace_id == namespace_id,
+                        OntologyQueryOperator.ontology_id.in_(domain_onto_ids),
+                        OntologyQueryOperator.status == LifecycleStatus.PUBLISHED,
+                    )
                 )
-            )
-        ).all()
+            ).all()
+        )
+        if domain_onto_ids
+        else []
     )
     for op in pub_ops:
         bound_n = cls_id_to_name.get(op.bound_class_id) if op.bound_class_id else None
@@ -385,15 +413,20 @@ async def enrich_mining_with_playbooks_and_wikis(
             "anchors": [],
         }
 
-    pub_metrics = list(
-        (
-            await session.scalars(
-                select(GovernedMetric).where(
-                    GovernedMetric.namespace_id == namespace_id,
-                    GovernedMetric.status == LifecycleStatus.PUBLISHED,
+    pub_metrics = (
+        list(
+            (
+                await session.scalars(
+                    select(GovernedMetric).where(
+                        GovernedMetric.namespace_id == namespace_id,
+                        GovernedMetric.ontology_id.in_(domain_onto_ids),
+                        GovernedMetric.status == LifecycleStatus.PUBLISHED,
+                    )
                 )
-            )
-        ).all()
+            ).all()
+        )
+        if domain_onto_ids
+        else []
     )
     for m in pub_metrics:
         concepts[("metric", m.name)] = {
@@ -414,15 +447,20 @@ async def enrich_mining_with_playbooks_and_wikis(
             "anchors": [],
         }
 
-    pub_actions = list(
-        (
-            await session.scalars(
-                select(OntologyAction).where(
-                    OntologyAction.namespace_id == namespace_id,
-                    OntologyAction.status == LifecycleStatus.PUBLISHED,
+    pub_actions = (
+        list(
+            (
+                await session.scalars(
+                    select(OntologyAction).where(
+                        OntologyAction.namespace_id == namespace_id,
+                        OntologyAction.ontology_id.in_(domain_onto_ids),
+                        OntologyAction.status == LifecycleStatus.PUBLISHED,
+                    )
                 )
-            )
-        ).all()
+            ).all()
+        )
+        if domain_onto_ids
+        else []
     )
     for a in pub_actions:
         risk_lv = (a.policy_json or {}).get("risk_level", 1)

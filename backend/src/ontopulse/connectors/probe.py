@@ -117,6 +117,7 @@ async def probe_source_capabilities(
             outgoing_rels_by_cls.setdefault(r.source_class_id, []).append(r)
 
     results: list[dict[str, Any]] = []
+    relation_results: list[dict[str, Any]] = []
     for cls in classes:
         if cls.retire_at and cls.retire_at <= now:
             continue
@@ -126,13 +127,13 @@ async def probe_source_capabilities(
         )
         sample_filters = {k: _resolve_sample_value(v, now) for k, v in raw_sample.items()}
 
-        # 1. Baseline read probe
+        # 1. Baseline read probe (sample up to 5 rows so nullable multi-role FKs find live seeds)
         base_res = await query_ontology_object(
             session,
             namespace_id,
             cls.name,
             filters=sample_filters,
-            limit=3,
+            limit=5,
         )
         op_status: dict[str, str] = {}
         rel_status: dict[str, str] = {}
@@ -229,34 +230,76 @@ async def probe_source_capabilities(
                     else:
                         op_status[f"{fname}:gte"] = "broken"
 
-            # 3. Probe outgoing executable OntologyRelations using the live sample seed
+            # 3. Probe outgoing executable OntologyRelations using live non-null sample seeds
             if probe_relations:
+                sampled_rows = [r for r in (base_res.get("rows") or []) if isinstance(r, dict)][:5]
                 id_field = cls.identifier_field or next(iter(sample_row.keys()), None)
-                seed_val = sample_row.get(id_field) if id_field else None
                 for rel in outgoing_rels_by_cls.get(cls.id, []):
                     spec = dict(rel.resolution_spec_json or {})
-                    src_f = spec.get("source_field") or spec.get("source_key") or id_field
-                    # traverse_relation_instances expects source_ids to be the start class's identifier_field
-                    # (it looks up src_f internally when src_f != identifier_field).
-                    rel_seed = seed_val if seed_val is not None else (sample_row.get(str(src_f)) if src_f else None)
-                    if rel_seed is None:
+                    src_f = str(spec.get("source_field") or spec.get("source_key") or id_field or "")
+                    # Prefer sampled rows where the relation's source_field is non-null
+                    candidate_seeds: list[Any] = []
+                    for r in sampled_rows:
+                        if src_f and r.get(src_f) is None:
+                            continue
+                        sv = r.get(id_field) if id_field else None
+                        seed_val = sv if sv is not None else (r.get(src_f) if src_f else None)
+                        if seed_val is not None and seed_val not in candidate_seeds:
+                            candidate_seeds.append(seed_val)
+                    if not candidate_seeds:
                         rel_status[rel.name] = "skipped_no_seed"
-                        continue
-                    r_res = await traverse_relation_instances(
-                        session,
-                        namespace_id,
-                        cls.name,
-                        rel.name,
-                        source_ids=[rel_seed],
-                        direction="outgoing",
-                        limit=2,
-                    )
-                    if r_res.get("ok"):
-                        rel_status[rel.name] = (
-                            "supported" if (r_res.get("row_count") or 0) > 0 else "supported_empty"
+                        relation_results.append(
+                            {
+                                "source_class": cls.name,
+                                "relation": rel.name,
+                                "status": "skipped_no_seed",
+                                "row_count_sampled": 0,
+                            }
                         )
-                    else:
-                        rel_status[rel.name] = f"broken:{r_res.get('error_code') or 'error'}"
+                        continue
+
+                    final_status = "supported_empty"
+                    final_rows = 0
+                    final_latency = 0
+                    final_err: str | None = None
+                    used_seed: Any = candidate_seeds[0]
+                    for cand_seed in candidate_seeds[:3]:
+                        used_seed = cand_seed
+                        r_res = await traverse_relation_instances(
+                            session,
+                            namespace_id,
+                            cls.name,
+                            rel.name,
+                            source_ids=[cand_seed],
+                            direction="outgoing",
+                            limit=2,
+                        )
+                        final_latency = int(r_res.get("latency_ms") or 0)
+                        if r_res.get("ok"):
+                            rc = int(r_res.get("row_count") or 0)
+                            if rc > 0:
+                                final_status = "supported"
+                                final_rows = rc
+                                final_err = None
+                                break
+                            final_status = "supported_empty"
+                        else:
+                            final_err = str(r_res.get("error_code") or "error")
+                            final_status = f"broken:{final_err}"
+                            break
+
+                    rel_status[rel.name] = final_status
+                    relation_results.append(
+                        {
+                            "source_class": cls.name,
+                            "relation": rel.name,
+                            "status": final_status,
+                            "row_count_sampled": final_rows,
+                            "latency_ms": final_latency,
+                            "seed_used": str(used_seed),
+                            "error_code": final_err,
+                        }
+                    )
 
         cap_record: dict[str, Any] = {
             "probed_at": now.isoformat(),
@@ -338,9 +381,11 @@ async def probe_source_capabilities(
         "data_source_id": str(data_source_id),
         "probed_at": now.isoformat(),
         "classes_probed": len(results),
+        "relations_probed": len(relation_results),
         "operators_probed": len(operator_results),
         "healthy_count": sum(1 for r in results if r["status"] == "healthy")
         + sum(1 for r in operator_results if r["status"] == "healthy"),
         "results": results,
+        "relation_results": relation_results,
         "operator_results": operator_results,
     }

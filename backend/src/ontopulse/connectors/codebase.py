@@ -265,6 +265,22 @@ class CodebaseConnector(BaseConnector):
                 )
                 if is_orm:
                     fields: list[dict[str, Any]] = []
+                    orm_fks: list[dict[str, Any]] = []
+                    orm_relationships: list[dict[str, Any]] = []
+                    _fk_re = re.compile(
+                        r"""(?:ForeignKey\(\s*|foreign_key\s*=\s*)['"]([^'"]+)['"]"""
+                    )
+                    _dj_fk_re = re.compile(
+                        r"""(?:models\.)?(?:ForeignKey|OneToOneField)\(\s*['"]?([A-Za-z_][A-Za-z0-9_.]*)['"]?"""
+                    )
+                    _rel_re = re.compile(
+                        r"""relationship\(\s*['"]([A-Za-z_][A-Za-z0-9_]*)['"]([^)]*)\)""",
+                        re.DOTALL,
+                    )
+                    _rel_fk_col_re = re.compile(
+                        r"""foreign_keys\s*=\s*[\[\('"]*([A-Za-z0-9_.]+)"""
+                    )
+
                     for stmt in body_node.children:
                         stmt_txt = _node_text(stmt, src_bytes).strip()
                         if stmt_txt.startswith(("def ", "@", "#", '"', "'", "__")):
@@ -273,6 +289,46 @@ class CodebaseConnector(BaseConnector):
                             field_name = re.split(r"[:=]", stmt_txt, maxsplit=1)[0].strip()
                             if field_name.isidentifier() and not field_name.startswith("_"):
                                 fields.append({"name": field_name, "declaration": stmt_txt[:180]})
+
+                                # SQLAlchemy / SQLModel ForeignKey("table.column")
+                                fk_m = _fk_re.search(stmt_txt)
+                                if fk_m:
+                                    ref = fk_m.group(1).strip()
+                                    parts = ref.split(".")
+                                    if len(parts) >= 2:
+                                        orm_fks.append(
+                                            {
+                                                "column": field_name,
+                                                "target_table": parts[-2],
+                                                "target_column": parts[-1],
+                                                "raw_ref": ref,
+                                            }
+                                        )
+                                else:
+                                    dj_m = _dj_fk_re.search(stmt_txt)
+                                    if dj_m and "ForeignKey(" in stmt_txt and "." not in dj_m.group(1):
+                                        orm_fks.append(
+                                            {
+                                                "column": field_name,
+                                                "target_model": dj_m.group(1),
+                                                "target_column": "id",
+                                            }
+                                        )
+
+                                # SQLAlchemy relationship("TargetModel", foreign_keys=[...])
+                                rel_m = _rel_re.search(stmt_txt)
+                                if rel_m:
+                                    target_model = rel_m.group(1).strip()
+                                    rel_args = rel_m.group(2) or ""
+                                    fk_col_m = _rel_fk_col_re.search(rel_args)
+                                    fk_col = fk_col_m.group(1).split(".")[-1] if fk_col_m else ""
+                                    orm_relationships.append(
+                                        {
+                                            "attr": field_name,
+                                            "target_model": target_model,
+                                            "foreign_key": fk_col,
+                                        }
+                                    )
 
                     mapped_table = tbl_match.group(1) if tbl_match else None
                     qname = f"{file_qname}::{cls_name}"
@@ -289,6 +345,8 @@ class CodebaseConnector(BaseConnector):
                                 "bases": bases_text,
                                 "mapped_table": mapped_table,
                                 "fields": fields,
+                                "foreign_keys": orm_fks,
+                                "relationships": orm_relationships,
                                 "line_start": l_start,
                                 "line_end": l_end,
                             },

@@ -76,7 +76,14 @@ async def create_governed_metric(
             status_code=status.HTTP_409_CONFLICT, detail=f"Metric '{body.name}' already exists"
         )
 
-    return await propose(session, ns, "metric", body.model_dump(), body.ontology_slug)
+    res = await propose(session, ns, "metric", body.model_dump(), body.ontology_slug)
+    if body.publish and isinstance(res, dict):
+        res = {
+            **res,
+            "review_required": True,
+            "note": "Metric proposal entered review changeset; preview and publish the changeset to activate it.",
+        }
+    return res
 
 
 @router.get("/metrics")

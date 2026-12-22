@@ -486,29 +486,76 @@ async def run_multi_agent_synthesis(
             top_vals = col.stats_json.get("top_values") or []
             db_val_set = {str(v["value"]) for v in top_vals}
 
-            # Check if column is a status/state/type column matching code enums or doc enum tables
-            if any(k in col.name.lower() for k in ("status", "state", "type", "tier")) and top_vals:
-                evidences.append(
-                    EvidenceAnchor(
-                        type="db_stats",
-                        ref=col.source_anchor,
-                        summary=(
-                            f"字段 `{tbl.name}.{col.name}` 实测值分布: "
-                            + ", ".join(
-                                f"{v['value']}({int(v['ratio'] * 100)}%)" for v in top_vals[:6]
-                            )
-                        ),
-                    )
+            # Check if column is an enum-like column (status/state/priority/stage/type/level/...) or matches a code enum by name
+            col_low = col.name.lower()
+            col_norm = re.sub(r"[^a-z0-9]", "", col_low)
+            enum_name_hit = any(
+                re.sub(r"[^a-z0-9]", "", ce.name.lower()) in (col_norm, f"{re.sub(r'[^a-z0-9]', '', cls_name.lower())}{col_norm}")
+                or re.sub(r"[^a-z0-9]", "", ce.name.lower()).endswith(col_norm)
+                for ce in code_enums
+                if len(col_norm) >= 4
+            )
+            is_enum_candidate_col = enum_name_hit or any(
+                k in col_low
+                for k in (
+                    "status",
+                    "state",
+                    "type",
+                    "tier",
+                    "priority",
+                    "level",
+                    "stage",
+                    "phase",
+                    "category",
+                    "kind",
+                    "mode",
+                    "role",
+                    "result",
+                    "decision",
+                    "grade",
+                    "severity",
+                    "risk",
                 )
+            )
+            if is_enum_candidate_col and (top_vals or enum_name_hit):
+                if top_vals:
+                    evidences.append(
+                        EvidenceAnchor(
+                            type="db_stats",
+                            ref=col.source_anchor,
+                            summary=(
+                                f"字段 `{tbl.name}.{col.name}` 实测值分布: "
+                                + ", ".join(
+                                    f"{v['value']}({int(v['ratio'] * 100)}%)" for v in top_vals[:6]
+                                )
+                            ),
+                        )
+                    )
 
-                # Match against Codebase Enums
+                # Match against Codebase Enums using combined name affinity + value overlap scoring
                 matched_enum: PhysicalAsset | None = None
+                best_enum_score = 0.0
+                cls_norm = re.sub(r"[^a-z0-9]", "", cls_name.lower())
                 for ce in code_enums:
                     members = ce.metadata_json.get("members") or {}
-                    code_vals = {str(m.get("value")) for m in members.values()}
-                    if code_vals and len(code_vals & db_val_set) >= 1:
+                    code_vals = {str(m.get("value")) for m in members.values() if m.get("value") is not None}
+                    ce_norm = re.sub(r"[^a-z0-9]", "", ce.name.lower())
+                    name_score = 0.0
+                    if ce_norm in (col_norm, f"{cls_norm}{col_norm}"):
+                        name_score = 3.0
+                    elif len(col_norm) >= 4 and (ce_norm.endswith(col_norm) or col_norm.endswith(ce_norm)):
+                        name_score = 2.0
+                    elif col_low.endswith("_status") and ce_norm.startswith(col_low.split("_")[0]):
+                        name_score = 2.5
+
+                    overlap_cnt = len(code_vals & db_val_set) if (code_vals and db_val_set) else 0
+                    val_score = (overlap_cnt / max(1, len(db_val_set))) * 2.0 if overlap_cnt else 0.0
+
+                    # Require either strong name match OR value overlap
+                    total_score = name_score + val_score
+                    if (name_score >= 2.0 or overlap_cnt >= 1) and total_score > best_enum_score:
+                        best_enum_score = total_score
                         matched_enum = ce
-                        break
 
                 code_val_map: dict[str, dict[str, str]] = {}
                 if matched_enum is not None:
@@ -777,9 +824,31 @@ async def run_multi_agent_synthesis(
             )
         )
 
-    # --- Mine Semantic Relations from Explicit FKs, Implicit FKs, and SQL JOINs ---
-    seen_relations: set[tuple[str, str, str]] = set()
+    # --- Mine Semantic Relations from Explicit FKs, ORM FKs, Implicit FKs, and SQL JOINs ---
+    seen_relations: set[tuple[str, str, str, str]] = set()
     seen_rel_names: set[str] = set()
+
+    def _role_relation_name(
+        src_cls: str,
+        dst_cls: str,
+        src_col: str,
+        dst_col: str,
+        verb: str = "References",
+        orm_rel_attr: str = "",
+    ) -> str:
+        """Build a clean, collision-free relation name preserving multi-role FK semantics."""
+        if orm_rel_attr:
+            return f"{src_cls}_{_camel_class_name(orm_rel_attr)}"
+        col_low = src_col.lower()
+        dst_low = dst_cls.lower()
+        stem = col_low[:-3] if col_low.endswith("_id") else col_low
+        # Role-specific column (e.g. analyzer_id -> Case_Analyzer -> User, case_no -> Case_ByCaseNo)
+        if stem and stem != dst_low and stem != f"{dst_low}s" and not dst_low.endswith(stem):
+            role_part = _camel_class_name(stem)
+            if col_low.endswith("_id"):
+                return f"{src_cls}{role_part}{dst_cls}"
+            return f"{src_cls}{verb}{dst_cls}By{role_part}"
+        return f"{src_cls}{verb}{dst_cls}"
 
     def _add_relation(
         src_tbl_short: str,
@@ -797,17 +866,22 @@ async def run_multi_agent_synthesis(
         dst_cls = table_to_class.get(dst_tbl_short.lower())
         if not src_cls or not dst_cls or src_cls == dst_cls:
             return
-        key = (src_cls, dst_cls, rel_name)
+        src_field = str((resolution_spec or {}).get("source_field") or "")
+        dst_field = str((resolution_spec or {}).get("target_field") or "")
+        # Deduplicate by actual join columns so multi-role FKs (e.g. 13 Case->User roles) all survive!
+        key = (src_cls, dst_cls, src_field.lower() or rel_name, dst_field.lower())
         if key in seen_relations:
             return
         seen_relations.add(key)
-        # Ensure unique IRI/name across the ontology so multiple source tables referencing
-        # the same target class never overwrite each other during publish.
+        # Ensure unique IRI/name across the ontology
         final_rel_name = rel_name
         if final_rel_name in seen_rel_names:
-            src_field = str((resolution_spec or {}).get("source_field") or "")
             suffix = _camel_class_name(src_field) if src_field else src_cls
-            final_rel_name = f"{src_cls}_{rel_name}_{suffix}" if not rel_name.startswith(src_cls) else f"{rel_name}By{suffix}"
+            final_rel_name = (
+                f"{src_cls}_{rel_name}_{suffix}"
+                if not rel_name.startswith(src_cls)
+                else f"{rel_name}By{suffix}"
+            )
         seen_rel_names.add(final_rel_name)
         bucket = TriageBucket.P1_CORE if (open_q or confidence < 0.9) else TriageBucket.P2_BATCH
         rel_payload: dict[str, Any] = {
@@ -837,7 +911,20 @@ async def run_multi_agent_synthesis(
             )
         )
 
-    # 1. Explicit Foreign Keys
+    # Build lookup of ORM relationship attribute names per (table, fk_col)
+    orm_rel_attr_map: dict[tuple[str, str], str] = {}
+    model_to_table: dict[str, str] = {}
+    for orm_a in orm_models:
+        mt = str(orm_a.metadata_json.get("mapped_table") or "").split(".")[-1].lower()
+        if mt:
+            model_to_table[orm_a.name.lower()] = mt
+            for rinfo in orm_a.metadata_json.get("relationships") or []:
+                fk_c = str(rinfo.get("foreign_key") or "").lower()
+                attr = str(rinfo.get("attr") or "").strip()
+                if fk_c and attr:
+                    orm_rel_attr_map[(mt, fk_c)] = attr
+
+    # 1. Explicit Database Foreign Keys
     for tbl in tables:
         src_cls_name = table_to_class.get(tbl.name.lower()) or _camel_class_name(tbl.name)
         for col_name, fk in (tbl.metadata_json.get("foreign_keys") or {}).items():
@@ -845,10 +932,14 @@ async def run_multi_agent_synthesis(
             ref_col = str(fk.get("referred_column", "id"))
             dst_cls = table_to_class.get(ref_tbl.lower())
             if dst_cls:
+                orm_attr = orm_rel_attr_map.get((tbl.name.lower(), col_name.lower()), "")
+                rel_name = _role_relation_name(
+                    src_cls_name, dst_cls, col_name, ref_col, verb="BelongsTo", orm_rel_attr=orm_attr
+                )
                 _add_relation(
                     tbl.name,
                     ref_tbl,
-                    f"{src_cls_name}BelongsTo{dst_cls}",
+                    rel_name,
                     f"{tbl.name}.{col_name} = {ref_tbl}.{ref_col}",
                     0.96,
                     [
@@ -858,7 +949,7 @@ async def run_multi_agent_synthesis(
                             summary=f"物理外键约束 `{tbl.name}.{col_name} -> {ref_tbl}.{ref_col}`",
                         )
                     ],
-                    f"基于数据库显式外键约束建立 `{src_cls_name}` 指向 `{dst_cls}` 的关联关系。",
+                    f"基于数据库显式外键约束建立 `{src_cls_name}` 通过 `{col_name}` 指向 `{dst_cls}` 的关联关系。",
                     resolution_spec={
                         "strategy": "foreign_key",
                         "source_field": col_name,
@@ -866,29 +957,81 @@ async def run_multi_agent_synthesis(
                     },
                 )
 
-    # 2. Implicit Foreign Keys
+    # 1b. Code ORM Foreign Keys (SQLAlchemy ForeignKey / SQLModel / Django)
+    table_col_sets: dict[str, set[str]] = {
+        tbl.name.lower(): {c.name.lower() for c in columns_by_parent.get(tbl.id, [])}
+        for tbl in tables
+    }
+    for orm_a in orm_models:
+        src_tbl = str(orm_a.metadata_json.get("mapped_table") or "").split(".")[-1]
+        if not src_tbl or src_tbl.lower() not in table_to_class:
+            continue
+        src_cls_name = table_to_class[src_tbl.lower()]
+        phys_cols = table_col_sets.get(src_tbl.lower(), set())
+        for fk in orm_a.metadata_json.get("foreign_keys") or []:
+            col_name = str(fk.get("column") or "").strip()
+            if not col_name or (phys_cols and col_name.lower() not in phys_cols):
+                continue  # Ignore stale/zombie ORM columns that do not exist in physical DB
+            ref_tbl = str(fk.get("target_table") or "").split(".")[-1]
+            if not ref_tbl and fk.get("target_model"):
+                ref_tbl = model_to_table.get(str(fk["target_model"]).lower(), "")
+            ref_col = str(fk.get("target_column") or "id")
+            dst_cls = table_to_class.get(ref_tbl.lower())
+            if not dst_cls:
+                continue
+            orm_attr = orm_rel_attr_map.get((src_tbl.lower(), col_name.lower()), "")
+            rel_name = _role_relation_name(
+                src_cls_name, dst_cls, col_name, ref_col, verb="References", orm_rel_attr=orm_attr
+            )
+            _add_relation(
+                src_tbl,
+                ref_tbl,
+                rel_name,
+                f"{src_tbl}.{col_name} = {ref_tbl}.{ref_col}",
+                0.93,
+                [
+                    EvidenceAnchor(
+                        type="code_ast",
+                        ref=orm_a.source_anchor,
+                        summary=f"ORM 模型 `{orm_a.name}.{col_name}` 声明外键指向 `{ref_tbl}.{ref_col}`",
+                    )
+                ],
+                f"基于代码 ORM 模型 `{orm_a.name}` 外键声明建立 `{src_cls_name}` 通过 `{col_name}` 指向 `{dst_cls}` 的关联关系。",
+                resolution_spec={
+                    "strategy": "foreign_key",
+                    "source_field": col_name,
+                    "target_field": ref_col,
+                },
+            )
+
+    # 2. Implicit Foreign Keys (naming, business keys, value inclusion, actor roles)
     for ifk in implicit_fks:
         src_tbl = str(ifk.metadata_json.get("source_table", "")).split(".")[-1]
         src_col = str(ifk.metadata_json.get("source_column", ""))
         dst_tbl = str(ifk.metadata_json.get("target_table", "")).split(".")[-1]
         dst_col = str(ifk.metadata_json.get("target_column", "id"))
+        heuristic = str(ifk.metadata_json.get("heuristic") or "naming_and_pk_match")
         src_cls_name = table_to_class.get(src_tbl.lower()) or _camel_class_name(src_tbl)
         dst_cls = table_to_class.get(dst_tbl.lower())
         if dst_cls:
+            orm_attr = orm_rel_attr_map.get((src_tbl.lower(), src_col.lower()), "")
+            rel_name = _role_relation_name(
+                src_cls_name, dst_cls, src_col, dst_col, verb="References", orm_rel_attr=orm_attr
+            )
             _add_relation(
                 src_tbl,
                 dst_tbl,
-                f"{src_cls_name}References{dst_cls}",
+                rel_name,
                 f"{src_tbl}.{src_col} = {dst_tbl}.{dst_col}",
                 float(ifk.stats_json.get("confidence", 0.82)),
                 [
                     EvidenceAnchor(
                         type="implicit_fk",
                         ref=ifk.source_anchor,
-                        summary=f"推断隐式外键 `{src_tbl}.{src_col} -> {dst_tbl}.{dst_col}`（数据库未声明物理约束）",
+                        summary=f"推断隐式关联 `{src_tbl}.{src_col} -> {dst_tbl}.{dst_col}`（{heuristic}）",
                     )
                 ],
-                f"通过字段命名与主键匹配发现 `{src_tbl}.{src_col}` 逻辑关联 `{dst_tbl}.{dst_col}`。",
+                f"通过 {heuristic} 发现 `{src_tbl}.{src_col}` 逻辑关联 `{dst_tbl}.{dst_col}`。",
                 open_q=[
                     f"请确认 `{src_tbl}.{src_col} = {dst_tbl}.{dst_col}` 是否为正式业务关联且无孤儿脏数据？"
                 ],

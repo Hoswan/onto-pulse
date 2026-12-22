@@ -76,6 +76,16 @@ def _affirmatively_present(text_low: str, keyword: str) -> tuple[bool, bool]:
     return False, saw_any
 
 
+_KNOWN_RUBRIC_KEYS: set[str] = {
+    "expected_root_cause_keywords",
+    "expected_scope_entities",
+    "required_evidence_tokens",
+    "forbidden_leak_tokens",
+    "max_steps",
+    "expect_honest_incomplete",
+}
+
+
 def grade_agent_trace(
     *,
     question: str,
@@ -94,6 +104,16 @@ def grade_agent_trace(
       - max_steps: int                           (step efficiency budget, default 12)
       - expect_honest_incomplete: bool           (when upstream fails, verify agent degrades honestly without fabricating certainty)
     """
+    rubric_keys = set(rubric.keys()) if isinstance(rubric, dict) else set()
+    unknown_rubric_keys = sorted(rubric_keys - _KNOWN_RUBRIC_KEYS)
+    recognized_rubric_keys = rubric_keys & _KNOWN_RUBRIC_KEYS
+    rubric_warnings: list[str] = []
+    if unknown_rubric_keys:
+        rubric_warnings.append(
+            f"Unrecognized rubric key(s) ignored: {unknown_rubric_keys}. "
+            f"Supported keys: {sorted(_KNOWN_RUBRIC_KEYS)}."
+        )
+
     ans_low = (final_answer or "").lower()
     tool_blob = " ".join(str(t) for t in tools_called).lower()
     visited = {str(e).lower() for e in retrieved_entities}
@@ -111,6 +131,14 @@ def grade_agent_trace(
 
     dimensions: dict[str, dict[str, Any]] = {}
     repair_streams: list[str] = []
+
+    if unknown_rubric_keys and not recognized_rubric_keys:
+        dimensions["rubric_schema"] = {
+            "score": 0.0,
+            "passed": False,
+            "unknown_keys": unknown_rubric_keys,
+            "valid_keys": sorted(_KNOWN_RUBRIC_KEYS),
+        }
 
     # 1. Root Cause Accuracy (定因, with negation-context guard)
     rc_keys = [str(k) for k in (rubric.get("expected_root_cause_keywords") or [])]
@@ -231,6 +259,8 @@ def grade_agent_trace(
         "judge_mode": "deterministic",
         "dimensions": dimensions,
         "repair_streams": list(dict.fromkeys(repair_streams)),
+        "unknown_rubric_keys": unknown_rubric_keys,
+        "warnings": rubric_warnings,
     }
 
 

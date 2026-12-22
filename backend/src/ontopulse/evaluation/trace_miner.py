@@ -68,11 +68,23 @@ async def record_agent_trace(
     return trace
 
 
+_LOWER_ID_RE = re.compile(r"\b(?:case|user|usr|order|ord|alert|al|tx|req|app|tbl|doc|u)[-_]?\d{2,}\b", re.IGNORECASE)
+
+
 def _generalize_text(text: str) -> str:
     """Replace concrete incident IDs / timestamps with reusable placeholders."""
     out = _ISO_TS_RE.sub("<timestamp>", text or "")
     out = _ID_VAL_RE.sub("<id>", out)
+    out = _LOWER_ID_RE.sub("<id>", out)
     return out.strip()
+
+
+def _generalize_arg_val(key: str, val: Any) -> str:
+    k_low = key.lower()
+    if k_low in ("id", "source_id", "source_ids", "case_id", "user_id", "order_id", "alert_id", "trace_id"):
+        return f"<{k_low}>"
+    s = _generalize_text(str(val))
+    return s if s else f"<{key}>"
 
 
 def _extract_step_and_binding(
@@ -88,19 +100,33 @@ def _extract_step_and_binding(
     title = f"步骤 {step_idx}：调用 {tool}"
     guidance = ""
 
-    low_tool = tool.lower()
-    if low_tool in ("onto_query_object", "query_object", "query object"):
-        cls = str(args.get("class_name") or args.get("object") or "").strip()
+    # Normalize prefixes like "ontopulse query relation" or "op query instance"
+    low_tool = re.sub(r"^(?:ontopulse|op)\s+", "", tool.lower()).strip()
+    low_tool_norm = low_tool.replace("-", "_")
+
+    if low_tool_norm in (
+        "onto_query_object",
+        "onto_query_instance",
+        "query_object",
+        "query_instance",
+        "query object",
+        "query instance",
+    ):
+        cls = str(args.get("class_name") or args.get("object") or args.get("entity") or "").strip()
         if cls:
             bindings.append({"target_kind": "object", "target_name": cls, "binding_role": "playbook_uses"})
             title = f"步骤 {step_idx}：查询对象 {cls}"
             raw_filters = args.get("filters")
-            filters = raw_filters if isinstance(raw_filters, dict) else {}
-            filter_flags = " ".join(f"--{k} <{k}>" for k in list(filters.keys())[:4])
-            cmd_hint = f"ontopulse query object {cls} {filter_flags}".strip()
+            filters = raw_filters if isinstance(raw_filters, dict) else {
+                k: v for k, v in args.items() if k not in ("class_name", "object", "entity", "fields", "limit")
+            }
+            filter_flags = " ".join(
+                f"--{k} {_generalize_arg_val(k, v)}" for k, v in list(filters.items())[:5]
+            )
+            cmd_hint = f"ontopulse query instance {cls} {filter_flags}".strip()
             guidance = f"按关键标识或过滤条件定位 `{cls}` 实体实例，确认业务上下文与时间锚点。"
-    elif low_tool in ("onto_query_relation", "query_relation", "query relation"):
-        src = str(args.get("source_class") or "").strip()
+    elif low_tool_norm in ("onto_query_relation", "query_relation", "query relation"):
+        src = str(args.get("source_class") or args.get("class_name") or args.get("source") or "").strip()
         rel = str(args.get("relation_name") or args.get("relation") or "").strip()
         direction = str(args.get("direction") or "auto").strip()
         if src:
@@ -109,10 +135,14 @@ def _extract_step_and_binding(
             bindings.append({"target_kind": "relation", "target_name": rel, "binding_role": "playbook_uses"})
         title = f"步骤 {step_idx}：沿关系 {rel or '关联边'} 遍历"
         dir_flag = f" --direction {direction}" if direction and direction != "auto" else ""
-        cmd_hint = f"ontopulse query relation {src or '<Object>'} {rel or '<Relation>'} --id <id>{dir_flag}"
+        tf = args.get("target_filter") or args.get("target_filters")
+        tf_flag = ""
+        if isinstance(tf, dict) and tf:
+            tf_flag = " " + " ".join(f"--target-filter {k}={_generalize_arg_val(k, v)}" for k, v in list(tf.items())[:3])
+        cmd_hint = f"ontopulse query relation {src or '<Object>'} {rel or '<Relation>'} --id <id>{dir_flag}{tf_flag}"
         guidance = f"从 `{src or '起点对象'}` 沿 `{rel or '关系'}` 展开上下游实例（方向：{direction}），用于定位依赖或影响面。"
-    elif low_tool in ("onto_query_operator", "query_operator", "query operator"):
-        op_ref = str(args.get("operator") or args.get("operator_ref") or "").strip()
+    elif low_tool_norm in ("onto_query_operator", "query_operator", "query operator"):
+        op_ref = str(args.get("operator") or args.get("operator_ref") or args.get("name") or "").strip()
         if op_ref:
             bindings.append({"target_kind": "operator", "target_name": op_ref, "binding_role": "playbook_uses"})
             if "." in op_ref:
@@ -121,26 +151,34 @@ def _extract_step_and_binding(
                 )
         title = f"步骤 {step_idx}：调用只读算子 {op_ref or 'query_operator'}"
         raw_params = args.get("params")
-        op_params = raw_params if isinstance(raw_params, dict) else {}
-        pflags = " ".join(f"--{k} <{k}>" for k in list(op_params.keys())[:5])
+        op_params = raw_params if isinstance(raw_params, dict) else {
+            k: v for k, v in args.items() if k not in ("operator", "operator_ref", "name", "limit")
+        }
+        pflags = " ".join(f"--{k} {_generalize_arg_val(k, v)}" for k, v in list(op_params.items())[:5])
         cmd_hint = f"ontopulse query operator {op_ref or '<Object.op>'} {pflags}".strip()
         guidance = f"通过只读查询算子 `{op_ref or '算子'}` 拉取实时运行态观测（如日志、时序、发布记录），核对窗口内外差异。"
-    elif low_tool in ("onto_query_metric", "query_metric", "query metric"):
+    elif low_tool_norm in ("onto_query_metric", "query_metric", "query metric"):
         metric = str(args.get("metric") or args.get("name") or "").strip()
         if metric:
             bindings.append({"target_kind": "metric", "target_name": metric, "binding_role": "playbook_uses"})
         title = f"步骤 {step_idx}：核对治理指标 {metric or 'metric'}"
         cmd_hint = f"ontopulse query metric {metric or '<Metric>'}"
         guidance = f"直接复算权威治理指标 `{metric or '指标'}`，确认量级与口径基线。"
-    elif low_tool in ("onto_exec_action", "exec_action", "exec plan", "exec run"):
+    elif low_tool_norm in ("onto_exec_action", "exec_action", "exec plan", "exec run", "action exec"):
         act = str(args.get("action_name") or args.get("action") or "").strip()
         if act:
             bindings.append({"target_kind": "action", "target_name": act, "binding_role": "playbook_uses"})
         title = f"步骤 {step_idx}：受控执行动作 {act or 'action'}"
-        cmd_hint = f"ontopulse exec plan {act or '<Action>'} ...  # 预检通过后再执行 exec run"
-        guidance = f"在完成根因与影响面确认后，先对 `{act or '动作'}` 做 `--dry-run` / `exec plan` 护栏预检，再发起审批执行。"
+        pflags = " ".join(
+            f"--{k} {_generalize_arg_val(k, v)}"
+            for k, v in list(args.items())[:5]
+            if k not in ("action_name", "action")
+        )
+        cmd_hint = f"ontopulse action exec {act or '<Action>'} --dry-run {pflags}".strip()
+        guidance = f"在完成根因与影响面确认后，先对 `{act or '动作'}` 做 `--dry-run` 护栏预检，再发起审批执行。"
     else:
-        cmd_hint = f"# {tool}"
+        arg_flags = " ".join(f"--{k} {_generalize_arg_val(k, v)}" for k, v in list(args.items())[:6])
+        cmd_hint = f"ontopulse {low_tool} {arg_flags}".strip() if arg_flags else f"ontopulse {low_tool}"
         guidance = f"执行工具 `{tool}` 获取辅助上下文。"
 
     step = {
@@ -185,7 +223,17 @@ def _build_playbook_proposal_from_traces(
     gen_q = _generalize_text(best.question)
     short_title = gen_q[:42].rstrip("？?。.")
     title = f"场景手册：{short_title}"
-    slug = slugify_doc_name(f"pb-{short_title}-{best.id.hex[:6]}", prefix="playbook")
+    # Build concise, URL-safe ASCII slug from bound primitives + short trace hash
+    ascii_tokens = [
+        re.sub(r"[^a-z0-9]+", "-", b["target_name"].lower()).strip("-")
+        for b in bindings
+        if b["target_kind"] in ("object", "operator", "metric", "action")
+    ]
+    ascii_tokens = [t for t in dict.fromkeys(ascii_tokens) if t][:4]
+    if not ascii_tokens:
+        ascii_words = re.findall(r"[a-zA-Z0-9]+", short_title.lower())[:4]
+        ascii_tokens = ascii_words or ["workflow"]
+    slug = slugify_doc_name(f"pb-{'-'.join(ascii_tokens)}-{best.id.hex[:6]}", prefix="pb")
     triggers = list(dict.fromkeys(_generalize_text(t.question) for t in cluster_traces if t.question.strip()))[:5]
 
     lines = [
@@ -198,8 +246,8 @@ def _build_playbook_proposal_from_traces(
     ]
     if triggers:
         lines.append("- 典型问法：" + "；".join(f"「{t}」" for t in triggers))
-    if best.correction_note.strip():
-        lines.append(f"- 专家特别提醒：{best.correction_note.strip()}")
+    if (best.correction_note or "").strip():
+        lines.append(f"- 专家特别提醒：{(best.correction_note or '').strip()}")
 
     lines.extend(["", "## 2. 标准执行步骤"])
     for st in steps:
