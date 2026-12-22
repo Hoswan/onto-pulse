@@ -69,15 +69,21 @@ ontopulse [--profile <name>] [--server-url <url>] [--workspace <slug>] \
 | `ontopulse action execute <request_id>` | — | Execute an approved request with `ActionClaim` idempotency protection |
 | `ontopulse action reconcile <request_id>` | — | Reconcile uncertain destination receipts |
 
-### Evaluation, Skills & Runtime Daemon
+### Setup, Unified L1+L2 Mining, Evaluation & Runtime Daemon
 
 | CLI Command | Description |
 | --- | --- |
-| `ontopulse eval run` | Run published evaluation scenarios and print pass rate & failures |
+| `ontopulse setup [--url <url>] [--workspace <slug>] [--skills-target auto\|all\|...]` | Guided one-stop onboarding: saves profile, verifies connectivity, syncs `onto-consume` / `onto-mine` (L1+L2) / `onto-eval` Skills, prints MCP config, and optionally starts the daemon |
+| `ontopulse mine baseline --out baseline.json` | Stage 1 (L1) deterministic structural baseline extraction for `onto-mine` L2 enrichment |
+| `ontopulse mine drift` | Inspect upstream schema, codebase, and document drift in the workspace |
+| `ontopulse mine dispatch [--runtime-id <id>] [--goal "..."]` | Queue a unified L1+L2 `onto-mine` task for an online local Agent Runtime |
+| `ontopulse proposal submit --file proposal.json [--dry-run]` | Validate (`--dry-run`) and submit a unified proposal into Review Workbench |
+| `ontopulse source probe <source_id>` | Run live Capability Probe across fields, operators, relations, and QueryOperators |
+| `ontopulse eval run [--changeset-id <id>] [--failed-only]` | Run regression evaluation suite and print pass rate & failures |
 | `ontopulse eval semantic-review` | Run 6-rule ontology & view semantic quality review |
-| `ontopulse eval probe` | Run live Capability Probe across data sources, fields, operators, and relations |
-| `ontopulse skill list \| sync \| status` | Inspect and sync built-in Agent Skills (`onto-consume`, `onto-mine`, `onto-eval`) to local AI runtimes |
-| `ontopulse daemon start --runtime codex\|claude\|custom` | Start a BYO Agent Runtime worker that claims mining & evaluation tasks |
+| `ontopulse eval grade-trace --file rubric.json [--llm-judge]` | Grade a multi-turn Agent investigation trace with deterministic rubric + optional LLM judge |
+| `ontopulse skill install --target all\|claude\|codex\|antigravity\|cursor\|opencode` | Manually install portable `SKILL.md` bundles into local coding agents |
+| `ontopulse daemon start \| status \| runtimes` | Detect local coding agent CLIs, register runtimes, and claim queued L1+L2 mining/eval tasks |
 
 ---
 

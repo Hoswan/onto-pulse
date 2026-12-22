@@ -35,19 +35,19 @@ ontopulse --profile demo setup \
 
 配置文件保存在 `~/.ontopulse/profiles/demo/config.json`（权限 `0600`），请勿共享给他人。
 
-### 自动同步本地 Agent Skills
-执行 `ontopulse setup` 时，系统会**自动安装并保持同步**三份版本化 Agent Skill 到本机常见 AI 运行时目录（Codex、Claude Code、Antigravity、Gemini CLI）：
+### 统一初始化向导与自动同步本地 Agent Skills
+直接执行 `ontopulse setup` 即可在单一流程内完成服务地址、工作空间、访问密钥、语言偏好、连通性校验、MCP 接入配置输出，并**自动安装并保持同步**三份版本化 Agent Skill 到本机常见 AI 运行时目录（Claude Code、Codex、Antigravity、Cursor、OpenCode）：
 
-- **`onto-consume`**：渐进式消费指南（`resolve` → `playbook` → `schema views/discover/show/wiki` → `query object/relation/operator` → `action`）。
-- **`onto-mine`**：本体挖掘方法论、三方冲突证据规范、概念 Wiki 编写与提案 JSON 契约。
-- **`onto-eval`**：评测诊断、失败归因（`cli_design` / `data_surface` / `agent_usage`）与修复提案流程。
+- **`onto-consume`**：渐进式消费指南（`resolve` → `playbook` → `schema views/discover/show/wiki` → `query object/relation/operator` → `exec`）。
+- **`onto-mine`（L1 + L2 统一挖掘流水线）**：强制先执行 Stage 1 确定性结构基线提取（`ontopulse mine baseline --out baseline.json`）0 幻觉拿到 100% 表/列/主键/PII/ORM 与外键关系及 P0 漂移冲突，再执行 Stage 2 深度源码/文档/样本挖掘，补齐状态机与业务校验规则、治理指标、只读 QueryOperator、Concept Wiki 与完整 Playbook，合并为单一提案（`mining_mode: "agent_l1_l2"`）提交评审。
+- **`onto-eval`**：评测诊断、失败归因（`cli_design` / `data_surface` / `agent_usage`）与最小修复提案流程。
 
-随时手动查看或同步 Skills 状态：
+随时重新运行引导或手动安装 Skills：
 
 ```bash
-ontopulse skill status
-ontopulse skill sync
-ontopulse skill list
+ontopulse setup                                   # 交互式一站引导配置
+ontopulse skill install --target all --mode all   # 安装到全部主流本地 Agent 目录
+ontopulse daemon status                           # 查看检测到的本机 Agent CLI
 ```
 
 ---

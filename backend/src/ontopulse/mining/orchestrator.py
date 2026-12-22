@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import uuid
+from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ontopulse.core.logging import get_logger
+from ontopulse.core.security import decrypt_config
 from ontopulse.curation.revisions import basis
 from ontopulse.mining.agents import run_multi_agent_synthesis
 from ontopulse.models.enums import (
@@ -24,6 +26,7 @@ from ontopulse.models.orm import (
     ChangesetItem,
     CrossSourceConflict,
     CurationMessage,
+    DataSource,
     DocumentChunk,
     Namespace,
     Ontology,
@@ -34,21 +37,15 @@ from ontopulse.models.orm import (
 logger = get_logger(__name__)
 
 
-async def run_ontology_mining(
+async def _load_mining_inputs(
     session: AsyncSession,
     namespace_id: uuid.UUID,
-    ontology_slug: str = "enterprise-domain",
-    ontology_name: str = "Enterprise Domain Ontology",
     source_ids: list[uuid.UUID] | None = None,
-    prompt: str = "",
-    origin: ChangesetOrigin = ChangesetOrigin.MINING,
-) -> Changeset:
-    """Execute background multi-agent ontology mining and produce a reviewable Changeset."""
+) -> tuple[Namespace, list[PhysicalAsset], list[DocumentChunk], list[DataSource]]:
     ns = await session.get(Namespace, namespace_id)
     if ns is None:
         raise ValueError(f"Namespace not found: {namespace_id}")
 
-    # Load active physical assets and chunks scoped to requested sources (or whole namespace)
     asset_stmt = select(PhysicalAsset).where(
         PhysicalAsset.namespace_id == namespace_id,
         PhysicalAsset.is_active.is_(True),
@@ -68,6 +65,209 @@ async def run_ontology_mining(
             ).all()
         )
 
+    src_stmt = select(DataSource).where(DataSource.namespace_id == namespace_id)
+    if source_ids:
+        src_stmt = src_stmt.where(DataSource.id.in_(source_ids))
+    sources = list((await session.scalars(src_stmt)).all())
+    return ns, assets, chunks, sources
+
+
+async def extract_mining_baseline(
+    session: AsyncSession,
+    namespace_id: uuid.UUID,
+    ontology_slug: str = "enterprise-domain",
+    ontology_name: str = "Enterprise Domain Ontology",
+    source_ids: list[uuid.UUID] | None = None,
+    prompt: str = "",
+) -> dict[str, Any]:
+    """Run stateless deterministic L1 structural mining without persisting a half-baked Changeset.
+
+    Designed as Stage 1 of the unified `onto-mine` Agent Skill (L1 structural baseline + L2 deep
+    semantic/logic mining). Returns an `ExternalProposalItem`-compatible `items` array that the
+    coding agent can directly inspect, refine, enrich with L2 rules/metrics/operators/wikis, and
+    submit as a single unified Changeset via `ontopulse proposal submit`.
+    """
+    ns, assets, chunks, sources = await _load_mining_inputs(session, namespace_id, source_ids)
+
+    onto = await session.scalar(
+        select(Ontology).where(
+            Ontology.namespace_id == namespace_id, Ontology.slug == ontology_slug
+        )
+    )
+    if onto is None:
+        # Prefer existing induced domain ontology so incremental mining keeps continuity
+        existing_induced = await session.scalar(
+            select(Ontology)
+            .where(Ontology.namespace_id == namespace_id, Ontology.kind == OntologyKind.INDUCED)
+            .order_by(Ontology.status.desc(), Ontology.version.desc(), Ontology.created_at.asc())
+        )
+        if existing_induced is not None and ontology_slug == "enterprise-domain":
+            onto = existing_induced
+
+    effective_slug = onto.slug if onto is not None else ontology_slug
+    effective_name = onto.name if onto is not None else ontology_name
+    base_iri = (
+        onto.base_iri
+        if onto is not None
+        else f"https://ontopulse.dev/ns/{ns.slug}/{effective_slug}#"
+    )
+
+    pinned_classes: set[str] = set()
+    if onto is not None:
+        pinned_classes = set(
+            (
+                await session.scalars(
+                    select(OntologyClass.name).where(
+                        OntologyClass.ontology_id == onto.id,
+                        OntologyClass.human_pinned.is_(True),
+                    )
+                )
+            ).all()
+        )
+
+    bundle = await run_multi_agent_synthesis(
+        assets=assets,
+        chunks=chunks,
+        base_iri=base_iri,
+        pinned_class_names=pinned_classes,
+        user_prompt=prompt,
+    )
+
+    from ontopulse.mining.knowledge import enrich_mining_with_playbooks_and_wikis
+
+    doc_stats = await enrich_mining_with_playbooks_and_wikis(
+        session=session,
+        namespace_id=namespace_id,
+        assets=assets,
+        chunks=chunks,
+        bundle=bundle,
+    )
+    bundle.stats.update(
+        {
+            "playbooks_mined": doc_stats["playbooks_mined"],
+            "wikis_mined": doc_stats["wikis_mined"],
+            "wikis_upgraded": doc_stats["wikis_upgraded"],
+            "proposals_total": len(bundle.proposals),
+            "conflicts_total": len(bundle.conflicts),
+        }
+    )
+
+    items: list[dict[str, Any]] = []
+    for conf in bundle.conflicts:
+        items.append(
+            {
+                "entity_kind": "conflict",
+                "operation": "resolve",
+                "domain_tag": conf.domain_tag,
+                "triage_bucket": TriageBucket.P0_CONFLICT.value,
+                "payload": {
+                    "title": conf.title,
+                    "conflict_type": conf.conflict_type.value,
+                    "severity": conf.severity.value,
+                    "description": conf.description,
+                    "involved_refs": conf.involved_refs,
+                },
+                "rationale": conf.description,
+                "confidence": 0.95,
+                "evidences": [e.model_dump() for e in conf.evidences],
+                "open_questions": [conf.open_question] if conf.open_question else [],
+            }
+        )
+    for prop in bundle.proposals:
+        dossier = prop.dossier.model_dump()
+        items.append(
+            {
+                "entity_kind": prop.entity_kind,
+                "operation": prop.operation,
+                "domain_tag": prop.domain_tag,
+                "triage_bucket": (
+                    prop.triage_bucket.value
+                    if hasattr(prop.triage_bucket, "value")
+                    else str(prop.triage_bucket)
+                ),
+                "payload": prop.payload,
+                "rationale": dossier.get("rationale", ""),
+                "confidence": float(dossier.get("confidence", 0.85)),
+                "evidences": dossier.get("evidences", []),
+                "open_questions": dossier.get("open_questions", []),
+            }
+        )
+
+    asset_counts: dict[uuid.UUID, int] = {}
+    for a in assets:
+        asset_counts[a.data_source_id] = asset_counts.get(a.data_source_id, 0) + 1
+
+    source_summaries: list[dict[str, Any]] = []
+    codebase_sources: list[dict[str, Any]] = []
+    document_sources: list[dict[str, Any]] = []
+    for src in sources:
+        cfg: dict[str, Any] = {}
+        try:
+            cfg = decrypt_config(src.encrypted_config)
+        except Exception:
+            cfg = {}
+        local_path = str(cfg.get("path") or cfg.get("repo_path") or "").strip()
+        summary_entry = {
+            "id": str(src.id),
+            "name": src.name,
+            "kind": str(src.kind),
+            "description": src.description or "",
+            "assets_count": asset_counts.get(src.id, 0),
+        }
+        if local_path:
+            summary_entry["local_path"] = local_path
+        source_summaries.append(summary_entry)
+        if str(src.kind) == "codebase":
+            codebase_sources.append(summary_entry)
+        elif str(src.kind) == "documents":
+            document_sources.append(summary_entry)
+
+    return {
+        "ok": True,
+        "mining_stage": "l1_baseline",
+        "mining_mode": "agent_l1_l2",
+        "namespace": ns.slug,
+        "ontology_slug": effective_slug,
+        "ontology_name": effective_name,
+        "existing_ontology": onto is not None,
+        "pinned_classes": sorted(pinned_classes),
+        "stats": bundle.stats,
+        "sources": source_summaries,
+        "items": items,
+        "l2_guidance": {
+            "instructions": (
+                "Stage 1 (L1) deterministic structural extraction is complete. Preserve valid L1 "
+                "objects, columns, PII markers, ORM/FK/business-key relations, and P0 conflicts; "
+                "then perform Stage 2 (L2) deep mining on the codebase, documents, and live samples "
+                "to enrich bilingual descriptions and add state-machine/SoD rules, governed metrics, "
+                "read-only QueryOperators (with sample_params), extracted Concept Wikis, and Playbooks. "
+                "Submit ONE unified proposal with `mining_mode: \"agent_l1_l2\"`."
+            ),
+            "missing_l2_dimensions": [
+                "State machines, lifecycle transitions & authorization/SoD rules (entity_kind='rule')",
+                "Frontend vs. backend validation discrepancies (entity_kind='conflict' or 'rule')",
+                "Governed business KPIs with validated SQL (entity_kind='metric')",
+                "Parameterized read-only QueryOperators with sample_params (entity_kind='operator')",
+                "Domain-rich bilingual display_name/description & doc-grounded Concept Wikis (entity_kind='wiki')",
+            ],
+            "codebase_sources": codebase_sources,
+            "document_sources": document_sources,
+        },
+    }
+
+
+async def run_ontology_mining(
+    session: AsyncSession,
+    namespace_id: uuid.UUID,
+    ontology_slug: str = "enterprise-domain",
+    ontology_name: str = "Enterprise Domain Ontology",
+    source_ids: list[uuid.UUID] | None = None,
+    prompt: str = "",
+    origin: ChangesetOrigin = ChangesetOrigin.MINING,
+) -> Changeset:
+    """Execute built-in deterministic L1 structural mining and produce a reviewable Changeset."""
+    ns, assets, chunks, _sources = await _load_mining_inputs(session, namespace_id, source_ids)
+
     # Create or load target Ontology
     onto = await session.scalar(
         select(Ontology).where(
@@ -80,7 +280,7 @@ async def run_ontology_mining(
             slug=ontology_slug,
             name=ontology_name,
             base_iri=f"https://ontopulse.dev/ns/{ns.slug}/{ontology_slug}#",
-            description=prompt or f"Agent-mined ontology for namespace {ns.slug}",
+            description=prompt or f"Domain ontology for namespace {ns.slug}",
             kind=OntologyKind.INDUCED,
             status=LifecycleStatus.DRAFT,
             version=1,
@@ -134,15 +334,20 @@ async def run_ontology_mining(
     p1_count = sum(1 for p in bundle.proposals if p.triage_bucket == TriageBucket.P1_CORE)
     p2_count = sum(1 for p in bundle.proposals if p.triage_bucket == TriageBucket.P2_BATCH)
 
+    mining_mode = (
+        "structural_l1_llm_polish" if bundle.stats.get("llm_enhanced") else "structural_l1_only"
+    )
     changeset = Changeset(
         namespace_id=namespace_id,
         ontology_id=onto.id,
-        title=f"本体挖掘提案: {onto.name} (v{onto.version})",
+        title=f"结构预扫提案 (L1): {onto.name} (v{onto.version})",
         origin=origin,
         status=ChangesetStatus.IN_REVIEW,
         summary_json={
             **base,
             **bundle.stats,
+            "mining_mode": mining_mode,
+            "agent_name": "builtin-structural-l1",
             "triage_counts": {
                 "p0_conflict": p0_count,
                 "p1_core": p1_count,

@@ -35,19 +35,19 @@ ontopulse --profile demo setup \
 
 Credentials are stored in `~/.ontopulse/profiles/demo/config.json` with `0600` permissions.
 
-### Automatic Local Agent Skill Sync
-When you run `ontopulse setup`, onto-pulse **automatically installs and updates** three versioned Agent Skills into local runtime skill directories (Codex, Claude Code, Antigravity, Gemini CLI):
+### Unified Guided Setup & Automatic Local Agent Skill Sync
+Running `ontopulse setup` walks you through server URL, workspace selection, optional grant key, language, live health check, MCP config generation, and **automatically installs and updates** three versioned Agent Skills into local runtime skill directories (Claude Code, Codex, Antigravity, Cursor, OpenCode):
 
-- **`onto-consume`**: Progressive-disclosure consumption guide (`resolve` → `playbook` → `schema views/discover/show/wiki` → `query object/relation/operator` → `action`).
-- **`onto-mine`**: Ontology mining methodology, conflict evidence rules, Concept Wiki synthesis, and proposal JSON contract.
-- **`onto-eval`**: Evaluation diagnostics, failure attribution (`cli_design` / `data_surface` / `agent_usage`), and fix proposal workflow.
+- **`onto-consume`**: Progressive-disclosure consumption guide (`resolve` → `playbook` → `schema views/discover/show/wiki` → `query object/relation/operator` → `exec`).
+- **`onto-mine` (Unified L1 + L2 Pipeline)**: Always runs Stage 1 deterministic structural extraction (`ontopulse mine baseline --out baseline.json`) first to capture 100% of tables, columns, PKs, PII, ORM/FK/business-key relations, and P0 enum drift conflicts, then performs Stage 2 deep codebase/doc/sample mining for state machines, validation rules, governed metrics, read-only QueryOperators, Concept Wikis, and whole-document Playbooks, submitting ONE unified proposal (`mining_mode: "agent_l1_l2"`).
+- **`onto-eval`**: Evaluation diagnostics, failure attribution (`cli_design` / `data_surface` / `agent_usage`), and minimal fix proposal workflow.
 
-Manage skills manually at any time:
+Re-run setup or manually install skills at any time:
 
 ```bash
-ontopulse skill status
-ontopulse skill sync
-ontopulse skill list
+ontopulse setup                                   # Interactive guided setup
+ontopulse skill install --target all --mode all   # Install into all supported local agent dirs
+ontopulse daemon status                           # Inspect detected local agent CLIs
 ```
 
 ---

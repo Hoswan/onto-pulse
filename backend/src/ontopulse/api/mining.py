@@ -14,7 +14,7 @@ from ontopulse.connectors.service import sync_data_source
 from ontopulse.core.database import get_db_session
 from ontopulse.core.security import encrypt_config
 from ontopulse.mining.drift import detect_namespace_drift
-from ontopulse.mining.orchestrator import run_ontology_mining
+from ontopulse.mining.orchestrator import extract_mining_baseline, run_ontology_mining
 from ontopulse.models.enums import DataSourceKind, JobType, SyncStatus
 from ontopulse.models.orm import ChangesetItem, DataSource, EvalScenario, GovernedMetric
 from ontopulse.models.schemas import BackgroundJobRead, ChangesetSummaryRead
@@ -28,6 +28,24 @@ class MiningRequest(BaseModel):
     ontology_name: str = "Enterprise Domain Ontology"
     source_ids: list[uuid.UUID] | None = None
     prompt: str = ""
+
+
+@router.post("/mining/baseline")
+async def extract_ontology_mining_baseline(
+    slug: str,
+    body: MiningRequest,
+    session: AsyncSession = Depends(get_db_session),
+) -> dict[str, Any]:
+    """Run stateless L1 deterministic structural extraction (Stage 1 of unified L1+L2 `onto-mine`)."""
+    ns = await get_namespace_or_404(session, slug)
+    return await extract_mining_baseline(
+        session,
+        namespace_id=ns.id,
+        ontology_slug=body.ontology_slug,
+        ontology_name=body.ontology_name,
+        source_ids=body.source_ids,
+        prompt=body.prompt,
+    )
 
 
 @router.post("/mining/run", response_model=ChangesetSummaryRead | BackgroundJobRead)

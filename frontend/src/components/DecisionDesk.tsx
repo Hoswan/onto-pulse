@@ -394,10 +394,14 @@ export function DecisionDesk({
         const result = await api.createAgentTask(ns, {
           runtime_id: runtimeId,
           task_type: "mine_ontology",
-          title: goal.slice(0, 100) || tr("本体挖掘", "Ontology Mining"),
-          prompt: `目标 ontology_slug 为 ${domain}。仅分析所选来源 ${JSON.stringify(names)}。根据证据提出对象、关系和业务规则，标明分歧。
+          title: goal.slice(0, 100) || tr("Agent 完整本体挖掘 (L1+L2)", "Full Agent Ontology Mining (L1+L2)"),
+          prompt: `目标 ontology_slug 为 ${domain}。仅分析所选来源 ${JSON.stringify(names)}。
+请严格按 onto-mine Skill 执行 L1+L2 两阶段挖掘：
+1) 先运行 \`ontopulse mine baseline --ontology-slug ${domain} --out baseline.json\` 获取 L1 确定性结构基线（保留有效表/列/主键/PII/外键关系/P0 漂移冲突）；
+2) 深度阅读源码、业务文档与样本数据执行 L2 挖掘，补齐状态机与校验规则、治理指标、只读算子 (含 sample_params)、Concept Wiki 与完整 Playbook；
+3) 合并为一份 proposal.json（标注 \`mining_mode: "agent_l1_l2"\`），经 \`--dry-run\` 预检后提交。
 ${goal}`,
-          context: { ontology_slug: domain, source_ids: sourceIds },
+          context: { ontology_slug: domain, source_ids: sourceIds, mining_pipeline: "l1_l2" },
         });
         setTask(result);
         return;
@@ -407,8 +411,8 @@ ${goal}`,
       await refresh();
       setNotice(
         tr(
-          "已生成候选方案，请核对以下变更并试算。",
-          "Candidate changeset generated. Review the items below and run a trial simulation.",
+          "已生成快速结构预扫草案（仅 L1 · 无 Agent）。接入本地 Agent Runtime 可继续深挖状态机、规则、指标与算子。",
+          "Structural pre-scan draft generated (L1 only · no Agent). Connect a local Agent Runtime to deep-mine state machines, rules, metrics, and operators.",
         ),
       );
     });
@@ -531,6 +535,8 @@ ${goal}`,
         ) : mining ? (
           <MiningPanel
             key={domain + (id || "")}
+            namespaceSlug={ns}
+            domainSlug={domain}
             sources={sources}
             agents={agents}
             blocked={blocked || running}
@@ -864,6 +870,56 @@ ${goal}`,
                   ) : (
                     <h3>{change.title}</h3>
                   )}
+                  {(() => {
+                    const mode = String(change.summary_json?.mining_mode || "");
+                    const isAgent =
+                      mode === "agent_l1_l2" ||
+                      mode === "agent_proposal" ||
+                      change.origin === "external_agent";
+                    const isL1Only =
+                      mode === "structural_l1_only" ||
+                      mode === "structural_l1_llm_polish" ||
+                      (!isAgent && change.origin === "mining");
+                    if (!isAgent && !isL1Only) return null;
+                    const firstOnline = agents.find((a) => a.status === "online");
+                    return (
+                      <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", margin: "6px 0" }}>
+                        <span
+                          className={`tag ${isAgent ? "tag-positive" : "tag-warning"}`}
+                          style={{ fontSize: 11.5 }}
+                        >
+                          {isAgent
+                            ? tr("Agent 完整挖掘 (L1+L2)", "Agent Mining (L1+L2)")
+                            : tr("仅结构预扫 (L1 · 无 Agent)", "Structural Pre-Scan Only (L1 · No Agent)")}
+                        </span>
+                        {isL1Only && builder && firstOnline && (
+                          <button
+                            type="button"
+                            className="btn btn-ghost btn-sm"
+                            disabled={blocked}
+                            onClick={() =>
+                              void startMining(
+                                sources.filter((s) => s.sync_status === "ready").map((s) => s.id),
+                                firstOnline.id,
+                                tr(
+                                  "基于 L1 结构基线补齐状态机与业务校验规则、治理指标、只读算子与 Concept Wiki。",
+                                  "Enrich the L1 structural baseline with state-machine & validation rules, governed metrics, read-only operators, and Concept Wikis.",
+                                ),
+                              )
+                            }
+                          >
+                            {tr("交由 Agent 继续深挖 (L1+L2)", "Enrich with Agent (L1+L2)")} <ArrowRight size={13} />
+                          </button>
+                        )}
+                        {isL1Only && role === "admin" && !firstOnline && (
+                          <button type="button" className="btn btn-ghost btn-sm" onClick={settings}>
+                            {tr("连接 Agent Runtime 启用深度挖掘", "Connect Agent Runtime for L2 Mining")}{" "}
+                            <ArrowRight size={13} />
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })()}
                   <p>
                     {plain(change.summary_json.summary) ||
                       tr(

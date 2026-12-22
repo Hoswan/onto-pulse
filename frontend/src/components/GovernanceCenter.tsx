@@ -2636,9 +2636,12 @@ export function GovernanceCenter({
                             : "";
                           const task = await api.createAgentTask(namespaceSlug, {
                             task_type: "mine_ontology",
-                            title: tr("多源本体与指标挖掘", "Multi-Source Ontology & Metric Mining"),
-                            prompt: `${slugHint}扫描工作空间数据源，挖掘业务对象、关系、敏感字段与指标口径并提交提案。`,
-                            context: primaryDomain ? { ontology_slug: primaryDomain.slug } : {},
+                            title: tr("Agent 完整本体挖掘 (L1+L2)", "Full Agent Ontology Mining (L1+L2)"),
+                            prompt: `${slugHint}请按 onto-mine Skill 执行完整 L1+L2 挖掘：先运行 \`ontopulse mine baseline --out baseline.json\` 获取 L1 结构基线，再深度阅读源码/文档/样本补齐状态机规则、治理指标、只读算子、Wiki 与 Playbook，以 mining_mode="agent_l1_l2" 提交单一提案。`,
+                            context: {
+                              ...(primaryDomain ? { ontology_slug: primaryDomain.slug } : {}),
+                              mining_pipeline: "l1_l2",
+                            },
                           });
                           setSelectedTaskId(task.id);
                           await loadGovernance();

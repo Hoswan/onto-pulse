@@ -372,6 +372,10 @@ class ExternalProposalCreate(BaseModel):
     ontology_name: str = "Enterprise Domain Ontology"
     create_ontology: bool = False
     agent_name: str = "external-coding-agent"
+    mining_mode: str = Field(
+        default="agent_l1_l2",
+        description="Provenance tag: agent_l1_l2 (unified L1+L2 skill mining) or agent_proposal",
+    )
     summary: str = ""
     dry_run: bool = False
     items: list[ExternalProposalItem] = Field(default_factory=list)
@@ -591,6 +595,7 @@ async def submit_external_proposal(
         summary_json={
             **await basis(session, onto),
             "agent_name": body.agent_name,
+            "mining_mode": body.mining_mode or "agent_l1_l2",
             "summary": body.summary,
             "total_items": len(body.items),
         },
@@ -639,6 +644,7 @@ async def submit_external_proposal(
         "ontology_slug": onto.slug,
         "title": cs.title,
         "status": cs.status,
+        "mining_mode": body.mining_mode or "agent_l1_l2",
         "items_count": len(created_items),
         "requires_human_approval_count": requires_human_approval_count,
         "items": created_items,

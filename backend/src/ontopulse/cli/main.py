@@ -89,13 +89,40 @@ def build_parser() -> argparse.ArgumentParser:
         prog="ontopulse",
         description=(
             "onto-pulse CLI — Protocol-transparent enterprise ontology interface.\n\n"
-            "Consumer commands (zero storage/protocol leakage):\n"
-            "  resolve  Fast-path intent resolution (governed metrics / verified experiences / Context Pack)\n"
-            "  schema   Read-only business model discovery & inspection (discover / show)\n"
-            "  query    Read-only data queries by business object, metric, or natural language\n"
-            "  exec     Governed business actions & experience feedback\n\n"
-            "Builder & Runtime commands (for Claude Code / Codex / Antigravity):\n"
-            "  source | proposal | eval | experience | setup | skill | daemon"
+            "Quick Start (One-Stop Guided Setup):\n"
+            "  ontopulse setup                        Interactive wizard: server, workspace, skills & MCP\n"
+            "  ontopulse setup --url http://localhost:8000 --workspace <slug> --non-interactive\n"
+            "  ontopulse daemon start                 Connect local Coding Agents (Claude/Codex/Antigravity)\n\n"
+            "Unified Ontology Mining (L1 + L2 via `onto-mine` Skill):\n"
+            "  1. Connect runtime (`ontopulse daemon start`) or run `onto-mine` in your Coding Agent\n"
+            "  2. Stage 1 (L1): `ontopulse mine baseline --out baseline.json` (0-LLM structural baseline)\n"
+            "  3. Stage 2 (L2): Agent reads codebase/docs/samples for state machines, rules, metrics, operators, wikis\n"
+            "  4. Stage 3:      `ontopulse proposal submit --file proposal.json --dry-run` -> submit\n\n"
+            "Consumer Commands (read-only & governed execution — zero storage leakage):\n"
+            "  resolve   Fast-path intent resolution (governed metrics / recipes / matched Playbooks)\n"
+            "  schema    Progressive schema disclosure (views | discover | show | operator | action | wiki)\n"
+            "  playbook  Whole-document scenario Playbooks (list | search | show | distill)\n"
+            "  query     Read-only queries (object | relation | operator | metric | ask)\n"
+            "  exec      Governed write actions & feedback (plan | run | status | reconcile | feedback)\n\n"
+            "Builder & Runtime Commands (for Claude Code / Codex / Antigravity / Cursor):\n"
+            "  setup       Guided onboarding: server, workspace, credentials, Agent Skills & MCP snippet\n"
+            "  daemon      Local Agent Runtime daemon (start | status | runtimes)\n"
+            "  skill       Manually install/sync SKILL.md files (install --target ... --mode ...)\n"
+            "  source      Inspect & probe data sources (list | scan | assets | sample | probe)\n"
+            "  mine        L1 structural baseline, drift check & runtime dispatch (baseline | drift | dispatch)\n"
+            "  proposal    Dry-run & submit unified proposals into Review Workbench (list | submit)\n"
+            "  eval        Regression suite, semantic audit & trace grading (scenarios | run | grade-trace | semantic-review | analytics)\n"
+            "  experience  Manage reusable execution experiences (list | verify)"
+        ),
+        epilog=(
+            "Examples:\n"
+            "  ontopulse setup                                   # Guided first-time configuration\n"
+            "  ontopulse daemon start                            # Connect local Agent Runtime to Studio\n"
+            "  ontopulse mine baseline --out baseline.json       # L1 deterministic baseline for onto-mine\n"
+            "  ontopulse resolve \"What is net GMV?\" --compact    # Fast-path governed query\n"
+            "  ontopulse schema show Order --hops 1 --compact    # Inspect object, relations, operators & wikis\n"
+            "  ontopulse query object Order --status:eq PAID     # Query business object with 11 operators\n\n"
+            "Run `ontopulse <command> --help` for full options on any command."
         ),
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
@@ -359,13 +386,64 @@ def build_parser() -> argparse.ArgumentParser:
     p_sprobe.add_argument("source_id")
     p_sprobe.add_argument("--class-name", default=None, help="Limit probe to one published class")
 
+    # --- 5b. Builder: mine (Unified L1+L2 workflow entrypoints) ---
+    p_mine = sub.add_parser(
+        "mine",
+        help="[Builder] L1 structural baseline (`baseline`), drift check (`drift`), or runtime dispatch (`dispatch`)",
+    )
+    sub_mine = p_mine.add_subparsers(dest="mine_cmd", required=True)
+    p_mbase = sub_mine.add_parser(
+        "baseline",
+        help="Stage 1 (L1): extract 0-LLM deterministic structural baseline JSON for `onto-mine` L2 enrichment",
+    )
+    p_mbase.add_argument(
+        "--ontology-slug",
+        default="enterprise-domain",
+        help="Target domain ontology slug (defaults to existing domain ontology if present)",
+    )
+    p_mbase.add_argument(
+        "--ontology-name",
+        default="Enterprise Domain Ontology",
+        help="Target ontology display name when creating a new domain",
+    )
+    p_mbase.add_argument(
+        "--source-id",
+        action="append",
+        dest="source_ids",
+        default=None,
+        help="Limit L1 extraction to specific DataSource UUID(s) (repeatable)",
+    )
+    p_mbase.add_argument("--prompt", default="", help="Optional mining focus hint")
+    p_mbase.add_argument(
+        "--out",
+        default=None,
+        help="Write full baseline JSON to file and print compact summary (recommended for Agents)",
+    )
+    sub_mine.add_parser("drift", help="Check upstream schema/code/document drift in the workspace")
+    p_mdisp = sub_mine.add_parser(
+        "dispatch",
+        help="Queue a unified L1+L2 `onto-mine` task for an online local Agent Runtime",
+    )
+    p_mdisp.add_argument("--runtime-id", default=None, help="Target registered AgentRuntime UUID")
+    p_mdisp.add_argument(
+        "--ontology-slug", default="enterprise-domain", help="Target domain ontology slug"
+    )
+    p_mdisp.add_argument(
+        "--source-id",
+        action="append",
+        dest="source_ids",
+        default=None,
+        help="Scope mining task to specific DataSource UUID(s) (repeatable)",
+    )
+    p_mdisp.add_argument("--goal", default="", help="Optional business mining objective")
+
     # --- 6. Builder: proposal ---
     p_prop = sub.add_parser(
-        "proposal", help="[Builder] List or submit ontology/metric proposals into 变更评审"
+        "proposal", help="[Builder] List or submit ontology/metric proposals into Review Workbench"
     )
     sub_prop = p_prop.add_subparsers(dest="prop_cmd", required=True)
     sub_prop.add_parser("list", help="List changesets")
-    p_psub = sub_prop.add_parser("submit", help="Submit a proposal JSON file into 变更评审")
+    p_psub = sub_prop.add_parser("submit", help="Submit a proposal JSON file into Review Workbench")
     p_psub.add_argument("--file", required=True, help="Path to proposal JSON file")
     p_psub.add_argument(
         "--dry-run", action="store_true", help="Validate proposal without creating a changeset"
@@ -408,22 +486,55 @@ def build_parser() -> argparse.ArgumentParser:
     # --- 9. Ops: setup / skill / daemon ---
     p_setup = sub.add_parser(
         "setup",
-        help="Save server URL, workspace slug, optional grant key, and auto-sync local agent skills",
+        help="Guided one-stop setup: server URL, workspace, credentials, Agent Skills (onto-consume/mine/eval), MCP config & daemon readiness",
     )
-    p_setup.add_argument("--url", default="http://localhost:8000", help="onto-pulse API server URL")
+    p_setup.add_argument("--url", default=None, help="onto-pulse API server URL (default: http://localhost:8000)")
     p_setup.add_argument(
-        "--workspace", dest="setup_workspace", required=True, help="Default workspace slug"
+        "--workspace",
+        dest="setup_workspace",
+        default=None,
+        help="Default workspace slug (prompted interactively if omitted in a TTY)",
     )
-    p_setup.add_argument("--key", default="", help="Optional X-Grant-Key")
+    p_setup.add_argument("--key", default=None, help="Optional X-Grant-Key / workspace token")
     p_setup.add_argument(
         "--key-stdin",
         action="store_true",
-        help="Read grant key from stdin (keeps shell history clean)",
+        help="Read workspace key from stdin (keeps shell history clean)",
+    )
+    p_setup.add_argument(
+        "--skills-target",
+        default="auto",
+        choices=["auto", "all", "claude", "codex", "cursor", "antigravity", "opencode", "none"],
+        help="Which local coding agent(s) to sync SKILL.md files into (default: auto-detect installed agents)",
+    )
+    p_setup.add_argument(
+        "--skills-mode",
+        default="all",
+        choices=["all", "consume", "build"],
+        help="Which skill bundle to install (default: all = onto-consume + onto-mine + onto-eval)",
     )
     p_setup.add_argument(
         "--no-skills",
         action="store_true",
-        help="Skip automatic syncing of SKILL.md files into detected local coding agents",
+        help="Skip syncing SKILL.md files (alias for --skills-target none)",
+    )
+    p_setup.add_argument(
+        "--no-check",
+        action="store_true",
+        help="Skip live server health & workspace reachability check",
+    )
+    p_setup.add_argument(
+        "--start-daemon",
+        action="store_true",
+        help="Start `ontopulse daemon start` immediately after setup completes",
+    )
+    p_setup.add_argument(
+        "-y",
+        "--yes",
+        "--non-interactive",
+        dest="non_interactive",
+        action="store_true",
+        help="Run without interactive prompts (ideal for scripts/CI)",
     )
 
     p_skill = sub.add_parser(
@@ -438,7 +549,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_sinst.add_argument("--mode", default="all", choices=["consume", "build", "all"])
 
-    p_daemon = sub.add_parser("daemon", help="Manage local Multica-style Agent Runtime daemon")
+    p_daemon = sub.add_parser("daemon", help="Manage local Agent Runtime daemon")
     sub_daemon = p_daemon.add_subparsers(dest="daemon_cmd", required=True)
     p_dstart = sub_daemon.add_parser(
         "start", help="Detect local agent CLIs, register runtimes, and claim tasks"
@@ -460,9 +571,9 @@ def main(argv: list[str] | None = None) -> int:
     while raw:
         token = raw.pop(0)
         name = token.split("=", 1)[0]
-        if name in {"--compact", "--json", "--fields"}:
+        if name in {"--compact", "--json", "--fields", "--lang", "--server-url", "--profile"}:
             global_args.append(token)
-            if name == "--fields" and "=" not in token and raw:
+            if name in {"--fields", "--lang", "--server-url", "--profile"} and "=" not in token and raw:
                 global_args.append(raw.pop(0))
         elif (
             token.startswith("--")
@@ -480,6 +591,12 @@ def main(argv: list[str] | None = None) -> int:
                 "--pack-only",
                 "--key-stdin",
                 "--no-skills",
+                "--no-check",
+                "--start-daemon",
+                "--non-interactive",
+                "--yes",
+                "-y",
+                "--llm-judge",
                 "--failed-only",
                 "--describe",
             }
@@ -537,40 +654,7 @@ def main(argv: list[str] | None = None) -> int:
         return parsed
 
     if args.cmd == "setup":
-        import getpass
-
-        key_val = args.key
-        if args.key_stdin:
-            key_val = (
-                getpass.getpass("工作空间密钥（输入时隐藏）: ").strip()
-                if sys.stdin.isatty()
-                else sys.stdin.read().strip()
-            )
-            if not key_val:
-                raise SystemExit("需要提供工作空间密钥")
-        saved_path = save_profile(
-            server_url=args.url,
-            workspace=args.setup_workspace,
-            grant_key=key_val,
-            profile=args.profile,
-        )
-        skill_sync: dict[str, list[str]] = {"detected_agents": [], "synced": [], "unchanged": []}
-        if not args.no_skills:
-            skill_sync = sync_installed_agent_skills()
-        _emit(
-            {
-                "ok": True,
-                "profile": args.profile,
-                "config_path": str(saved_path),
-                "server_url": args.url.rstrip("/"),
-                "workspace": args.setup_workspace,
-                "has_grant_key": bool(key_val),
-                "skills_auto_sync": skill_sync,
-            },
-            as_json=args.as_json,
-            compact=args.compact,
-        )
-        return 0
+        return _handle_guided_setup(args)
 
     if args.cmd == "skill" and args.skill_cmd == "install":
         files = install_skills(target=args.target, mode=args.mode)
@@ -990,6 +1074,74 @@ def main(argv: list[str] | None = None) -> int:
         _emit(res, as_json=args.as_json, compact=args.compact, fields=args.fields)
         return 0
 
+    if args.cmd == "mine":
+        if args.mine_cmd == "drift":
+            res = api_request(prof, "GET", f"/namespaces/{ws}/mining/drift")
+            _emit(res, as_json=args.as_json, compact=args.compact, fields=args.fields)
+            return 0
+        if args.mine_cmd == "baseline":
+            body: dict[str, Any] = {
+                "ontology_slug": args.ontology_slug,
+                "ontology_name": args.ontology_name,
+                "prompt": args.prompt,
+            }
+            if args.source_ids:
+                body["source_ids"] = args.source_ids
+            res = api_request(
+                prof,
+                "POST",
+                f"/namespaces/{ws}/mining/baseline",
+                json_body=body,
+                timeout=120.0,
+            )
+            if args.out:
+                out_path = Path(args.out).expanduser()
+                out_path.parent.mkdir(parents=True, exist_ok=True)
+                out_path.write_text(
+                    json.dumps(res, indent=2, ensure_ascii=False), encoding="utf-8"
+                )
+                summary_res = {
+                    "ok": True,
+                    "mining_stage": "l1_baseline",
+                    "out_file": str(out_path.resolve()),
+                    "ontology_slug": res.get("ontology_slug"),
+                    "ontology_name": res.get("ontology_name"),
+                    "items_count": len(res.get("items") or []),
+                    "stats": res.get("stats") or {},
+                    "l2_guidance": res.get("l2_guidance") or {},
+                }
+                _emit(summary_res, as_json=args.as_json, compact=args.compact, fields=args.fields)
+                return 0
+            _emit(res, as_json=args.as_json, compact=args.compact, fields=args.fields)
+            return 0
+        if args.mine_cmd == "dispatch":
+            goal = str(args.goal or "").strip()
+            prompt_text = (
+                f"目标 ontology_slug 为 {args.ontology_slug}。"
+                "请严格按 `onto-mine` Skill 执行完整 L1+L2 挖掘流程："
+                "先运行 `ontopulse mine baseline --out baseline.json` 获取 L1 确定性结构基线，"
+                "再结合源码/文档/样本执行 L2 深度挖掘（状态机规则、指标、只读算子、Wiki 与 Playbook），"
+                "合并后以 `mining_mode: \"agent_l1_l2\"` 提交单一完整提案。"
+                + (f"\n补充目标：{goal}" if goal else "")
+            )
+            ctx: dict[str, Any] = {
+                "ontology_slug": args.ontology_slug,
+                "mining_pipeline": "l1_l2",
+            }
+            if args.source_ids:
+                ctx["source_ids"] = args.source_ids
+            task_body: dict[str, Any] = {
+                "task_type": "mine_ontology",
+                "title": goal[:100] if goal else f"Agent 完整本体挖掘 (L1+L2): {args.ontology_slug}",
+                "prompt": prompt_text,
+                "context": ctx,
+            }
+            if args.runtime_id:
+                task_body["runtime_id"] = args.runtime_id
+            res = api_request(prof, "POST", f"/namespaces/{ws}/tasks", json_body=task_body)
+            _emit(res, as_json=args.as_json, compact=args.compact, fields=args.fields)
+            return 0
+
     if args.cmd == "proposal":
         if args.prop_cmd == "list":
             res = api_request(prof, "GET", f"/namespaces/{ws}/changesets")
@@ -1037,6 +1189,337 @@ def main(argv: list[str] | None = None) -> int:
             res = api_request(prof, "POST", f"/namespaces/{ws}/experiences/{args.recipe_id}/verify")
         _emit(res, as_json=args.as_json, compact=args.compact, fields=args.fields)
         return 0
+
+    return 0
+
+
+def _probe_server_for_setup(
+    server_url: str,
+    grant_key: str,
+) -> dict[str, Any]:
+    """Best-effort live health & workspace discovery check used during `ontopulse setup`."""
+    base = server_url.rstrip("/")
+    info: dict[str, Any] = {
+        "server_reachable": False,
+        "version": "",
+        "workspaces": [],
+        "error": "",
+    }
+    headers: dict[str, str] = {}
+    if grant_key:
+        headers["X-Grant-Key"] = grant_key
+    try:
+        with httpx.Client(timeout=4.0) as client:
+            h = client.get(f"{base}/health")
+            if h.status_code < 400:
+                info["server_reachable"] = True
+                try:
+                    info["version"] = str(h.json().get("version") or "")
+                except Exception:
+                    info["version"] = ""
+            r = client.get(f"{base}/api/v1/namespaces", headers=headers)
+            if r.status_code < 400:
+                rows = r.json()
+                if isinstance(rows, list):
+                    info["workspaces"] = [
+                        str(row.get("slug")) for row in rows if isinstance(row, dict) and row.get("slug")
+                    ]
+    except Exception as exc:
+        info["error"] = str(exc)
+    return info
+
+
+def _handle_guided_setup(args: argparse.Namespace) -> int:
+    """Unified guided setup: server, workspace, credentials, Agent Skills, MCP config & daemon."""
+    import getpass
+
+    existing = load_profile(profile=args.profile)
+    interactive = (
+        not bool(getattr(args, "non_interactive", False))
+        and sys.stdin.isatty()
+        and not args.as_json
+        and not args.compact
+        and (args.setup_workspace is None or args.url is None)
+    )
+
+    lang_val = (args.lang or existing.language or "zh").strip().lower()
+    if lang_val not in ("zh", "en"):
+        lang_val = "zh"
+
+    def _msg(zh: str, en: str) -> str:
+        return en if lang_val == "en" else zh
+
+    if interactive:
+        print(_msg("\n=== onto-pulse 统一初始化引导 (Setup) ===", "\n=== onto-pulse Guided Setup ==="))
+        lang_in = input(
+            _msg(f"界面与提示语言 [zh/en] (默认 {lang_val}): ", f"Preferred language [zh/en] (default {lang_val}): ")
+        ).strip().lower()
+        if lang_in in ("zh", "en"):
+            lang_val = lang_in
+
+    # 1. Server URL
+    default_url = existing.server_url or "http://localhost:8000"
+    if args.url is not None:
+        server_url = args.url.strip() or default_url
+    elif interactive:
+        entered = input(
+            _msg(f"1/4 API 服务地址 (默认 {default_url}): ", f"1/4 API Server URL (default {default_url}): ")
+        ).strip()
+        server_url = entered or default_url
+    else:
+        server_url = default_url
+    server_url = server_url.rstrip("/")
+
+    # 2. Optional Grant Key
+    key_val = ""
+    if args.key_stdin:
+        key_val = (
+            getpass.getpass(_msg("工作空间密钥（输入时隐藏）: ", "Workspace key (hidden): ")).strip()
+            if sys.stdin.isatty()
+            else sys.stdin.read().strip()
+        )
+        if not key_val:
+            raise SystemExit(_msg("需要提供工作空间密钥", "Workspace key is required"))
+    elif args.key is not None:
+        key_val = args.key.strip()
+    elif interactive:
+        has_saved = bool(existing.grant_key)
+        prompt_key = _msg(
+            "2/4 访问密钥 X-Grant-Key（可选，留空" + ("保留现有配置" if has_saved else "匿名本地模式") + "）: ",
+            "2/4 Workspace X-Grant-Key (optional, press Enter to "
+            + ("keep saved key" if has_saved else "skip in local mode")
+            + "): ",
+        )
+        entered_key = getpass.getpass(prompt_key).strip()
+        key_val = entered_key if entered_key else existing.grant_key
+    else:
+        key_val = existing.grant_key
+
+    # Best-effort connectivity & workspace listing
+    connectivity: dict[str, Any] = {
+        "server_reachable": False,
+        "version": "",
+        "workspaces": [],
+        "workspace_found": None,
+        "error": "",
+    }
+    if not getattr(args, "no_check", False):
+        connectivity = {**connectivity, **_probe_server_for_setup(server_url, key_val)}
+
+    # 3. Workspace slug
+    discovered_ws: list[str] = list(connectivity.get("workspaces") or [])
+    default_ws = existing.workspace or (discovered_ws[0] if discovered_ws else "")
+    if args.setup_workspace is not None:
+        workspace = args.setup_workspace.strip()
+    elif interactive:
+        if discovered_ws:
+            print(
+                _msg(
+                    f"    已发现工作空间: {', '.join(discovered_ws[:10])}",
+                    f"    Available workspaces: {', '.join(discovered_ws[:10])}",
+                )
+            )
+        ws_prompt = _msg(
+            f"3/4 默认工作空间 slug{f' (默认 {default_ws})' if default_ws else ''}: ",
+            f"3/4 Default workspace slug{f' (default {default_ws})' if default_ws else ''}: ",
+        )
+        workspace = input(ws_prompt).strip() or default_ws
+    else:
+        workspace = default_ws
+
+    if not workspace:
+        raise SystemExit(
+            _msg(
+                "Error: 必须指定工作空间 slug，请使用 `ontopulse setup --url <url> --workspace <slug>` 或交互式运行 `ontopulse setup`。",
+                "Error: Workspace slug is required. Pass `--workspace <slug>` or run `ontopulse setup` interactively.",
+            )
+        )
+
+    if connectivity.get("server_reachable") and discovered_ws:
+        connectivity["workspace_found"] = workspace in discovered_ws
+
+    saved_path = save_profile(
+        server_url=server_url,
+        workspace=workspace,
+        grant_key=key_val,
+        profile=args.profile,
+        language=lang_val,
+    )
+
+    # 4. Sync Agent Skills (`onto-consume`, `onto-mine` [L1+L2], `onto-eval`)
+    skills_target = "none" if args.no_skills else str(getattr(args, "skills_target", "auto") or "auto")
+    skills_mode = str(getattr(args, "skills_mode", "all") or "all")
+    skill_sync: dict[str, list[str]] = {"detected_agents": [], "synced": [], "unchanged": []}
+    if skills_target == "auto":
+        skill_sync = sync_installed_agent_skills(mode=skills_mode)
+    elif skills_target != "none":
+        installed = install_skills(target=skills_target, mode=skills_mode)
+        skill_sync = {
+            "detected_agents": [skills_target],
+            "synced": installed,
+            "unchanged": [],
+        }
+
+    detected_clis = [
+        {
+            "provider": c.provider,
+            "command": c.command,
+            "path": c.executable_path,
+            "version": c.version,
+        }
+        for c in detect_local_agent_clis()
+    ]
+
+    mcp_config = {
+        "mcpServers": {
+            "onto-pulse": {
+                "url": f"{server_url}/api/v1/mcp",
+                "headers": {
+                    "X-Workspace": workspace,
+                    **({"X-Grant-Key": "<YOUR_GRANT_KEY>"} if key_val else {}),
+                },
+            }
+        }
+    }
+
+    next_steps = [
+        "ontopulse daemon start",
+        "ontopulse mine baseline --out baseline.json",
+        f'ontopulse resolve "What are the key metrics in {workspace}?" --compact',
+    ]
+
+    payload = {
+        "ok": True,
+        "profile": args.profile,
+        "config_path": str(saved_path),
+        "server_url": server_url,
+        "workspace": workspace,
+        "language": lang_val,
+        "has_grant_key": bool(key_val),
+        "connectivity": connectivity,
+        "skills_target": skills_target,
+        "skills_mode": skills_mode,
+        "skills_auto_sync": skill_sync,
+        "detected_clis": detected_clis,
+        "mcp_config": mcp_config,
+        "next_steps": next_steps,
+    }
+
+    if args.as_json or args.compact:
+        _emit(payload, as_json=True, compact=args.compact)
+    else:
+        status_icon = "✓" if connectivity.get("server_reachable") else "!"
+        print(
+            _msg(
+                f"\n[1/4] 配置文件已保存: {saved_path}",
+                f"\n[1/4] Profile saved: {saved_path}",
+            )
+        )
+        print(f"      server_url = {server_url}  workspace = {workspace}  lang = {lang_val}")
+        if not getattr(args, "no_check", False):
+            if connectivity.get("server_reachable"):
+                ws_note = (
+                    _msg("（工作空间已就绪）", "(workspace verified)")
+                    if connectivity.get("workspace_found") is True
+                    else _msg("（提示：工作空间尚未创建或需先在 Studio 创建）", "(note: workspace not found yet)")
+                    if connectivity.get("workspace_found") is False
+                    else ""
+                )
+                print(
+                    _msg(
+                        f"      {status_icon} 服务连通正常 {connectivity.get('version') or ''} {ws_note}",
+                        f"      {status_icon} Server reachable {connectivity.get('version') or ''} {ws_note}",
+                    )
+                )
+            else:
+                print(
+                    _msg(
+                        f"      {status_icon} 暂未连上服务端（配置已保存，服务启动后即可生效）",
+                        f"      {status_icon} Server not reachable right now (profile saved anyway)",
+                    )
+                )
+
+        synced_count = len(skill_sync.get("synced") or [])
+        unchanged_count = len(skill_sync.get("unchanged") or [])
+        agents_str = ", ".join(skill_sync.get("detected_agents") or []) or _msg("未检测到本地 Agent 目录", "none detected")
+        print(
+            _msg(
+                "\n[2/4] Agent Skills 同步（onto-consume / onto-mine [L1+L2] / onto-eval）",
+                "\n[2/4] Agent Skills Sync (onto-consume / onto-mine [L1+L2] / onto-eval)",
+            )
+        )
+        print(
+            _msg(
+                f"      目标 Agent: {agents_str} · 新同步 {synced_count} 个 / 已最新 {unchanged_count} 个",
+                f"      Target Agents: {agents_str} · synced {synced_count} / up-to-date {unchanged_count}",
+            )
+        )
+        if not skill_sync.get("detected_agents") and skills_target == "auto":
+            print(
+                _msg(
+                    "      提示：可运行 `ontopulse skill install --target all` 预装到所有主流 Agent 目录。",
+                    "      Tip: Run `ontopulse skill install --target all` to pre-install for all supported agents.",
+                )
+            )
+
+        print(
+            _msg(
+                "\n[3/4] MCP Server 接入配置（可选，供不支持 CLI 的 Agent 消费）:",
+                "\n[3/4] MCP Server Config (optional, for MCP-only clients):",
+            )
+        )
+        print(json.dumps(mcp_config, indent=2, ensure_ascii=False))
+
+        cli_str = (
+            ", ".join(f"{c['provider']} ({c['command']})" for c in detected_clis)
+            if detected_clis
+            else _msg("未在 PATH 中检测到 claude / codex / agy / cursor-agent / opencode", "none detected on PATH")
+        )
+        print(
+            _msg(
+                f"\n[4/4] 本地 Agent Runtime 状态: {cli_str}",
+                f"\n[4/4] Local Agent Runtimes detected: {cli_str}",
+            )
+        )
+        print(_msg("\n下一步指引：", "\nNext Steps:"))
+        print(
+            _msg(
+                "  • 连接 Studio 派发完整挖掘（L1+L2）：  ontopulse daemon start",
+                "  • Connect Studio for L1+L2 mining:     ontopulse daemon start",
+            )
+        )
+        print(
+            _msg(
+                "  • 或在本地 Coding Agent 中直接使用已同步的 `onto-mine` Skill（自动跑 L1 基线 + L2 深度挖掘）",
+                "  • Or invoke the synced `onto-mine` Skill directly inside Claude Code / Codex / Antigravity",
+            )
+        )
+        print(
+            _msg(
+                "  • 消费已发布本体与指标：               ontopulse resolve \"<业务问题>\" --compact",
+                "  • Query published ontology & metrics:  ontopulse resolve \"<question>\" --compact",
+            )
+        )
+
+    should_start = bool(getattr(args, "start_daemon", False))
+    if not should_start and interactive and detected_clis:
+        ans = input(
+            _msg(
+                "\n是否现在启动 `ontopulse daemon start` 连接本地 Agent Runtime？[y/N]: ",
+                "\nStart `ontopulse daemon start` now to connect your local Agent Runtime? [y/N]: ",
+            )
+        ).strip().lower()
+        should_start = ans in ("y", "yes")
+
+    if should_start:
+        prof = load_profile(
+            profile=args.profile,
+            server_url=server_url,
+            workspace=workspace,
+            grant_key=key_val,
+            language=lang_val,
+        )
+        run_daemon_loop(prof, poll_interval=3.0, once=False)
 
     return 0
 

@@ -1089,9 +1089,28 @@ export function App() {
             setStatusBanner("扫描完成。");
             if (mine) {
               const domain = ontologies.find((o) => o.kind === "induced" && o.slug !== "manual");
+              const domainSlug = domain?.slug || "enterprise-domain";
               try {
-                await api.runMining(activeNs, domain?.slug || "enterprise-domain", domain?.name);
-                setStatusBanner("本体挖掘完成。请核对分歧并试算。");
+                const runtimes = await api.listRuntimes(activeNs).catch(() => []);
+                const onlineRt = runtimes.find((r) => r.status === "online");
+                if (onlineRt) {
+                  await api.createAgentTask(activeNs, {
+                    runtime_id: onlineRt.id,
+                    task_type: "mine_ontology",
+                    title: `Agent 完整本体挖掘 (L1+L2): ${domain?.name || domainSlug}`,
+                    prompt:
+                      `目标 ontology_slug 为 ${domainSlug}。请按 onto-mine Skill 先运行 \`ontopulse mine baseline --ontology-slug ${domainSlug} --out baseline.json\` 获取 L1 结构基线，再深度阅读源码/文档/样本补齐状态机规则、指标、算子、Wiki 与 Playbook，以 mining_mode="agent_l1_l2" 提交单一提案。`,
+                    context: { ontology_slug: domainSlug, mining_pipeline: "l1_l2" },
+                  });
+                  setStatusBanner(
+                    `扫描完成，已自动派发给本地 Agent (${onlineRt.display_name || onlineRt.provider}) 执行完整本体挖掘（L1+L2）。`,
+                  );
+                } else {
+                  await api.runMining(activeNs, domainSlug, domain?.name);
+                  setStatusBanner(
+                    "扫描完成，已生成快速结构预扫草案（仅 L1 · 无 Agent）。连接本地 Agent Runtime 可继续深挖状态机、规则、指标与算子。",
+                  );
+                }
               } catch (e) {
                 setStatusBanner("扫描已完成，本体挖掘失败。" + String(e));
               }

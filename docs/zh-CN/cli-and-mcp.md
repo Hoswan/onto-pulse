@@ -69,15 +69,21 @@ ontopulse [--profile <name>] [--server-url <url>] [--workspace <slug>] \
 | `ontopulse action execute <request_id>` | — | 执行已获批动作（`ActionClaim` 防并发重发） |
 | `ontopulse action reconcile <request_id>` | — | 对回执状态不明的写请求执行外部对账 |
 
-### 评测、Skills 与运行端守护进程
+### 初始化引导、L1+L2 统一挖掘、评测与守护进程
 
 | CLI 命令 | 说明 |
 | --- | --- |
-| `ontopulse eval run` | 运行已发布评测场景并输出通过率与失败明细 |
+| `ontopulse setup [--url <url>] [--workspace <slug>] [--skills-target auto\|all\|...]` | 统一初始化向导：配置服务/工作空间/语言、连通性校验、自动同步 `onto-consume` / `onto-mine` (L1+L2) / `onto-eval` Skills、输出 MCP 配置并可一键启动守护进程 |
+| `ontopulse mine baseline --out baseline.json` | Stage 1（L1）确定性结构基线提取，供 `onto-mine` Skill 执行 L2 深度语义挖掘 |
+| `ontopulse mine drift` | 检测工作空间上游表结构、代码与文档漂移 |
+| `ontopulse mine dispatch [--runtime-id <id>] [--goal "..."]` | 向在线本地 Agent Runtime 派发完整 L1+L2 `onto-mine` 挖掘任务 |
+| `ontopulse proposal submit --file proposal.json [--dry-run]` | 预检（`--dry-run`）并提交单一完整提案进入「变更评审」 |
+| `ontopulse source probe <source_id>` | 运行多字段、算子、关系与 QueryOperator 实时能力探测（Capability Probe） |
+| `ontopulse eval run [--changeset-id <id>] [--failed-only]` | 运行回归评测场景并输出通过率与失败明细 |
 | `ontopulse eval semantic-review` | 运行 6 条本体与 View 语义质量审查规则 |
-| `ontopulse eval probe` | 运行多字段、算子与关系实时能力探测（Capability Probe） |
-| `ontopulse skill list \| sync \| status` | 查看并同步内置 Agent Skills（`onto-consume`、`onto-mine`、`onto-eval`） |
-| `ontopulse daemon start --runtime codex\|claude\|custom` | 启动本机 BYO Agent Runtime 守护进程，自动领取挖掘与评测任务 |
+| `ontopulse eval grade-trace --file rubric.json [--llm-judge]` | 对多轮 Agent 排障轨迹评分（确定性 Rubric + 可选独立 LLM 判官） |
+| `ontopulse skill install --target all\|claude\|codex\|antigravity\|cursor\|opencode` | 手动安装便携式 `SKILL.md` 到本机 Coding Agent |
+| `ontopulse daemon start \| status \| runtimes` | 探测本机 Coding Agent CLI、注册运行端并自动领取 L1+L2 挖掘与评测任务 |
 
 ---
 

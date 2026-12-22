@@ -35,7 +35,7 @@ CONSUME = re.compile(
     r"POST (retrieve/(search|traverse|ask|sql)|resolve|query/(object|relation|operator|metric)|playbooks/search|mcp|traces)"
 )
 TASK = re.compile(
-    r"GET (ontologies|sources|sources/[a-f0-9-]+/assets|changesets|evaluations/scenarios|operators|playbooks(/[^/]+)?|wikis|schema/wiki/.+|semantic-review)|POST (changesets/propose|evaluations/runs|evaluations/traces/grade|query/(relation|operator|metric)|playbooks/(search|distill))"
+    r"GET (ontologies|sources|sources/[a-f0-9-]+/assets|changesets|evaluations/scenarios|operators|playbooks(/[^/]+)?|wikis|schema/wiki/.+|semantic-review|mining/drift)|POST (mining/baseline|sources/[a-f0-9-]+/(probe|probe-capabilities)|changesets/propose|evaluations/runs|evaluations/traces/grade|query/(relation|operator|metric)|playbooks/(search|distill))"
 )
 DAEMON = re.compile(
     r"GET runtimes|POST (runtimes/register|runtimes/[a-f0-9-]+/heartbeat|tasks/claim)"
@@ -92,6 +92,7 @@ class OptionalAdminTokenMiddleware(BaseHTTPMiddleware):
                         if task and task.status in ("claimed", "running"):
                             stage = path.rsplit("/", 1)[-1]
                             desc = getattr(request.state, "task_stage_label", None) or {
+                                "baseline": "提取结构基线 (L1)",
                                 "assets": "读取来源结构",
                                 "discover": "检查目录",
                                 "ontologies": "检查领域本体",
