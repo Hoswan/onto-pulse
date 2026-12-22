@@ -36,7 +36,7 @@ onto-pulse connects databases, data lakes, REST APIs, MCP servers, source code, 
 
 ## Quick Start
 
-### For Humans
+### For Human
 
 Get from a fresh clone to a governed, live ontology in 5 steps (requires Git, Docker Compose, and `uv` or Python 3.12+ for the host CLI):
 
@@ -91,51 +91,18 @@ Get from a fresh clone to a governed, live ontology in 5 steps (requires Git, Do
 
 ---
 
-### For Agents
+### For Agent
 
-> Copy this prompt to Antigravity, Claude Code, Codex, Cursor, or OpenCode — or simply open this repo (Coding Agents automatically read [AGENTS.md](AGENTS.md) and [CLAUDE.md](CLAUDE.md)).
+Copy and paste this prompt directly into **Antigravity**, **Claude Code**, **Codex**, **Cursor**, or **OpenCode**:
 
-**1. Bootstrap CLI & Sync Skills (non-interactive):**
-```bash
-command -v ontopulse || ./scripts/install-cli.sh
-ontopulse setup --url http://localhost:8000 --workspace <slug> --non-interactive --json
+```text
+Help me set up and use onto-pulse from https://github.com/Hoswan/onto-pulse:
+1. Clone the repository (if not already local), start the services, install the `ontopulse` CLI, and run `ontopulse setup` to configure my workspace and sync the `onto-consume`, `onto-mine`, and `onto-eval` skills.
+2. Read `AGENTS.md` in the repository root and follow the unified L1 + L2 `onto-mine` workflow (extract L1 structural baseline first, then deep-mine codebases, docs, and samples for state machines, rules, metrics, read-only operators, Concept Wikis, and Playbooks, and submit one unified proposal).
+3. Notify me once the proposal is ready in Review Workbench, summarize any P0 conflicts that need my decision, and help me preview and publish after I confirm.
 ```
 
-**2. Unified L1 + L2 Ontology Mining (`onto-mine` Skill — do NOT use `POST /mining/run` as full mining):**
-```bash
-# Stage 1 (L1): 0-LLM deterministic structural baseline (tables, columns, PKs, PII, ORM/FK/business-key relations, P0 enum conflicts)
-ontopulse schema discover --json
-ontopulse mine baseline --out baseline.json --json
-
-# Stage 2 (L2): inspect baseline.json (`l2_guidance.codebase_sources`, `document_sources`),
-# `ontopulse source assets/sample/probe`, and real code/doc files to enrich bilingual descriptions
-# and add state-machine/SoD rules, validation conflicts, governed KPI metrics, read-only QueryOperators
-# (with sample_params), whole-document Playbooks, and doc-grounded Concept Wikis.
-
-# Stage 3: merge L1 + L2 into ONE proposal.json with `"mining_mode": "agent_l1_l2"`, then dry-run & submit
-ontopulse proposal submit --file proposal.json --dry-run --json
-ontopulse proposal submit --file proposal.json --json
-```
-
-**3. Consume Published Ontology (`onto-consume` Skill — Fast-Path First, Progressive Disclosure):**
-```bash
-ontopulse resolve "<question>" --compact
-ontopulse playbook search "<scenario>" --compact && ontopulse playbook show <slug>
-ontopulse schema views --compact && ontopulse schema discover [--view <slug>] --compact
-ontopulse schema show <Object> --hops 1 --compact && ontopulse schema wiki <Target>
-ontopulse query object <Object> --field:op val --limit 20 --compact
-ontopulse query relation <Object> <Relation> --id <val> --compact
-ontopulse query operator <Object.op> --param val --compact
-ontopulse exec plan <Action> --param val && ontopulse exec run <Action> --param val --note "<reason>"
-```
-
-**4. Evaluate & Verify (`onto-eval` Skill):**
-```bash
-ontopulse eval run --failed-only --json
-ontopulse eval semantic-review --json
-ontopulse eval grade-trace --file trace_rubric.json [--llm-judge] --json
-ontopulse source probe <source_id> --json
-```
+*(Once your Agent opens the repository, it automatically reads [AGENTS.md](AGENTS.md) / [CLAUDE.md](CLAUDE.md) for the full command protocol.)*
 
 ---
 

@@ -36,7 +36,7 @@ onto-pulse 直连分散在数据库、湖仓文件、REST API、MCP 服务、代
 
 ## 快速开始
 
-### For 人类
+### For Human
 
 从克隆仓库到建立可信的业务本体，按以下 5 步即可跑通（需 Git、Docker Compose；宿主机使用 CLI 需 `uv` 或 Python 3.12+）：
 
@@ -93,48 +93,16 @@ onto-pulse 直连分散在数据库、湖仓文件、REST API、MCP 服务、代
 
 ### For Agent
 
-> 直接将本段指引交给 Antigravity、Claude Code、Codex、Cursor 或 OpenCode；打开本仓库时 Coding Agent 也会自动读取根目录 [AGENTS.md](AGENTS.md) 与 [CLAUDE.md](CLAUDE.md)。
+直接复制下面这段提示词，发给 **Antigravity**、**Claude Code**、**Codex**、**Cursor** 或 **OpenCode**：
 
-**1. 初始化 CLI 并自动同步 Skills（无交互模式）：**
-```bash
-command -v ontopulse || ./scripts/install-cli.sh
-ontopulse setup --url http://localhost:8000 --workspace <slug> --non-interactive --json
+```text
+帮我接入并使用 https://github.com/Hoswan/onto-pulse ：
+1. 克隆仓库（如本地尚无）、启动服务、安装 `ontopulse` CLI，并运行 `ontopulse setup` 完成工作空间配置与 `onto-consume` / `onto-mine` / `onto-eval` Skills 同步；
+2. 阅读仓库根目录的 `AGENTS.md`，严格按统一的 L1 + L2 `onto-mine` 流程（先提取 L1 结构基线，再深挖代码、文档与样本补齐状态机、业务规则、治理指标、只读算子、概念 Wiki 与 Playbook，合并提交单一提案）完成我的数据源本体挖掘；
+3. 提案进入「变更评审」后通知我，列出需要我裁决的 P0 冲突项，待我确认后协助完成试算与发布。
 ```
 
-**2. 统一 L1 + L2 本体挖掘（`onto-mine` Skill —— 禁止用 `POST /mining/run` 替代完整挖掘）：**
-```bash
-# Stage 1 (L1)：0-LLM 确定性结构基线（全量表、列、主键、PII、ORM/外键/业务键关系、P0 枚举漂移冲突）
-ontopulse schema discover --json
-ontopulse mine baseline --out baseline.json --json
-
-# Stage 2 (L2)：结合 baseline.json（l2_guidance.codebase_sources / document_sources）、
-# `ontopulse source assets/sample/probe` 以及真实源码与文档，补齐业务语义、状态机与 SoD 规则、
-# 前后端校验差异冲突、治理指标 Metric、带 sample_params 的只读 QueryOperator、整篇 Playbook 与概念 Wiki。
-
-# Stage 3：合并 L1 + L2 为单一 proposal.json（标注 "mining_mode": "agent_l1_l2"），预检并提交
-ontopulse proposal submit --file proposal.json --dry-run --json
-ontopulse proposal submit --file proposal.json --json
-```
-
-**3. 消费已发布本体（`onto-consume` Skill —— 快路径优先、渐进式披露）：**
-```bash
-ontopulse resolve "<业务问题>" --compact
-ontopulse playbook search "<场景>" --compact && ontopulse playbook show <slug>
-ontopulse schema views --compact && ontopulse schema discover [--view <slug>] --compact
-ontopulse schema show <Object> --hops 1 --compact && ontopulse schema wiki <Target>
-ontopulse query object <Object> --field:op val --limit 20 --compact
-ontopulse query relation <Object> <Relation> --id <val> --compact
-ontopulse query operator <Object.op> --param val --compact
-ontopulse exec plan <Action> --param val && ontopulse exec run <Action> --param val --note "<原因>"
-```
-
-**4. 评测与能力核验（`onto-eval` Skill）：**
-```bash
-ontopulse eval run --failed-only --json
-ontopulse eval semantic-review --json
-ontopulse eval grade-trace --file trace_rubric.json [--llm-judge] --json
-ontopulse source probe <source_id> --json
-```
+*（Agent 打开仓库后会自动读取 [AGENTS.md](AGENTS.md) / [CLAUDE.md](CLAUDE.md) 中的完整命令协议。）*
 
 ---
 
