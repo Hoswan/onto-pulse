@@ -4667,6 +4667,7 @@ textarea:focus-visible {
 }
 
 .action-v2-form .wide,
+.action-v2-form .full,
 .action-v2-form > h2,
 .action-v2-form > .action-buttons {
   grid-column: 1 / -1;

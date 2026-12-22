@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { AlertCircle, CheckCircle2, PlugZap, Upload, X } from "lucide-react";
+import { AlertCircle, Bot, Check, CheckCircle2, PlugZap, Plus, Trash2, Upload, X } from "lucide-react";
 import { api } from "../api";
 import { useI18n } from "../i18n";
 import type { DataSource } from "../types";
@@ -8,6 +8,94 @@ interface Props {
   namespaceSlug: string;
   onClose: () => void;
   onCreated: (mine: boolean) => Promise<void>;
+}
+
+interface DeclarativeEndpointRow {
+  name: string;
+  method: "GET" | "POST" | "PUT" | "DELETE";
+  path: string;
+  read_only: boolean;
+  required_inputs: string;
+  items_path: string;
+}
+
+function parseDsnUri(raw: string): {
+  host?: string;
+  port?: string;
+  database?: string;
+  username?: string;
+  password?: string;
+} | null {
+  const s = raw.trim();
+  if (!s.includes("://")) return null;
+  try {
+    const normalized = s.replace(/^[a-zA-Z0-9+_-]+:\/\//, "http://");
+    const u = new URL(normalized);
+    return {
+      host: u.hostname || undefined,
+      port: u.port || undefined,
+      database: u.pathname.replace(/^\//, "") || undefined,
+      username: u.username ? decodeURIComponent(u.username) : undefined,
+      password: u.password ? decodeURIComponent(u.password) : undefined,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function parseCurlCommand(raw: string): {
+  baseUrl?: string;
+  path?: string;
+  method?: "GET" | "POST" | "PUT" | "DELETE";
+  bearerToken?: string;
+  requiredInputs?: string[];
+  suggestedName?: string;
+} | null {
+  const s = raw.trim();
+  if (!s) return null;
+  const urlMatch = s.match(/https?:\/\/[^\s'"]+/i);
+  if (!urlMatch) return null;
+  try {
+    const u = new URL(urlMatch[0]);
+    const methodMatch = s.match(/(?:-X|--request)\s+['"]?(GET|POST|PUT|DELETE|PATCH)['"]?/i);
+    const hasData = /(?:^|\s)(?:-d|--data|--data-raw|--data-binary)\s+/.test(s);
+    const rawMethod = (methodMatch ? methodMatch[1] : hasData ? "POST" : "GET").toUpperCase();
+    const method = (["GET", "POST", "PUT", "DELETE"].includes(rawMethod) ? rawMethod : "POST") as
+      | "GET"
+      | "POST"
+      | "PUT"
+      | "DELETE";
+    const authMatch = s.match(/Authorization:\s*Bearer\s+([^\s'"]+)/i);
+    const reqInputs: string[] = [];
+    u.searchParams.forEach((_v, k) => {
+      if (!reqInputs.includes(k)) reqInputs.push(k);
+    });
+    const bodyMatch = s.match(/(?:-d|--data|--data-raw)\s+['"](\{[\s\S]*?\})['"]/);
+    if (bodyMatch) {
+      try {
+        const obj = JSON.parse(bodyMatch[1]);
+        if (obj && typeof obj === "object") {
+          for (const k of Object.keys(obj)) {
+            if (!reqInputs.includes(k)) reqInputs.push(k);
+          }
+        }
+      } catch {
+        // Ignore non-JSON body
+      }
+    }
+    const segs = u.pathname.split("/").filter(Boolean);
+    const suggestedName = segs.slice(-2).join("_").replace(/[^A-Za-z0-9_]/g, "_") || "custom_endpoint";
+    return {
+      baseUrl: `${u.protocol}//${u.host}`,
+      path: u.pathname || "/",
+      method,
+      bearerToken: authMatch?.[1],
+      requiredInputs: reqInputs,
+      suggestedName,
+    };
+  } catch {
+    return null;
+  }
 }
 
 const SOURCE_KINDS: Array<{
@@ -98,25 +186,26 @@ const SOURCE_KINDS: Array<{
     kind: "rest_api",
     labelZh: "REST / OpenAPI 服务",
     labelEn: "REST / OpenAPI Service",
-    hintZh: "契约解析与运行时联邦只读 GET",
-    hintEn: "Contract parsing & federated read-only queries",
+    hintZh: "契约解析与运行时联邦查询/动作发现",
+    hintEn: "Contract parsing, federated queries & action discovery",
   },
   {
     kind: "mcp_server",
     labelZh: "外部 MCP Server",
     labelEn: "External MCP Server",
-    hintZh: "发现上游工具并联邦转发只读调用",
-    hintEn: "Discover upstream tools & forward read-only calls",
+    hintZh: "发现上游工具并联邦转发只读/受控调用",
+    hintEn: "Discover upstream tools & forward governed calls",
   },
 ];
 
 export function AddSourceModal({ namespaceSlug, onClose, onCreated }: Props) {
-  const { tr } = useI18n();
+  const { tr, lang } = useI18n();
   const [minimal, setMinimal] = useState(false);
   const [kind, setKind] = useState<DataSource["kind"]>("postgres");
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
 
+  const [dsnInput, setDsnInput] = useState("");
   const [host, setHost] = useState("host.docker.internal");
   const [port, setPort] = useState("5432");
   const [database, setDatabase] = useState("");
@@ -136,28 +225,23 @@ export function AddSourceModal({ namespaceSlug, onClose, onCreated }: Props) {
   const [openapiUrl, setOpenapiUrl] = useState("");
   const [restMode, setRestMode] = useState<"openapi" | "declarative">("openapi");
   const [healthPath, setHealthPath] = useState("");
-  const [endpointsJson, setEndpointsJson] = useState(
-    JSON.stringify(
-      [
-        {
-          name: "AppLog",
-          method: "POST",
-          path: "/logs/search",
-          entity_kind: "observation",
-          identifier_field: "log_id",
-          items_path: "data.items",
-          body_template: { app: "{{app_name}}", from: "{{start_time}}", to: "{{end_time}}" },
-          query_contract: {
-            required_inputs: ["app_name"],
-            required_input_groups: [{ mode: "any_of", fields: ["start_time", "trace_id"] }],
-          },
-          response_fields: ["log_id", "app_name", "level", "message", "latency_ms", "timestamp"],
-        },
-      ],
-      null,
-      2,
-    ),
-  );
+  const [curlSnippet, setCurlSnippet] = useState("");
+  const [copiedAgentTip, setCopiedAgentTip] = useState(false);
+  const [endpointRows, setEndpointRows] = useState<DeclarativeEndpointRow[]>([
+    {
+      name: "search_logs",
+      method: "POST",
+      path: "/logs/search",
+      read_only: true,
+      required_inputs: "app_name, start_time",
+      items_path: "data.items",
+    },
+  ]);
+  const [endpointsJsonOverride, setEndpointsJsonOverride] = useState("");
+  const [pageItems, setPageItems] = useState("");
+  const [pageNext, setPageNext] = useState("");
+  const [pageParam, setPageParam] = useState("");
+
   const [mcpEndpoint, setMcpEndpoint] = useState("");
   const [bearerToken, setBearerToken] = useState("");
 
@@ -167,6 +251,29 @@ export function AddSourceModal({ namespaceSlug, onClose, onCreated }: Props) {
   const [url, setUrl] = useState("");
   const [advanced, setAdvanced] = useState("");
   const warehouse = ["snowflake", "starrocks", "hive", "clickhouse"].includes(kind);
+
+  const buildDeclarativeEndpoints = () => {
+    if (endpointsJsonOverride.trim()) {
+      return JSON.parse(endpointsJsonOverride);
+    }
+    return endpointRows
+      .filter((r) => r.name.trim() && r.path.trim())
+      .map((r) => {
+        const reqFields = r.required_inputs
+          .split(",")
+          .map((s) => s.trim())
+          .filter(Boolean);
+        return {
+          name: r.name.trim(),
+          method: r.method,
+          path: r.path.trim().startsWith("/") ? r.path.trim() : `/${r.path.trim()}`,
+          read_only: r.read_only,
+          items_path: r.items_path.trim() || undefined,
+          query_contract: reqFields.length ? { required_inputs: reqFields } : undefined,
+        };
+      });
+  };
+
   const buildConfig = (): Record<string, unknown> => {
     if (warehouse) return { url };
     if (kind === "postgres" || kind === "mysql") {
@@ -194,15 +301,26 @@ export function AddSourceModal({ namespaceSlug, onClose, onCreated }: Props) {
     if (kind === "documents") {
       return { path: pathVal };
     }
+    const paginationCfg =
+      pageItems.trim() || pageNext.trim() || pageParam.trim()
+        ? {
+            pagination: {
+              items: pageItems.trim() || "items",
+              next: pageNext.trim() || "next_token",
+              param: pageParam.trim() || "cursor",
+            },
+          }
+        : {};
     if (kind === "rest_api" || kind === "sap_odata") {
       const baseCfg: Record<string, unknown> = {
+        ...paginationCfg,
         ...(advanced.trim() ? JSON.parse(advanced) : {}),
         base_url: baseUrl,
         bearer_token: bearerToken || undefined,
         name: name || undefined,
       };
       if (kind === "rest_api" && restMode === "declarative") {
-        baseCfg.endpoints = JSON.parse(endpointsJson || "[]");
+        baseCfg.endpoints = buildDeclarativeEndpoints();
         if (healthPath.trim()) baseCfg.health_path = healthPath.trim();
       } else {
         baseCfg.openapi_url = openapiUrl || undefined;
@@ -210,6 +328,7 @@ export function AddSourceModal({ namespaceSlug, onClose, onCreated }: Props) {
       return baseCfg;
     }
     return {
+      ...paginationCfg,
       ...(advanced.trim() ? JSON.parse(advanced) : {}),
       endpoint_url: mcpEndpoint,
       bearer_token: bearerToken || undefined,
@@ -363,25 +482,88 @@ export function AddSourceModal({ namespaceSlug, onClose, onCreated }: Props) {
             </label>
           )}
           {["rest_api", "sap_odata", "mcp_server"].includes(kind) && (
-            <details>
-              <summary>{tr("授权、证书与分页", "Auth, Certificates & Pagination")}</summary>
-              <p>
-                {tr(
-                  "可在下方指定 OAuth 2.0 客户端、证书路径和游标字段。",
-                  "Optionally specify OAuth 2.0 client settings, certificate paths, and pagination cursor fields below.",
-                )}
-              </p>
-              <textarea
-                className="input mono"
-                aria-label={tr("连接选项", "Connection Options")}
-                value={advanced}
-                onChange={(e) => setAdvanced(e.target.value)}
-                placeholder={'{"pagination":{"items":"items","next":"next_token","param":"cursor"}}'}
-              />
+            <details className="action-v2-advanced">
+              <summary>{tr("分页与高级连接选项（可选）", "Pagination & Advanced Connection Options (optional)")}</summary>
+              <div style={{ display: "grid", gap: 10, marginTop: 10 }}>
+                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 8 }}>
+                  <div className="field">
+                    <label className="field-label">{tr("列表字段 (items)", "Items Field")}</label>
+                    <input
+                      className="input mono"
+                      placeholder="items"
+                      value={pageItems}
+                      onChange={(e) => setPageItems(e.target.value)}
+                    />
+                  </div>
+                  <div className="field">
+                    <label className="field-label">{tr("下一页游标字段", "Next Cursor Field")}</label>
+                    <input
+                      className="input mono"
+                      placeholder="next_token"
+                      value={pageNext}
+                      onChange={(e) => setPageNext(e.target.value)}
+                    />
+                  </div>
+                  <div className="field">
+                    <label className="field-label">{tr("游标参数名", "Cursor Param")}</label>
+                    <input
+                      className="input mono"
+                      placeholder="cursor"
+                      value={pageParam}
+                      onChange={(e) => setPageParam(e.target.value)}
+                    />
+                  </div>
+                </div>
+                <details>
+                  <summary style={{ fontSize: 12, color: "var(--ink-muted)", cursor: "pointer" }}>
+                    {tr("OAuth 2.0 / TLS 证书原始 JSON（仅高级场景）", "Raw OAuth 2.0 / TLS JSON (advanced)")}
+                  </summary>
+                  <textarea
+                    className="input mono"
+                    style={{ marginTop: 6, minHeight: 68 }}
+                    aria-label={tr("连接选项", "Connection Options")}
+                    value={advanced}
+                    onChange={(e) => setAdvanced(e.target.value)}
+                    placeholder={'{"oauth2":{"token_url":"...","client_id":"..."}}'}
+                  />
+                </details>
+              </div>
             </details>
           )}
           {(kind === "postgres" || kind === "mysql") && (
             <div style={{ display: "grid", gridTemplateColumns: "2fr 1fr", gap: 12 }}>
+              <div className="field" style={{ gridColumn: "1 / -1" }}>
+                <label className="field-label">
+                  {tr(
+                    "粘贴连接串自动填充（可选，省去逐格输入）",
+                    "Paste Connection URI to Auto-Fill (optional)",
+                  )}
+                </label>
+                <input
+                  className="input mono"
+                  placeholder={
+                    kind === "postgres"
+                      ? "postgresql://readonly:pass@db.internal:5432/oms_prod"
+                      : "mysql://readonly:pass@db.internal:3306/oms_prod"
+                  }
+                  value={dsnInput}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setDsnInput(val);
+                    const parsed = parseDsnUri(val);
+                    if (parsed) {
+                      if (parsed.host) setHost(parsed.host);
+                      if (parsed.port) setPort(parsed.port);
+                      if (parsed.database) {
+                        setDatabase(parsed.database);
+                        if (!name.trim()) setName(`${parsed.database}-${kind}`);
+                      }
+                      if (parsed.username) setUsername(parsed.username);
+                      if (parsed.password) setPassword(parsed.password);
+                    }
+                  }}
+                />
+              </div>
               <div className="field">
                 <label className="field-label">{tr("主机地址 (Host)", "Host")}</label>
                 <input className="input" value={host} onChange={(e) => setHost(e.target.value)} />
@@ -573,33 +755,229 @@ export function AddSourceModal({ namespaceSlug, onClose, onCreated }: Props) {
                 />
               </div>
               {kind === "rest_api" && restMode === "declarative" ? (
-                <>
-                  <div className="field">
-                    <label className="field-label">
-                      {tr("健康检查路径（可选，如 /health）", "Health Check Path (optional, e.g. /health)")}
-                    </label>
-                    <input
-                      className="input mono"
-                      placeholder="/health"
-                      value={healthPath}
-                      onChange={(e) => setHealthPath(e.target.value)}
-                    />
+                <div style={{ display: "grid", gap: 12 }}>
+                  {/* Quick 1-paste cURL importer + Agent prompt */}
+                  <div
+                    style={{
+                      padding: 12,
+                      borderRadius: "var(--radius-md)",
+                      border: "1px solid var(--border-hairline)",
+                      background: "var(--bg-canvas)",
+                      display: "grid",
+                      gap: 8,
+                    }}
+                  >
+                    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, flexWrap: "wrap" }}>
+                      <span style={{ fontSize: 12, fontWeight: 500, color: "var(--ink-primary)" }}>
+                        {tr("方式 A：粘贴 cURL 自动识别接口与参数", "Option A: Paste cURL to Auto-Parse")}
+                      </span>
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        onClick={() => {
+                          const prompt =
+                            lang === "en"
+                              ? `Inspect this service's router code and register its REST endpoints into onto-pulse workspace "${namespaceSlug}" via POST /api/v1/namespaces/${namespaceSlug}/sources (kind="rest_api", declarative endpoints), then run onto-mine.`
+                              : `请读取当前服务的路由代码，自动将其内部 REST 接口以声明式配置注册到 onto-pulse 工作空间 "${namespaceSlug}"（kind="rest_api"），免去人工手写 JSON，然后运行 onto-mine。`;
+                          void navigator.clipboard?.writeText(prompt);
+                          setCopiedAgentTip(true);
+                          window.setTimeout(() => setCopiedAgentTip(false), 1800);
+                        }}
+                      >
+                        {copiedAgentTip ? <Check size={12} /> : <Bot size={12} />}
+                        {copiedAgentTip
+                          ? tr("已复制 Agent 注册提示词", "Copied Agent Prompt")
+                          : tr("方式 B：复制提示词交给 Coding Agent 自动注册", "Option B: Copy Coding Agent Prompt")}
+                      </button>
+                    </div>
+                    <div style={{ display: "flex", gap: 8 }}>
+                      <input
+                        className="input mono"
+                        style={{ flex: 1, fontSize: 12 }}
+                        placeholder={`curl -X POST https://api.internal/logs/search -d '{"app_name":"svc"}'`}
+                        value={curlSnippet}
+                        onChange={(e) => setCurlSnippet(e.target.value)}
+                      />
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        disabled={!curlSnippet.trim()}
+                        onClick={() => {
+                          const parsed = parseCurlCommand(curlSnippet);
+                          if (!parsed) {
+                            setTestResult({
+                              ok: false,
+                              message: tr("未识别到有效的 URL，请粘贴完整 cURL 命令。", "No valid URL found in cURL command."),
+                            });
+                            return;
+                          }
+                          if (parsed.baseUrl) setBaseUrl(parsed.baseUrl);
+                          if (parsed.bearerToken) setBearerToken(parsed.bearerToken);
+                          const newRow: DeclarativeEndpointRow = {
+                            name: parsed.suggestedName || "endpoint",
+                            method: parsed.method || "POST",
+                            path: parsed.path || "/",
+                            read_only: parsed.method === "GET",
+                            required_inputs: (parsed.requiredInputs || []).join(", "),
+                            items_path: "",
+                          };
+                          setEndpointRows((prev) =>
+                            prev.length === 1 && prev[0].name === "search_logs" && prev[0].path === "/logs/search"
+                              ? [newRow]
+                              : [...prev, newRow],
+                          );
+                          setCurlSnippet("");
+                          setTestResult({
+                            ok: true,
+                            message: tr(
+                              `已自动解析 ${newRow.method} ${newRow.path}（${parsed.requiredInputs?.length || 0} 个参数）`,
+                              `Parsed ${newRow.method} ${newRow.path} (${parsed.requiredInputs?.length || 0} params)`,
+                            ),
+                          });
+                        }}
+                      >
+                        {tr("解析填入", "Parse")}
+                      </button>
+                    </div>
                   </div>
-                  <div className="field">
-                    <label className="field-label">
-                      {tr(
-                        "声明式只读端点列表（JSON，支持 POST 查询模板、Observation 必填输入契约与 items_path）",
-                        "Declarative Read-only Endpoints (JSON; supports POST query templates, Observation required input contracts & items_path)",
-                      )}
-                    </label>
-                    <textarea
-                      className="input mono"
-                      rows={8}
-                      value={endpointsJson}
-                      onChange={(e) => setEndpointsJson(e.target.value)}
-                    />
+
+                  {/* Visual Endpoint Rows */}
+                  <div style={{ display: "grid", gap: 8 }}>
+                    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+                      <label className="field-label" style={{ margin: 0 }}>
+                        {tr(`端点列表（${endpointRows.length}）`, `Endpoints (${endpointRows.length})`)}
+                      </label>
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        onClick={() =>
+                          setEndpointRows((prev) => [
+                            ...prev,
+                            { name: "", method: "POST", path: "/", read_only: true, required_inputs: "", items_path: "" },
+                          ])
+                        }
+                      >
+                        <Plus size={12} /> {tr("添加端点", "Add Endpoint")}
+                      </button>
+                    </div>
+                    {endpointRows.map((row, idx) => (
+                      <div
+                        key={idx}
+                        style={{
+                          display: "grid",
+                          gridTemplateColumns: "82px 1.2fr 1.4fr 1.2fr auto auto",
+                          gap: 6,
+                          alignItems: "center",
+                        }}
+                      >
+                        <select
+                          className="input mono"
+                          style={{ height: 32, fontSize: 12 }}
+                          value={row.method}
+                          onChange={(e) => {
+                            const m = e.target.value as DeclarativeEndpointRow["method"];
+                            setEndpointRows((prev) =>
+                              prev.map((r, i) => (i === idx ? { ...r, method: m, read_only: m === "GET" ? true : r.read_only } : r)),
+                            );
+                          }}
+                        >
+                          <option value="GET">GET</option>
+                          <option value="POST">POST</option>
+                          <option value="PUT">PUT</option>
+                          <option value="DELETE">DELETE</option>
+                        </select>
+                        <input
+                          className="input mono"
+                          style={{ height: 32, fontSize: 12 }}
+                          placeholder={tr("名称 e.g. search_logs", "Name")}
+                          value={row.name}
+                          onChange={(e) =>
+                            setEndpointRows((prev) =>
+                              prev.map((r, i) => (i === idx ? { ...r, name: e.target.value } : r)),
+                            )
+                          }
+                        />
+                        <input
+                          className="input mono"
+                          style={{ height: 32, fontSize: 12 }}
+                          placeholder="/logs/search"
+                          value={row.path}
+                          onChange={(e) =>
+                            setEndpointRows((prev) =>
+                              prev.map((r, i) => (i === idx ? { ...r, path: e.target.value } : r)),
+                            )
+                          }
+                        />
+                        <input
+                          className="input mono"
+                          style={{ height: 32, fontSize: 12 }}
+                          placeholder={tr("必填参数（逗号分隔）", "Required params")}
+                          value={row.required_inputs}
+                          onChange={(e) =>
+                            setEndpointRows((prev) =>
+                              prev.map((r, i) => (i === idx ? { ...r, required_inputs: e.target.value } : r)),
+                            )
+                          }
+                        />
+                        <label
+                          style={{ display: "inline-flex", alignItems: "center", gap: 4, fontSize: 11.5, whiteSpace: "nowrap", color: "var(--ink-secondary)" }}
+                          title={tr("取消勾选则作为可写候选暴露给「业务动作」", "Uncheck to expose as a write-action candidate")}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={row.read_only}
+                            onChange={(e) =>
+                              setEndpointRows((prev) =>
+                                prev.map((r, i) => (i === idx ? { ...r, read_only: e.target.checked } : r)),
+                              )
+                            }
+                          />
+                          {tr("只读", "RO")}
+                        </label>
+                        {endpointRows.length > 1 && (
+                          <button
+                            type="button"
+                            className="btn btn-ghost btn-icon"
+                            style={{ width: 28, height: 28 }}
+                            onClick={() => setEndpointRows((prev) => prev.filter((_, i) => i !== idx))}
+                          >
+                            <Trash2 size={13} />
+                          </button>
+                        )}
+                      </div>
+                    ))}
                   </div>
-                </>
+
+                  {/* Collapsed Advanced Health Check + Raw JSON */}
+                  <details className="action-v2-advanced">
+                    <summary>{tr("高级端点选项（健康检查 / 原始 JSON 覆盖）", "Advanced Endpoint Options (Health Path / Raw JSON)")}</summary>
+                    <div style={{ display: "grid", gap: 10, marginTop: 10 }}>
+                      <div className="field">
+                        <label className="field-label">
+                          {tr("健康检查路径（可选，如 /health）", "Health Check Path (optional, e.g. /health)")}
+                        </label>
+                        <input
+                          className="input mono"
+                          placeholder="/health"
+                          value={healthPath}
+                          onChange={(e) => setHealthPath(e.target.value)}
+                        />
+                      </div>
+                      <div className="field">
+                        <label className="field-label">
+                          {tr("自定义端点 JSON 覆盖（留空则使用上方可视化列表）", "Raw Endpoints JSON Override (leave blank to use visual list above)")}
+                        </label>
+                        <textarea
+                          className="input mono"
+                          rows={5}
+                          placeholder='[{"name":"search_logs","method":"POST","path":"/logs/search","read_only":true,"items_path":"data.items"}]'
+                          value={endpointsJsonOverride}
+                          onChange={(e) => setEndpointsJsonOverride(e.target.value)}
+                        />
+                      </div>
+                    </div>
+                  </details>
+                </div>
               ) : (
                 <div className="field">
                   <label className="field-label">

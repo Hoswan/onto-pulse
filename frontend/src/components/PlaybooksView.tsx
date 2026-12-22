@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import {
   AlertTriangle,
   BookOpen,
+  Bot,
   Check,
   FileText,
   Lock,
@@ -11,7 +12,7 @@ import {
   Sparkles,
   Unlock,
 } from "lucide-react";
-import { api } from "../api";
+import { api, workspace } from "../api";
 import { useI18n } from "../i18n";
 import type { KnowledgeDocDetail } from "../types";
 
@@ -56,6 +57,12 @@ export function PlaybooksView({ namespaceSlug, onJumpToReview, onBanner }: Props
   const [staleOnly, setStaleOnly] = useState(false);
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [copiedPrompt, setCopiedPrompt] = useState(false);
+
+  // Published targets for zero-typo Wiki binding picker
+  const [bindingOptions, setBindingOptions] = useState<
+    Record<"object" | "relation" | "operator" | "metric" | "action", Array<{ name: string; label: string }>>
+  >({ object: [], relation: [], operator: [], metric: [], action: [] });
 
   // Create / Edit state
   const [editing, setEditing] = useState(false);
@@ -72,16 +79,53 @@ export function PlaybooksView({ namespaceSlug, onJumpToReview, onBanner }: Props
     if (!namespaceSlug) return;
     setLoading(true);
     try {
-      const [pbRes, wikiRes] = await Promise.all([
+      const [pbRes, wikiRes, lgRes, actRes] = await Promise.all([
         api.listPlaybooks(namespaceSlug, { include_drafts: true }),
         api.listWikis(namespaceSlug, {
           origin: originFilter || undefined,
           stale_only: staleOnly || undefined,
           search: searchQuery.trim() || undefined,
         }),
+        api.getLivingGraph(namespaceSlug).catch(() => null),
+        workspace<Array<{ name: string; display_name?: string; status?: string }>>(namespaceSlug, "actions").catch(() => []),
       ]);
       setPlaybooks(pbRes.playbooks);
       setWikis(wikiRes.wikis);
+
+      const objs = (lgRes?.classes || []).map((c) => ({
+        name: c.name,
+        label: c.display_name && c.display_name !== c.name ? `${c.name} · ${c.display_name}` : c.name,
+      }));
+      const relSeen = new Set<string>();
+      const rels: Array<{ name: string; label: string }> = [];
+      for (const e of lgRes?.edges || []) {
+        if (e.kind !== "relation" || relSeen.has(e.label)) continue;
+        relSeen.add(e.label);
+        rels.push({
+          name: e.label,
+          label: e.display_name ? `${e.label} · ${e.display_name}` : e.label,
+        });
+      }
+      const ops: Array<{ name: string; label: string }> = [];
+      for (const c of lgRes?.classes || []) {
+        for (const op of c.operators || []) {
+          ops.push({
+            name: op.qualified_name,
+            label: op.display_name ? `${op.qualified_name} · ${op.display_name}` : op.qualified_name,
+          });
+        }
+      }
+      const mets = (lgRes?.metrics || []).map((m) => ({
+        name: m.name,
+        label: m.display_name && m.display_name !== m.name ? `${m.name} · ${m.display_name}` : m.name,
+      }));
+      const acts = (Array.isArray(actRes) ? actRes : [])
+        .filter((a) => a.status === "published")
+        .map((a) => ({
+          name: a.name,
+          label: a.display_name && a.display_name !== a.name ? `${a.name} · ${a.display_name}` : a.name,
+        }));
+      setBindingOptions({ object: objs, relation: rels, operator: ops, metric: mets, action: acts });
     } catch (err) {
       onBanner(err instanceof Error ? err.message : tr("加载场景手册失败", "Failed to load playbooks"));
     } finally {
@@ -279,13 +323,31 @@ export function PlaybooksView({ namespaceSlug, onJumpToReview, onBanner }: Props
               )}
             </p>
           </div>
-          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-            <button className="btn" disabled={busy} onClick={handleDistill}>
-              <Sparkles size={14} strokeWidth={1.6} /> {tr("从成功轨迹提炼 Playbook", "Distill from Traces")}
+          <div style={{ display: "flex", gap: 8, flexShrink: 0, alignItems: "center" }}>
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={() => {
+                const prompt =
+                  lang === "en"
+                    ? `Use onto-mine in workspace "${namespaceSlug}": extract whole-document Scenario Playbooks (entity_kind="playbook") from Runbooks/SOP docs and generate/upgrade Concept Wikis (entity_kind="wiki") bound to published objects, relations, operators, metrics, and actions, then submit via ontopulse proposal submit.`
+                    : `请使用 onto-mine 技能针对工作空间 "${namespaceSlug}"，结合已接入的业务文档与代码库自动提炼整篇场景手册（entity_kind="playbook"）及各对象/关系/算子/指标的概念 Wiki（entity_kind="wiki"），通过 ontopulse proposal submit 提交到变更评审，无需人工手写。`;
+                void navigator.clipboard?.writeText(prompt);
+                setCopiedPrompt(true);
+                window.setTimeout(() => setCopiedPrompt(false), 1800);
+              }}
+            >
+              {copiedPrompt ? <Check size={14} strokeWidth={1.8} /> : <Bot size={14} strokeWidth={1.6} />}
+              {copiedPrompt
+                ? tr("已复制 Agent 提炼提示词", "Copied Agent Prompt")
+                : tr("复制 Agent 提炼提示词", "Copy Agent Mining Prompt")}
             </button>
-            <button className="btn btn-primary" disabled={busy} onClick={startCreate}>
+            <button className="btn" disabled={busy} onClick={handleDistill}>
+              <Sparkles size={14} strokeWidth={1.6} /> {tr("从成功轨迹提炼", "Distill from Traces")}
+            </button>
+            <button className="btn" disabled={busy} onClick={startCreate}>
               <Plus size={14} strokeWidth={1.6} />{" "}
-              {mode === "playbook" ? tr("新建场景手册", "New Playbook") : tr("新建概念 Wiki", "New Concept Wiki")}
+              {mode === "playbook" ? tr("手动新建手册", "Manual Playbook") : tr("手动新建 Wiki", "Manual Wiki")}
             </button>
           </div>
         </div>
@@ -525,11 +587,12 @@ export function PlaybooksView({ namespaceSlug, onJumpToReview, onBanner }: Props
                         className="input"
                         style={{ width: 150 }}
                         value={draftTargetKind}
-                        onChange={(e) =>
+                        onChange={(e) => {
                           setDraftTargetKind(
                             e.target.value as "object" | "relation" | "operator" | "metric" | "action",
-                          )
-                        }
+                          );
+                          setDraftTargetName("");
+                        }}
                       >
                         <option value="object">{tr("业务对象", "Business Object")}</option>
                         <option value="relation">{tr("对象关系", "Relation")}</option>
@@ -537,16 +600,40 @@ export function PlaybooksView({ namespaceSlug, onJumpToReview, onBanner }: Props
                         <option value="metric">{tr("治理指标", "Governed Metric")}</option>
                         <option value="action">{tr("业务动作", "Write Action")}</option>
                       </select>
-                      <input
-                        className="input"
-                        style={{ flex: 1 }}
-                        placeholder={tr(
-                          "挂载的目标名称（如 ServiceApp / APP_HAS_TABLE / ServiceApp.search_logs）",
-                          "Target name (e.g. ServiceApp / APP_HAS_TABLE / ServiceApp.search_logs)",
-                        )}
-                        value={draftTargetName}
-                        onChange={(e) => setDraftTargetName(e.target.value)}
-                      />
+                      {(bindingOptions[draftTargetKind] || []).length > 0 ? (
+                        <select
+                          className="input mono"
+                          style={{ flex: 1 }}
+                          value={draftTargetName}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setDraftTargetName(val);
+                            if (val && !draftTitle.trim()) {
+                              setDraftTitle(tr(`${val} 概念说明`, `${val} Concept Wiki`));
+                            }
+                          }}
+                        >
+                          <option value="">
+                            {tr("选择要挂载的已发布目标…", "Select published target to bind…")}
+                          </option>
+                          {(bindingOptions[draftTargetKind] || []).map((opt) => (
+                            <option key={opt.name} value={opt.name}>
+                              {opt.label}
+                            </option>
+                          ))}
+                        </select>
+                      ) : (
+                        <input
+                          className="input"
+                          style={{ flex: 1 }}
+                          placeholder={tr(
+                            "暂无该类型已发布资产，可手动输入目标名称",
+                            "No published targets of this kind yet — enter target name",
+                          )}
+                          value={draftTargetName}
+                          onChange={(e) => setDraftTargetName(e.target.value)}
+                        />
+                      )}
                     </div>
                   )
                 )}

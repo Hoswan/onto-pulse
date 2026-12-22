@@ -1,6 +1,8 @@
 import { ReleaseChecks } from "./Operations";
 import { useCallback, useEffect, useState } from "react";
 import {
+  Bot,
+  Check,
   CheckCircle2,
   ChevronDown,
   Copy,
@@ -213,19 +215,30 @@ export function GovernanceCenter({
   const [scExpectedTier, setScExpectedTier] = useState("");
   const [scField,setScField]=useState("");
   const [scAssertType, setScAssertType] = useState("has_data");
-  const [scAssertVal, setScAssertVal] = useState("true");
+  const [scAssertVal, setScAssertVal] = useState("");
 
   // W3C Export, Semantic Views & BYOO Import
   const [w3cExport, setW3CExport] = useState<W3CExport | null>(null);
   const [views, setViews] = useState<OntologyViewInfo[]>([]);
+  const [publishedClasses, setPublishedClasses] = useState<
+    Array<{ name: string; display_name: string; domain_tag: string }>
+  >([]);
   const [vSlug, setVSlug] = useState("");
   const [vName, setVName] = useState("");
   const [vDesc, setVDesc] = useState("");
-  const [vClasses, setVClasses] = useState("");
+  const [vSelectedClasses, setVSelectedClasses] = useState<string[]>([]);
+  const [showByooImport, setShowByooImport] = useState(false);
   const [byooSlug, setByooSlug] = useState("");
   const [byooName, setByooName] = useState("");
   const [byooTurtle, setByooTurtle] = useState("");
+  const [copiedPromptTag, setCopiedPromptTag] = useState<string | null>(null);
   const [opsAnalytics, setOpsAnalytics] = useState<Awaited<ReturnType<typeof api.getOperationalAnalytics>> | null>(null);
+
+  const copyAgentPrompt = (tag: string, text: string) => {
+    void navigator.clipboard?.writeText(text);
+    setCopiedPromptTag(tag);
+    window.setTimeout(() => setCopiedPromptTag((prev) => (prev === tag ? null : prev)), 1800);
+  };
 
   const evaluation = section === "eval" || section === "scenarios";
   const published = ontologies.some((o) => o.kind !== "builtin" && o.status === "published");
@@ -270,7 +283,13 @@ export function GovernanceCenter({
       const objs: Array<{ name: string; display_name: string; table: string }> = [];
       const seenTbl = new Set<string>();
       const piiSet = new Set<string>();
+      const pubCls: Array<{ name: string; display_name: string; domain_tag: string }> = [];
       for (const cls of lgRes.classes || []) {
+        pubCls.push({
+          name: cls.name,
+          display_name: cls.display_name || cls.name,
+          domain_tag: cls.domain_tag || "general",
+        });
         if (cls.is_mapped && cls.primary_table && !seenTbl.has(cls.primary_table)) {
           seenTbl.add(cls.primary_table);
           objs.push({
@@ -283,9 +302,11 @@ export function GovernanceCenter({
           if (p.is_pii) piiSet.add(p.name);
         }
       }
+      setPublishedClasses(pubCls);
       setMappedObjects(objs);
       setDetectedPiiCols(Array.from(piiSet));
     } else {
+      setPublishedClasses([]);
       setMappedObjects([]);
       setDetectedPiiCols([]);
     }
@@ -522,9 +543,56 @@ export function GovernanceCenter({
                     {tr(" 渐进收敛上下文", "")}
                   </p>
                 </div>
-                <span className="tabular" style={{ fontSize: 12.5, color: "var(--ink-muted)" }}>
-                  {tr(`共 ${views.length} 个视图`, `${views.length} views`)}
-                </span>
+                <div style={{ display: "flex", alignItems: "center", gap: 8, flexShrink: 0 }}>
+                  <span className="tabular" style={{ fontSize: 12.5, color: "var(--ink-muted)" }}>
+                    {tr(`共 ${views.length} 个视图`, `${views.length} views`)}
+                  </span>
+                  {publishedClasses.length > 0 && (
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      disabled={busy}
+                      onClick={async () => {
+                        setBusy(true);
+                        try {
+                          const byDomain = new Map<string, string[]>();
+                          for (const c of publishedClasses) {
+                            const dom = (c.domain_tag || "general").trim().toLowerCase();
+                            const arr = byDomain.get(dom) ?? [];
+                            arr.push(c.name);
+                            byDomain.set(dom, arr);
+                          }
+                          let created = 0;
+                          for (const [dom, clsNames] of byDomain.entries()) {
+                            const slug = dom.replace(/[^a-z0-9-]+/g, "-").replace(/^-|-$/g, "") || "domain";
+                            await api.upsertView(namespaceSlug, {
+                              slug: `domain-${slug}`,
+                              name: tr(`${dom} 业务域视角`, `${dom} Domain View`),
+                              description: tr(
+                                `自动按业务域聚合的 ${clsNames.length} 个对象视角`,
+                                `Auto-generated domain view covering ${clsNames.length} objects`,
+                              ),
+                              class_names: clsNames,
+                            });
+                            created += 1;
+                          }
+                          await loadGovernance();
+                          onBanner(
+                            tr(
+                              `已按业务域一键生成 ${created} 个语义视图。`,
+                              `Auto-generated ${created} semantic view(s) grouped by domain.`,
+                            ),
+                          );
+                        } finally {
+                          setBusy(false);
+                        }
+                      }}
+                    >
+                      <Sparkles size={13} strokeWidth={1.6} />{" "}
+                      {tr("按业务域一键生成", "Auto-Generate by Domain")}
+                    </button>
+                  )}
+                </div>
               </div>
 
               {views.length > 0 && (
@@ -577,143 +645,210 @@ export function GovernanceCenter({
                 </table>
               )}
 
-              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 2fr auto", gap: 8, alignItems: "end" }}>
-                <div className="field">
-                  <label className="field-label">{tr("视图 Slug", "View Slug")}</label>
-                  <input
-                    className="input mono"
-                    placeholder="alert-rca"
-                    value={vSlug}
-                    onChange={(e) => setVSlug(e.target.value)}
-                  />
+              <details className="action-v2-advanced">
+                <summary>{tr("自定义新建语义视图（勾选对象，无需手敲英文名）", "Create Custom Semantic View (Click Objects to Select)")}</summary>
+                <div style={{ display: "grid", gap: 12, marginTop: 12 }}>
+                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr auto", gap: 8, alignItems: "end" }}>
+                    <div className="field">
+                      <label className="field-label">{tr("视图名称", "View Name")}</label>
+                      <input
+                        className="input"
+                        placeholder={tr("例如：告警排障视角", "e.g. Alert RCA View")}
+                        value={vName}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setVName(val);
+                          if (!vSlug.trim()) {
+                            const auto = val.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+                            if (auto) setVSlug(auto);
+                          }
+                        }}
+                      />
+                    </div>
+                    <div className="field">
+                      <label className="field-label">{tr("视图标识 (Slug)", "View Slug")}</label>
+                      <input
+                        className="input mono"
+                        placeholder="alert-rca"
+                        value={vSlug}
+                        onChange={(e) => setVSlug(e.target.value)}
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      disabled={busy || !vSlug.trim() || !vName.trim()}
+                      onClick={async () => {
+                        setBusy(true);
+                        try {
+                          await api.upsertView(namespaceSlug, {
+                            slug: vSlug.trim(),
+                            name: vName.trim(),
+                            description: vDesc.trim(),
+                            class_names: vSelectedClasses,
+                          });
+                          setVSlug("");
+                          setVName("");
+                          setVDesc("");
+                          setVSelectedClasses([]);
+                          await loadGovernance();
+                          onBanner(tr("语义视图已保存。", "Semantic view saved."));
+                        } finally {
+                          setBusy(false);
+                        }
+                      }}
+                    >
+                      <Plus size={14} strokeWidth={1.5} /> {tr("保存视图", "Save View")}
+                    </button>
+                  </div>
+
+                  {publishedClasses.length > 0 && (
+                    <div className="field">
+                      <label className="field-label">
+                        {tr(
+                          `勾选包含的对象（已选 ${vSelectedClasses.length} / ${publishedClasses.length}，不选则包含全部）`,
+                          `Select Included Objects (${vSelectedClasses.length} / ${publishedClasses.length} selected; leave empty for all)`,
+                        )}
+                      </label>
+                      <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+                        {publishedClasses.map((cls) => {
+                          const picked = vSelectedClasses.includes(cls.name);
+                          return (
+                            <button
+                              key={cls.name}
+                              type="button"
+                              className={`domain-hub-chip ${picked ? "is-selected" : ""}`}
+                              onClick={() =>
+                                setVSelectedClasses((prev) =>
+                                  prev.includes(cls.name)
+                                    ? prev.filter((n) => n !== cls.name)
+                                    : [...prev, cls.name],
+                                )
+                              }
+                            >
+                              <span className="mono">{cls.name}</span>
+                              {cls.display_name && cls.display_name !== cls.name && (
+                                <span style={{ color: "var(--ink-muted)", fontSize: 11 }}>{cls.display_name}</span>
+                              )}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
                 </div>
-                <div className="field">
-                  <label className="field-label">{tr("名称", "Name")}</label>
-                  <input
-                    className="input"
-                    placeholder={tr("告警排障视角", "Alert RCA View")}
-                    value={vName}
-                    onChange={(e) => setVName(e.target.value)}
-                  />
-                </div>
-                <div className="field">
-                  <label className="field-label">{tr("包含对象名（逗号分隔）", "Included Class Names (comma-separated)")}</label>
-                  <input
-                    className="input mono"
-                    placeholder="AlertEvent, AppLog, AppMeta, DatabaseTable"
-                    value={vClasses}
-                    onChange={(e) => setVClasses(e.target.value)}
-                  />
-                </div>
-                <button
-                  type="button"
-                  className="btn btn-primary"
-                  disabled={busy || !vSlug.trim() || !vName.trim()}
-                  onClick={async () => {
-                    setBusy(true);
-                    try {
-                      await api.upsertView(namespaceSlug, {
-                        slug: vSlug.trim(),
-                        name: vName.trim(),
-                        description: vDesc.trim(),
-                        class_names: vClasses
-                          .split(",")
-                          .map((s) => s.trim())
-                          .filter(Boolean),
-                      });
-                      setVSlug("");
-                      setVName("");
-                      setVDesc("");
-                      setVClasses("");
-                      await loadGovernance();
-                      onBanner(tr("语义视图已保存。", "Semantic view saved."));
-                    } finally {
-                      setBusy(false);
-                    }
-                  }}
-                >
-                  <Plus size={14} strokeWidth={1.5} /> {tr("保存视图", "Save View")}
-                </button>
-              </div>
+              </details>
             </div>
 
             <div className="card">
-              <div className="card-header">
+              <div className="card-header" style={{ marginBottom: showByooImport ? 12 : 0 }}>
                 <div>
                   <h2 className="card-title">{tr("导入自有本体 (BYOO OWL / Turtle)", "Import Custom Ontology (BYOO OWL / Turtle)")}</h2>
                   <p className="card-desc">
                     {tr(
-                      "直接导入行业标准本体（如 FIBO、Schema.org 或企业既有 Turtle 文件）",
-                      "Import industry-standard ontologies (FIBO, Schema.org) or existing enterprise Turtle files.",
+                      "直接上传行业标准本体（如 FIBO、Schema.org 或企业既有 .ttl / .owl 文件），无需手动复制粘贴源码。",
+                      "Upload industry-standard ontologies (FIBO, Schema.org) or existing enterprise .ttl / .owl files.",
                     )}
                   </p>
                 </div>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() => setShowByooImport((v) => !v)}
+                >
+                  <Upload size={13} strokeWidth={1.6} />
+                  {showByooImport ? tr("收起导入", "Hide Import") : tr("导入 .ttl / .owl 文件", "Import .ttl / .owl")}
+                </button>
               </div>
-              <div style={{ display: "grid", gap: 12 }}>
-                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
+              {showByooImport && (
+                <div style={{ display: "grid", gap: 12 }}>
                   <div className="field">
-                    <label className="field-label">{tr("本体 Slug", "Ontology Slug")}</label>
+                    <label className="field-label">
+                      {tr("上传 Turtle / OWL 文件（自动填充名称与内容）", "Upload Turtle / OWL File (auto-fills slug & content)")}
+                    </label>
                     <input
-                      className="input mono"
-                      placeholder="fibo-core"
-                      value={byooSlug}
-                      onChange={(e) => setByooSlug(e.target.value)}
+                      type="file"
+                      accept=".ttl,.turtle,.owl,.rdf,.n3,.txt"
+                      onChange={(e) => {
+                        const file = e.target.files?.[0];
+                        if (!file) return;
+                        const stem = file.name.replace(/\.[^.]+$/, "");
+                        const cleanSlug = stem.toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/^-|-$/g, "") || "byoo-onto";
+                        if (!byooSlug.trim()) setByooSlug(cleanSlug);
+                        if (!byooName.trim()) setByooName(stem);
+                        const reader = new FileReader();
+                        reader.onload = () => setByooTurtle(String(reader.result || ""));
+                        reader.readAsText(file);
+                      }}
                     />
                   </div>
-                  <div className="field">
-                    <label className="field-label">{tr("显示名称", "Display Name")}</label>
-                    <input
-                      className="input"
-                      placeholder={tr("金融行业核心本体", "Financial Core Ontology")}
-                      value={byooName}
-                      onChange={(e) => setByooName(e.target.value)}
+                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
+                    <div className="field">
+                      <label className="field-label">{tr("本体 Slug", "Ontology Slug")}</label>
+                      <input
+                        className="input mono"
+                        placeholder="fibo-core"
+                        value={byooSlug}
+                        onChange={(e) => setByooSlug(e.target.value)}
+                      />
+                    </div>
+                    <div className="field">
+                      <label className="field-label">{tr("显示名称", "Display Name")}</label>
+                      <input
+                        className="input"
+                        placeholder={tr("金融行业核心本体", "Financial Core Ontology")}
+                        value={byooName}
+                        onChange={(e) => setByooName(e.target.value)}
+                      />
+                    </div>
+                  </div>
+                  <details className="action-v2-advanced" open={Boolean(byooTurtle.trim())}>
+                    <summary>{tr("预览或粘贴 Turtle 源码（可选）", "Preview or Paste Turtle Source (optional)")}</summary>
+                    <textarea
+                      className="textarea mono"
+                      style={{ marginTop: 8 }}
+                      rows={5}
+                      placeholder="@prefix owl: <http://www.w3.org/2002/07/owl#> ."
+                      value={byooTurtle}
+                      onChange={(e) => setByooTurtle(e.target.value)}
                     />
+                  </details>
+                  <div>
+                    <button
+                      className="btn btn-primary"
+                      disabled={busy || !byooSlug.trim() || !byooTurtle.trim()}
+                      onClick={async () => {
+                        setBusy(true);
+                        try {
+                          const res = await api.importW3C(namespaceSlug, {
+                            slug: byooSlug.trim(),
+                            name: byooName.trim() || byooSlug.trim(),
+                            turtle_content: byooTurtle,
+                            publish_immediately: false,
+                          });
+                          setByooSlug("");
+                          setByooName("");
+                          setByooTurtle("");
+                          setShowByooImport(false);
+                          await onRefresh();
+                          onBanner(
+                            tr(
+                              `已提交导入评审，共 ${String(res.classes_imported)} 个类。`,
+                              `Import submitted for review (${String(res.classes_imported)} classes).`,
+                            ),
+                          );
+                        } catch (e) {
+                          onBanner(tr(`BYOO 导入失败：${String(e)}`, `BYOO import failed: ${String(e)}`));
+                        } finally {
+                          setBusy(false);
+                        }
+                      }}
+                    >
+                      <Upload size={15} strokeWidth={1.5} /> {tr("导入并提交评审", "Import & Submit for Review")}
+                    </button>
                   </div>
                 </div>
-                <div className="field">
-                  <label className="field-label">{tr("Turtle 源码", "Turtle Source")}</label>
-                  <textarea
-                    className="textarea mono"
-                    rows={5}
-                    placeholder="@prefix owl: <http://www.w3.org/2002/07/owl#> ."
-                    value={byooTurtle}
-                    onChange={(e) => setByooTurtle(e.target.value)}
-                  />
-                </div>
-                <div>
-                  <button
-                    className="btn btn-primary"
-                    disabled={busy || !byooSlug.trim() || !byooTurtle.trim()}
-                    onClick={async () => {
-                      setBusy(true);
-                      try {
-                        const res = await api.importW3C(namespaceSlug, {
-                          slug: byooSlug.trim(),
-                          name: byooName.trim() || byooSlug.trim(),
-                          turtle_content: byooTurtle,
-                          publish_immediately: false,
-                        });
-                        setByooSlug("");
-                        setByooName("");
-                        setByooTurtle("");
-                        await onRefresh();
-                        onBanner(
-                          tr(
-                            `已提交导入评审，共 ${String(res.classes_imported)} 个类。`,
-                            `Import submitted for review (${String(res.classes_imported)} classes).`,
-                          ),
-                        );
-                      } catch (e) {
-                        onBanner(tr(`BYOO 导入失败：${String(e)}`, `BYOO import failed: ${String(e)}`));
-                      } finally {
-                        setBusy(false);
-                      }
-                    }}
-                  >
-                    <Upload size={15} strokeWidth={1.5} /> {tr("导入并提交评审", "Import & Submit for Review")}
-                  </button>
-                </div>
-              </div>
+              )}
             </div>
           </>
         )}
@@ -728,12 +863,12 @@ export function GovernanceCenter({
                 <h1 className="page-title">{tr("指标口径", "Governed Metrics")}</h1>
                 <p className="page-subtitle">
                   {tr(
-                    "由系统从 SQL 模型与业务文档自动提取并经「变更评审」发布的标准业务指标，供下游 Agent 与分析场景直接复用",
-                    "Standard business metrics automatically extracted from SQL models and business docs, published via Review Workbench for reuse by agents and analytics.",
+                    "由 Coding Agent 与系统从 SQL 模型和业务文档自动提取、经「变更评审」发布的标准业务指标，供下游 Agent 与决策台直接复用",
+                    "Standard business metrics automatically mined from SQL models and business docs, published via Review Workbench for reuse by agents and Decision Desk.",
                   )}
                 </p>
               </div>
-              <div style={{ display: "flex", alignItems: "center", gap: 10, flexShrink: 0 }}>
+              <div style={{ display: "flex", alignItems: "center", gap: 8, flexShrink: 0, flexWrap: "wrap" }}>
                 <span
                   className="tabular"
                   style={{ fontSize: 13, color: "var(--ink-muted)", whiteSpace: "nowrap" }}
@@ -741,12 +876,30 @@ export function GovernanceCenter({
                   {tr(`已发布 ${metrics.length} 项`, `${metrics.length} published`)}
                 </span>
                 <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  style={{ whiteSpace: "nowrap" }}
+                  onClick={() =>
+                    copyAgentPrompt(
+                      "metrics",
+                      lang === "en"
+                        ? `Use onto-mine in workspace "${namespaceSlug}": inspect connected SQL models, codebases, and business docs to extract reusable governed KPIs (entity_kind="metric") with validated sql_expression, status exclusions, grain, and unit, then submit via ontopulse proposal submit.`
+                        : `请使用 onto-mine 技能针对工作空间 "${namespaceSlug}"，结合已接入的数据库、SQL 模型与业务文档自动挖掘可复用的治理指标（entity_kind="metric"，含经过校验的只读 SQL、状态排除条件与单位），通过 ontopulse proposal submit 提交到变更评审，无需人工手写 SQL。`,
+                    )
+                  }
+                >
+                  {copiedPromptTag === "metrics" ? <Check size={13} strokeWidth={1.8} /> : <Bot size={13} strokeWidth={1.6} />}
+                  {copiedPromptTag === "metrics"
+                    ? tr("已复制 Agent 挖掘提示词", "Copied Agent Prompt")
+                    : tr("复制 Agent 挖掘提示词", "Copy Agent Mining Prompt")}
+                </button>
+                <button
                   className="btn btn-sm"
                   style={{ whiteSpace: "nowrap" }}
                   onClick={() => setShowManualMetricForm((v) => !v)}
                 >
                   <Plus size={14} strokeWidth={1.5} />
-                  {showManualMetricForm ? tr("收起表单", "Hide Form") : tr("手动补充指标", "Add Metric Manually")}
+                  {showManualMetricForm ? tr("收起表单", "Hide Form") : tr("高级：手动补充", "Advanced: Manual")}
                 </button>
               </div>
             </div>
@@ -1643,9 +1796,9 @@ export function GovernanceCenter({
                       )}
                     </p>
                   </div>
-                  <div style={{ display: "flex", gap: 8, flexShrink: 0 }}>
+                  <div style={{ display: "flex", gap: 8, flexShrink: 0, flexWrap: "wrap" }}>
                     <button
-                      className="btn btn-sm"
+                      className="btn btn-primary btn-sm"
                       disabled={busy}
                       onClick={async () => {
                         setBusy(true);
@@ -1673,126 +1826,171 @@ export function GovernanceCenter({
                     <button
                       className="btn btn-sm"
                       disabled={busy}
+                      onClick={() =>
+                        copyAgentPrompt(
+                          "eval",
+                          tr(
+                            `请使用 onto-eval 技能为工作空间 ${namespaceSlug} 执行全面本体评测：\n1. 运行 ontopulse eval semantic-review --json 检查命名、主键与文档绑定质量；\n2. 针对核心业务场景执行多轮排查并运行 ontopulse eval run --failed-only --json；\n3. 根据失败项补充高价值回归场景或提交修复提案。`,
+                            `Use the onto-eval skill to evaluate workspace ${namespaceSlug}:\n1. Run ontopulse eval semantic-review --json to audit naming, identifiers, and doc bindings.\n2. Run ontopulse eval run --failed-only --json and execute multi-turn trace checks.\n3. Add regression scenarios or propose fixes for any gaps found.`,
+                          ),
+                        )
+                      }
+                    >
+                      {copiedPromptTag === "eval" ? (
+                        <Check size={13} strokeWidth={1.6} />
+                      ) : (
+                        <Bot size={13} strokeWidth={1.5} />
+                      )}
+                      {copiedPromptTag === "eval"
+                        ? tr("已复制 Agent 评测提示词", "Eval Prompt Copied")
+                        : tr("复制 Agent 评测提示词", "Copy Agent Eval Prompt")}
+                    </button>
+                    <button
+                      className="btn btn-sm"
+                      disabled={busy}
                       onClick={() => setShowNewScenarioForm((v) => !v)}
                     >
                       <Plus size={13} strokeWidth={1.5} />{" "}
-                      {showNewScenarioForm ? tr("收起表单", "Hide Form") : tr("新增场景", "Add Scenario")}
+                      {showNewScenarioForm
+                        ? tr("收起表单", "Hide Form")
+                        : tr("高级：手动新增", "Advanced: Add Manually")}
                     </button>
                   </div>
                 </div>
 
                 {showNewScenarioForm && (
                   <div
+                    className="action-v2-form"
                     style={{
                       padding: 14,
                       borderRadius: "var(--radius-md)",
                       background: "var(--bg-raised)",
                       border: "1px solid var(--border-hairline)",
                       marginBottom: 14,
-                      display: "grid",
-                      gap: 10,
                     }}
                   >
-                    <div style={{ display: "grid", gridTemplateColumns: "1fr 1.6fr 1fr", gap: 10 }}>
-                      <div className="field">
-                        <label className="field-label">{tr("场景标识", "Scenario ID")}</label>
-                        <input
-                          className="input mono"
-                          placeholder="mrr_check"
-                          value={scName}
-                          onChange={(e) => setScName(e.target.value)}
-                        />
-                      </div>
-                      <div className="field">
-                        <label className="field-label">{tr("评测问题", "Test Question")}</label>
-                        <input
-                          className="input"
-                          placeholder={tr("当前有效MRR是多少？", "What is the current active MRR?")}
-                          value={scQuestion}
-                          onChange={(e) => setScQuestion(e.target.value)}
-                        />
-                      </div>
-                      <div className="field">
-                        <label className="field-label">{tr("期望执行路径", "Expected Execution Route")}</label>
-                        <select
-                          className="input"
-                          value={scExpectedTier}
-                          onChange={(e) => setScExpectedTier(e.target.value)}
-                        >
-                          <option value="">{tr("不限定", "Any")}</option>
-                          <option value="tier1_governed_metric">{tr("治理指标直算", "Governed Metric")}</option>
-                          <option value="tier2_recipe">{tr("跨源计算方案", "Cross-Source Recipe")}</option>
-                          <option value="tier2_ontology_sql">{tr("本体联邦 SQL", "Ontology Federated SQL")}</option>
-                          <option value="tier3_agentic_graphrag">{tr("图谱与文档检索", "Graph & Doc Retrieval")}</option>
-                        </select>
-                      </div>
-                    </div>
-                    <div style={{ display: "grid", gridTemplateColumns: "200px 1fr auto", gap: 10, alignItems: "end" }}>
-                      <div className="field">
-                        <label className="field-label">{tr("断言规则", "Assertion Type")}</label>
-                        <select
-                          className="input"
-                          value={scAssertType}
-                          onChange={(e) => {
-                            setScAssertType(e.target.value);
-                            if (e.target.value === "has_data") setScAssertVal("true");
-                            else if (scAssertVal === "true") setScAssertVal("");
-                          }}
-                        >
-                          <option value="value_equals">{tr("数值相等", "Value equals")}</option>
-                          <option value="ids_equal">{tr("编号名单一致", "ID list matches")}</option>
-                          <option value="row_count">{tr("返回行数", "Row count")}</option>
-                          <option value="has_data">{tr("返回非空数据", "Non-empty data")}</option>
-                          <option value="contains">{tr("回答包含关键词", "Answer contains keyword")}</option>
-                          <option value="cites_anchor">{tr("引用指定锚点", "Cites anchor")}</option>
-                          <option value="not_contains">{tr("回答不包含词", "Answer excludes keyword")}</option>
-                        </select>
-                      </div>
-                      <div className="field">
-                        {["value_equals", "ids_equal"].includes(scAssertType) && (
-                          <input
-                            className="input"
-                            placeholder={tr("结果字段，如 amount 或 ids", "Result field, e.g. amount or ids")}
-                            value={scField}
-                            onChange={(e) => setScField(e.target.value)}
-                          />
-                        )}
-                        <label className="field-label">
-                          {tr("目标值", "Expected Value")}
-                          {scAssertType === "ids_equal" &&
-                            tr("（编号用逗号分隔）", " (comma-separated IDs)")}
-                        </label>
-                        <input
-                          className="input mono"
-                          placeholder={
-                            scAssertType === "has_data"
-                              ? "true"
-                              : tr("例如 t_sub_contract 或 16500", "e.g. t_sub_contract or 16500")
+                    <label>
+                      {tr("评测问题（必填）", "Test Question (required)")}
+                      <input
+                        placeholder={tr("例如：当前有效MRR是多少？", "e.g. What is the current active MRR?")}
+                        value={scQuestion}
+                        onChange={(e) => setScQuestion(e.target.value)}
+                      />
+                    </label>
+                    <label>
+                      {scAssertType === "ids_equal"
+                        ? tr("期望编号列表（逗号分隔）", "Expected IDs (comma-separated)")
+                        : ["value_equals", "row_count"].includes(scAssertType)
+                          ? tr("期望数值", "Expected Numeric Value")
+                          : tr("期望包含的关键词（留空则校验返回非空数据）", "Expected keyword (leave blank to assert non-empty data)")}
+                      <input
+                        className="mono"
+                        placeholder={
+                          scAssertType === "ids_equal"
+                            ? "ORD-1001, ORD-1002"
+                            : ["value_equals", "row_count"].includes(scAssertType)
+                              ? "16500"
+                              : tr("可选，例如：ACTIVE 或 16500", "Optional, e.g. ACTIVE or 16500")
+                        }
+                        value={scAssertVal}
+                        onChange={(e) => {
+                          const next = e.target.value;
+                          setScAssertVal(next);
+                          if (scAssertType === "has_data" && next.trim()) {
+                            setScAssertType("contains");
+                          } else if (scAssertType === "contains" && !next.trim()) {
+                            setScAssertType("has_data");
                           }
-                          value={scAssertVal}
-                          disabled={scAssertType === "has_data"}
-                          onChange={(e) => setScAssertVal(e.target.value)}
-                        />
+                        }}
+                      />
+                    </label>
+
+                    <details className="action-v2-advanced full">
+                      <summary>
+                        {tr(
+                          "高级断言配置（可选：自定义场景标识、执行路径、精确数值/字段断言）",
+                          "Advanced assertion options (optional: scenario ID, expected route, exact value/field)",
+                        )}
+                      </summary>
+                      <div className="action-v2-form" style={{ marginTop: 10 }}>
+                        <label>
+                          {tr("场景标识（留空自动生成）", "Scenario ID (auto-generated if blank)")}
+                          <input
+                            className="mono"
+                            placeholder="mrr_check"
+                            value={scName}
+                            onChange={(e) => setScName(e.target.value)}
+                          />
+                        </label>
+                        <label>
+                          {tr("期望执行路径", "Expected Execution Route")}
+                          <select
+                            value={scExpectedTier}
+                            onChange={(e) => setScExpectedTier(e.target.value)}
+                          >
+                            <option value="">{tr("不限定", "Any")}</option>
+                            <option value="tier1_governed_metric">{tr("治理指标直算", "Governed Metric")}</option>
+                            <option value="tier2_recipe">{tr("跨源计算方案", "Cross-Source Recipe")}</option>
+                            <option value="tier2_ontology_sql">{tr("本体联邦 SQL", "Ontology Federated SQL")}</option>
+                            <option value="tier3_agentic_graphrag">{tr("图谱与文档检索", "Graph & Doc Retrieval")}</option>
+                          </select>
+                        </label>
+                        <label>
+                          {tr("断言规则", "Assertion Type")}
+                          <select
+                            value={scAssertType}
+                            onChange={(e) => {
+                              setScAssertType(e.target.value);
+                              if (e.target.value === "has_data") setScAssertVal("");
+                            }}
+                          >
+                            <option value="has_data">{tr("返回非空数据", "Non-empty data")}</option>
+                            <option value="contains">{tr("回答包含关键词", "Answer contains keyword")}</option>
+                            <option value="value_equals">{tr("数值相等", "Value equals")}</option>
+                            <option value="ids_equal">{tr("编号名单一致", "ID list matches")}</option>
+                            <option value="row_count">{tr("返回行数", "Row count")}</option>
+                            <option value="cites_anchor">{tr("引用指定锚点", "Cites anchor")}</option>
+                            <option value="not_contains">{tr("回答不包含词", "Answer excludes keyword")}</option>
+                          </select>
+                        </label>
+                        {["value_equals", "ids_equal"].includes(scAssertType) && (
+                          <label>
+                            {tr("结果字段", "Result Field")}
+                            <input
+                              className="mono"
+                              placeholder={tr("例如：amount 或 ids", "e.g. amount or ids")}
+                              value={scField}
+                              onChange={(e) => setScField(e.target.value)}
+                            />
+                          </label>
+                        )}
                       </div>
+                    </details>
+
+                    <div className="full" style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
                       <button
-                        className="btn btn-primary"
-                        disabled={busy || !scName.trim() || !scQuestion.trim()}
+                        className="btn btn-primary btn-sm"
+                        disabled={busy || !scQuestion.trim()}
                         onClick={async () => {
                           setBusy(true);
                           try {
-                            const expected = scAssertVal.trim();
+                            const effectiveType =
+                              scAssertType === "contains" && !scAssertVal.trim()
+                                ? "has_data"
+                                : scAssertType;
+                            const expected = effectiveType === "has_data" ? "true" : scAssertVal.trim();
                             if (
                               !expected ||
-                              (["value_equals", "ids_equal"].includes(scAssertType) && !scField.trim())
+                              (["value_equals", "ids_equal"].includes(effectiveType) && !scField.trim())
                             )
                               throw new Error(
                                 tr("请补全结果字段或目标值", "Please fill in both the result field and expected value."),
                               );
-                            const numeric = ["value_equals", "row_count"].includes(scAssertType);
+                            const numeric = ["value_equals", "row_count"].includes(effectiveType);
                             if (numeric && !Number.isFinite(Number(expected)))
                               throw new Error(tr("请填写有效数值", "Please enter a valid number."));
                             const value =
-                              scAssertType === "ids_equal"
+                              effectiveType === "ids_equal"
                                 ? expected
                                     .split(/[,，]/)
                                     .map((x) => x.trim())
@@ -1804,17 +2002,20 @@ export function GovernanceCenter({
                                 : numeric
                                   ? Number(expected)
                                   : expected;
+                            const autoName =
+                              scName.trim() ||
+                              `scenario_${Date.now().toString(36).slice(-5)}`;
                             await api.createEvalScenario(namespaceSlug, {
-                              name: scName.trim(),
+                              name: autoName,
                               question: scQuestion.trim(),
                               expected_tier: scExpectedTier || null,
-                              assertions: [{ type: scAssertType, value, field: scField.trim() || undefined }],
+                              assertions: [{ type: effectiveType, value, field: scField.trim() || undefined }],
                             });
                             setScName("");
                             setScQuestion("");
                             setScExpectedTier("");
                             setScAssertType("has_data");
-                            setScAssertVal("true");
+                            setScAssertVal("");
                             setShowNewScenarioForm(false);
                             await loadGovernance();
                             setScField("");
