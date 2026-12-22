@@ -44,7 +44,7 @@ ontopulse [--profile <name>] [--server-url <url>] [--workspace <slug>] \
 | CLI Command | MCP Tool | Description |
 | --- | --- | --- |
 | `ontopulse resolve "<question>"` | `onto_resolve` | Fast-path resolution against published Governed Metrics and Federated Recipes (returns `context_pack` on miss) |
-| `ontopulse query instance <Object> [--field:op val ...] [--fields ...] [--limit N] [--cursor C] [--rollup JSON]` | `onto_query_instance` | Query live object instances with 11 filter operators, pagination, and rollups |
+| `ontopulse query object <Object> [--field:op val ...] [--fields ...] [--limit N] [--cursor C] [--rollup JSON]` | `onto_query_object` | Query live object instances with 11 filter operators, pagination, and rollups |
 | `ontopulse query relation <Object> <Relation> --id <val> [--direction outgoing\|incoming] [--target-filter k=v]` | `onto_query_relation` | Traverse runtime graph edges across FK, bridge tables, or adjacency APIs |
 | `ontopulse query operator <Object.op> [--param val ...] [--describe]` | `onto_query_operator` | Execute a parameterized read-only query operator (logs, traces, metrics, code search) |
 | `ontopulse query ask "<question>" [--trace]` | `onto_query_ask` | Run full multi-tier natural-language retrieval with execution trace |
@@ -81,7 +81,7 @@ ontopulse [--profile <name>] [--server-url <url>] [--workspace <slug>] \
 
 ---
 
-## 3. Query Filter Operators (`query instance`)
+## 3. Query Filter Operators (`query object`)
 
 All 11 filter operators use `--<field>:<op> <value>` (omitting `:<op>` defaults to `:eq`):
 
@@ -120,7 +120,7 @@ ontopulse schema show AlertEvent --compact
 ontopulse schema wiki AlertEvent --kind object
 
 # 4. Query instances, traverse relations, and invoke read-only operators
-ontopulse query instance AlertEvent --id:eq AL-20261221-01 --compact
+ontopulse query object AlertEvent --id:eq AL-20261221-01 --compact
 ontopulse query relation AlertEvent ALERT_BELONGS_TO_APP --id AL-20261221-01 --compact
 ontopulse query operator ServiceApp.search_logs \
   --app_name order-settlement-svc \

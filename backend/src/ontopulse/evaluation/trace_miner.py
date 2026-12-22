@@ -123,10 +123,17 @@ def _extract_step_and_binding(
             filter_flags = " ".join(
                 f"--{k} {_generalize_arg_val(k, v)}" for k, v in list(filters.items())[:5]
             )
-            cmd_hint = f"ontopulse query instance {cls} {filter_flags}".strip()
+            cmd_hint = f"ontopulse query object {cls} {filter_flags}".strip()
             guidance = f"按关键标识或过滤条件定位 `{cls}` 实体实例，确认业务上下文与时间锚点。"
     elif low_tool_norm in ("onto_query_relation", "query_relation", "query relation"):
-        src = str(args.get("source_class") or args.get("class_name") or args.get("source") or "").strip()
+        src = str(
+            args.get("source_class")
+            or args.get("object")
+            or args.get("class_name")
+            or args.get("entity")
+            or args.get("source")
+            or ""
+        ).strip()
         rel = str(args.get("relation_name") or args.get("relation") or "").strip()
         direction = str(args.get("direction") or "auto").strip()
         if src:
@@ -384,7 +391,9 @@ async def distill_playbooks_from_traces(
             + ":"
             + str(
                 (c.get("args") or {}).get("class_name")
+                or (c.get("args") or {}).get("object")
                 or (c.get("args") or {}).get("relation_name")
+                or (c.get("args") or {}).get("relation")
                 or (c.get("args") or {}).get("operator")
                 or (c.get("args") or {}).get("action_name")
                 or ""

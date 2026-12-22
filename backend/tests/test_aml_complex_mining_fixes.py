@@ -364,10 +364,14 @@ def test_trace_distillation_preserves_args_and_clean_ascii_slug() -> None:
         retrieved_entities=["Case", "User", "AIReport"],
         tools_called=[
             {
+                "tool": "ontopulse query object",
+                "args": {"object": "Case", "case_no": "AML-2026-0002"},
+            },
+            {
                 "tool": "ontopulse query relation",
                 "args": {
-                    "source_class": "Case",
-                    "relation_name": "AML_CASE_ANALYZED_BY_USER",
+                    "object": "Case",
+                    "relation": "Case_Analyzer",
                     "id": "case-002",
                 },
             },
@@ -393,9 +397,12 @@ def test_trace_distillation_preserves_args_and_clean_ascii_slug() -> None:
     assert "case" in slug
 
     md = prop["payload"]["content_markdown"]
-    assert "ontopulse query relation Case AML_CASE_ANALYZED_BY_USER --id <id>" in md
+    assert "ontopulse query object Case --case_no <id>" in md
+    assert "ontopulse query instance" not in md
+    assert "ontopulse query relation Case Case_Analyzer --id <id>" in md
     assert "ontopulse query relation Case AML_CASE_HAS_AI_REPORT --id <id>" in md
     assert "ontopulse query operator Case.audit_timeline --case_id <case_id>" in md
+    assert "<Object>" not in md
     assert "# ontopulse query relation" not in md
 
 
@@ -411,3 +418,21 @@ def test_grade_agent_trace_rejects_unrecognized_rubric_keys() -> None:
     assert res["unknown_rubric_keys"] == ["custom_typo_key"]
     assert res["warnings"]
     assert res["dimensions"]["rubric_schema"]["passed"] is False
+
+
+def test_cli_query_object_and_instance_alias() -> None:
+    from ontopulse.cli.main import build_parser
+
+    parser = build_parser()
+    ns_obj, extra_obj = parser.parse_known_args(["query", "object", "Case", "--case_no", "AML-1"])
+    assert ns_obj.cmd == "query"
+    assert ns_obj.query_cmd == "object"
+    assert ns_obj.class_name == "Case"
+    assert extra_obj == ["--case_no", "AML-1"]
+
+    ns_inst, extra_inst = parser.parse_known_args(["query", "instance", "Case", "--case_no", "AML-1"])
+    assert ns_inst.cmd == "query"
+    assert ns_inst.query_cmd == "instance"
+    assert ns_inst.class_name == "Case"
+    assert extra_inst == ["--case_no", "AML-1"]
+

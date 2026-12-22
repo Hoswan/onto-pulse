@@ -44,7 +44,7 @@ ontopulse [--profile <name>] [--server-url <url>] [--workspace <slug>] \
 | CLI 命令 | MCP 工具 | 说明 |
 | --- | --- | --- |
 | `ontopulse resolve "<问题>"` | `onto_resolve` | 优先匹配已发布治理指标与联邦计算方案；未命中时返回精简 `context_pack` |
-| `ontopulse query instance <Object> [--field:op val ...] [--fields ...] [--limit N] [--cursor C] [--rollup JSON]` | `onto_query_instance` | 查询对象实时实例，支持 11 种过滤算子、分页与聚合汇总 |
+| `ontopulse query object <Object> [--field:op val ...] [--fields ...] [--limit N] [--cursor C] [--rollup JSON]` | `onto_query_object` | 查询对象实时实例，支持 11 种过滤算子、分页与聚合汇总 |
 | `ontopulse query relation <Object> <Relation> --id <val> [--direction outgoing\|incoming] [--target-filter k=v]` | `onto_query_relation` | 运行时实例级双向图遍历（支持外键、桥表与邻接 API） |
 | `ontopulse query operator <Object.op> [--param val ...] [--describe]` | `onto_query_operator` | 调用挂载在对象上的只读查询算子（日志、链路、监控时序、代码检索） |
 | `ontopulse query ask "<问题>" [--trace]` | `onto_query_ask` | 执行完整多层级自然语言检索并返回执行轨迹 |
@@ -81,7 +81,7 @@ ontopulse [--profile <name>] [--server-url <url>] [--workspace <slug>] \
 
 ---
 
-## 3. 11 种过滤算子（`query instance`）
+## 3. 11 种过滤算子（`query object`）
 
 所有过滤参数采用 `--<字段>:<算子> <值>`（省略 `:<算子>` 默认为 `:eq`）：
 
@@ -120,7 +120,7 @@ ontopulse schema show AlertEvent --compact
 ontopulse schema wiki AlertEvent --kind object
 
 # 4. 查询实例、沿关系多跳遍历、调用只读查询算子
-ontopulse query instance AlertEvent --id:eq AL-20261221-01 --compact
+ontopulse query object AlertEvent --id:eq AL-20261221-01 --compact
 ontopulse query relation AlertEvent ALERT_BELONGS_TO_APP --id AL-20261221-01 --compact
 ontopulse query operator ServiceApp.search_logs \
   --app_name order-settlement-svc \

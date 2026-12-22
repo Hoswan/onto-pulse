@@ -323,7 +323,7 @@ async def enrich_mining_with_playbooks_and_wikis(
             ],
             "usage_commands": [
                 f"ontopulse schema show {c.name}",
-                f"ontopulse query instance {c.name} --limit 10",
+                f"ontopulse query object {c.name} --limit 10",
             ],
             "anchors": [],
         }

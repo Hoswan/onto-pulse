@@ -77,7 +77,7 @@ def test_wiki_markdown_synthesis_bilingual() -> None:
         origin=DocOrigin.SYNTHESIZED,
         details_lines=["- Primary Key: `app_id`"],
         doc_excerpts=[],
-        usage_commands=["ontopulse query instance ServiceApp --limit 10"],
+        usage_commands=["ontopulse query object ServiceApp --limit 10"],
         anchors=["duckdb://cmdb/service_apps"],
         lang="en",
     )
@@ -93,7 +93,7 @@ def test_wiki_markdown_synthesis_bilingual() -> None:
         origin=DocOrigin.SYNTHESIZED,
         details_lines=["- 业务主键：`app_id`"],
         doc_excerpts=[],
-        usage_commands=["ontopulse query instance ServiceApp --limit 10"],
+        usage_commands=["ontopulse query object ServiceApp --limit 10"],
         anchors=["duckdb://cmdb/service_apps"],
         lang="zh",
     )

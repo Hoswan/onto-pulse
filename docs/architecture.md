@@ -63,7 +63,7 @@ flowchart TD
 ### Multi-Tier Retrieval & Execution
 1. **Tier 1 — Governed Fast-Path (`resolve`)**: Matches published Governed Metrics and Federated Execution Recipes for deterministic, audited answers.
 2. **Tier 2 — Structured Object, Relation & Operator Queries**:
-   - `query instance`: 11 filter operators (`eq`, `ne`, `in`, `contains`, `starts_with`, `like`, `gt`, `gte`, `lt`, `lte`, `is_null`) with safe SQL `ESCAPE '\'` escaping, remote parameter pushdown, cursor/offset pagination, and rollups.
+   - `query object`: 11 filter operators (`eq`, `ne`, `in`, `contains`, `starts_with`, `like`, `gt`, `gte`, `lt`, `lte`, `is_null`) with safe SQL `ESCAPE '\'` escaping, remote parameter pushdown, cursor/offset pagination, and rollups.
    - `query relation`: Bidirectional runtime graph traversal with target-side filtering.
    - `query operator`: Validates `required_inputs` / `required_input_groups` (`any_of`, `exactly_one_of`, `at_most_one_of`) before invoking remote HTTP/POST, MCP, or SQL backends.
 3. **Tier 3 — Cross-Source Federated DuckDB + SQLGlot Firewall**: Rejects DDL/DML and `SELECT *`, enforces row-level scope predicates for consumer grants, and masks PII columns when required.

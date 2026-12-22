@@ -38,7 +38,7 @@ ontopulse --profile demo setup \
 ### 自动同步本地 Agent Skills
 执行 `ontopulse setup` 时，系统会**自动安装并保持同步**三份版本化 Agent Skill 到本机常见 AI 运行时目录（Codex、Claude Code、Antigravity、Gemini CLI）：
 
-- **`onto-consume`**：渐进式消费指南（`resolve` → `playbook` → `schema views/discover/show/wiki` → `query instance/relation/operator` → `action`）。
+- **`onto-consume`**：渐进式消费指南（`resolve` → `playbook` → `schema views/discover/show/wiki` → `query object/relation/operator` → `action`）。
 - **`onto-mine`**：本体挖掘方法论、三方冲突证据规范、概念 Wiki 编写与提案 JSON 契约。
 - **`onto-eval`**：评测诊断、失败归因（`cli_design` / `data_surface` / `agent_usage`）与修复提案流程。
 
@@ -153,6 +153,6 @@ ontopulse --profile demo schema show Order --compact
 ontopulse --profile demo schema wiki Order --kind object
 
 # 对象实例查询与分页
-ontopulse --profile demo query instance Order \
+ontopulse --profile demo query object Order \
   --fields id,total_amount_cents,is_deleted --limit 20 --compact
 ```

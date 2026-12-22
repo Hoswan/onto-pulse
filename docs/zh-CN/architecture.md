@@ -63,7 +63,7 @@ flowchart TD
 ### 分层查询执行
 1. **Tier 1 — 治理口径快路径（`resolve`）**：优先命中已发布的治理指标或跨源联邦计算方案，直接返回可审计的确定性结果。
 2. **Tier 2 — 结构化对象、关系与算子查询**：
-   - `query instance`：支持 11 种过滤算子（`eq`、`ne`、`in`、`contains`、`starts_with`、`like`、`gt`、`gte`、`lt`、`lte`、`is_null`），SQL 侧统一 `ESCAPE '\'` 安全转义，远程源支持参数下推、游标/偏移分页与聚合汇总（`--rollup`）。
+   - `query object`：支持 11 种过滤算子（`eq`、`ne`、`in`、`contains`、`starts_with`、`like`、`gt`、`gte`、`lt`、`lte`、`is_null`），SQL 侧统一 `ESCAPE '\'` 安全转义，远程源支持参数下推、游标/偏移分页与聚合汇总（`--rollup`）。
    - `query relation`：支持外键、桥表与邻接 API 的双向实例遍历及目标端过滤。
    - `query operator`：调用前先校验 `required_inputs` 与 `required_input_groups`（`any_of`、`exactly_one_of`、`at_most_one_of`），缺参立即给出可执行 CLI 修复建议。
 3. **Tier 3 — 联邦 DuckDB + SQLGlot AST 防火墙**：阻断任何写语句和 `SELECT *`，对消费凭据强制注入行级范围条件，并自动脱敏 PII 列。

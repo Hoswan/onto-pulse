@@ -138,7 +138,7 @@ flowchart LR
 | 发现对象、算子与指标目录 | `ontopulse schema discover [--view <slug>]` | `onto_schema_discover` |
 | 查看对象 / 算子 / 关系详情 | `ontopulse schema show <Object>` / `schema operator <Obj.op>` | `onto_schema_show` / `onto_schema_operator` |
 | 查阅概念 Wiki 全文 | `ontopulse schema wiki <name> [--kind <kind>]` | `onto_schema_wiki` |
-| 查询对象实例（支持 11 种过滤算子） | `ontopulse query instance <Object> --field:op val` | `onto_query_instance` |
+| 查询对象实例（支持 11 种过滤算子） | `ontopulse query object <Object> --field:op val` | `onto_query_object` |
 | 运行时实例级关系遍历 | `ontopulse query relation <Object> <Rel> --id <val>` | `onto_query_relation` |
 | 调用只读查询算子 | `ontopulse query operator <Object.op> --param val` | `onto_query_operator` |
 | 检索与阅读整篇 Playbook | `ontopulse playbook search "<query>"` / `playbook show <slug>` | `onto_playbook_search` / `onto_playbook_show` |

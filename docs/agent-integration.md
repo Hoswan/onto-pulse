@@ -38,7 +38,7 @@ Credentials are stored in `~/.ontopulse/profiles/demo/config.json` with `0600` p
 ### Automatic Local Agent Skill Sync
 When you run `ontopulse setup`, onto-pulse **automatically installs and updates** three versioned Agent Skills into local runtime skill directories (Codex, Claude Code, Antigravity, Gemini CLI):
 
-- **`onto-consume`**: Progressive-disclosure consumption guide (`resolve` → `playbook` → `schema views/discover/show/wiki` → `query instance/relation/operator` → `action`).
+- **`onto-consume`**: Progressive-disclosure consumption guide (`resolve` → `playbook` → `schema views/discover/show/wiki` → `query object/relation/operator` → `action`).
 - **`onto-mine`**: Ontology mining methodology, conflict evidence rules, Concept Wiki synthesis, and proposal JSON contract.
 - **`onto-eval`**: Evaluation diagnostics, failure attribution (`cli_design` / `data_surface` / `agent_usage`), and fix proposal workflow.
 
@@ -153,6 +153,6 @@ ontopulse --profile demo schema show Order --compact
 ontopulse --profile demo schema wiki Order --kind object
 
 # Instance query & pagination
-ontopulse --profile demo query instance Order \
+ontopulse --profile demo query object Order \
   --fields id,total_amount_cents,is_deleted --limit 20 --compact
 ```

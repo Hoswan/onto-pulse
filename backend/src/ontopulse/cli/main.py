@@ -207,6 +207,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_qobj = sub_query.add_parser(
         "object",
+        aliases=["instance"],
         help="Query a published business object: `query object <Object> --attr[:op] val`",
     )
     p_qobj.add_argument("class_name", help="Published business object name or alias")
@@ -496,7 +497,7 @@ def main(argv: list[str] | None = None) -> int:
         if (
             top_cmd == "query"
             and next_idx is not None
-            and rest[next_idx] not in {"object", "relation", "operator", "metric", "ask"}
+            and rest[next_idx] not in {"object", "instance", "relation", "operator", "metric", "ask"}
         ):
             rest.insert(cmd_idx + 1, "object")
         elif (
@@ -810,7 +811,7 @@ def main(argv: list[str] | None = None) -> int:
             _emit(res, as_json=args.as_json, compact=args.compact, fields=args.fields)
             return 1 if res.get("incomplete") or res.get("ok") is False else 0
 
-        if args.query_cmd == "object":
+        if args.query_cmd in ("object", "instance"):
             if args.describe:
                 spec = api_request(
                     prof,

@@ -138,7 +138,7 @@ See the full [Architecture Guide](docs/architecture.md) for details on the execu
 | Discover objects, operators & metrics | `ontopulse schema discover [--view <slug>]` | `onto_schema_discover` |
 | Inspect object / operator / relation schema | `ontopulse schema show <Object>` / `schema operator <Obj.op>` | `onto_schema_show` / `onto_schema_operator` |
 | Read full Concept Wiki | `ontopulse schema wiki <name> [--kind <kind>]` | `onto_schema_wiki` |
-| Query object instances (11 filter operators) | `ontopulse query instance <Object> --field:op val` | `onto_query_instance` |
+| Query object instances (11 filter operators) | `ontopulse query object <Object> --field:op val` | `onto_query_object` |
 | Traverse runtime relation instances | `ontopulse query relation <Object> <Rel> --id <val>` | `onto_query_relation` |
 | Invoke read-only query operator | `ontopulse query operator <Object.op> --param val` | `onto_query_operator` |
 | Search & read whole-document Playbooks | `ontopulse playbook search "<query>"` / `playbook show <slug>` | `onto_playbook_search` / `onto_playbook_show` |
