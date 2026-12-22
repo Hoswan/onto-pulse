@@ -93,16 +93,23 @@ Get from a fresh clone to a governed, live ontology in 5 steps (requires Git, Do
 
 ### For Agent
 
-Copy and paste this prompt directly into **Antigravity**, **Claude Code**, **Codex**, **Cursor**, or **OpenCode**:
+First, paste the onboarding prompt into **Antigravity**, **Claude Code**, **Codex**, **Cursor**, or **OpenCode**:
 
 ```text
-Help me set up and use onto-pulse from https://github.com/Hoswan/onto-pulse:
-1. Clone the repository (if not already local), start the services, install the `ontopulse` CLI, and run `ontopulse setup` to configure my workspace and sync the `onto-consume`, `onto-mine`, and `onto-eval` skills.
-2. Read `AGENTS.md` in the repository root and follow the unified L1 + L2 `onto-mine` workflow (extract L1 structural baseline first, then deep-mine codebases, docs, and samples for state machines, rules, metrics, read-only operators, Concept Wikis, and Playbooks, and submit one unified proposal).
-3. Notify me once the proposal is ready in Review Workbench, summarize any P0 conflicts that need my decision, and help me preview and publish after I confirm.
+Help me set up onto-pulse from https://github.com/Hoswan/onto-pulse:
+Clone the repository (if not already local), start the local services, install the `ontopulse` CLI, run `ontopulse setup` to configure my workspace and sync the `onto-consume`, `onto-mine`, and `onto-eval` skills, and read `AGENTS.md`. Report back once ready — do not run mining or write actions until I ask.
 ```
 
-*(Once your Agent opens the repository, it automatically reads [AGENTS.md](AGENTS.md) / [CLAUDE.md](CLAUDE.md) for the full command protocol.)*
+Then pick a prompt based on what you want to do:
+
+- **Mine / Update Ontology (`onto-mine`, L1 + L2)**:
+  > `Use the onto-mine skill to run full L1 + L2 mining on workspace <slug>, submit one unified proposal to Review Workbench, and list any P0 conflicts for me to resolve.`
+- **Query, Investigate & Act (`onto-consume`)**:
+  > `Use the onto-consume skill on workspace <slug> to answer "<your business question or investigation>" with live evidence. Preview any write action and wait for my confirmation before executing.`
+- **Evaluate & Repair (`onto-eval`)**:
+  > `Use the onto-eval skill on workspace <slug> to run regression evaluation and semantic review, diagnose any failures, and submit a minimal fix proposal.`
+
+*(Agents opening the repository automatically read [AGENTS.md](AGENTS.md) / [CLAUDE.md](CLAUDE.md) for the full command protocol.)*
 
 ---
 

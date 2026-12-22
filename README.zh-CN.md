@@ -93,14 +93,21 @@ onto-pulse 直连分散在数据库、湖仓文件、REST API、MCP 服务、代
 
 ### For Agent
 
-直接复制下面这段提示词，发给 **Antigravity**、**Claude Code**、**Codex**、**Cursor** 或 **OpenCode**：
+先复制初始化提示词发给 **Antigravity**、**Claude Code**、**Codex**、**Cursor** 或 **OpenCode**：
 
 ```text
-帮我接入并使用 https://github.com/Hoswan/onto-pulse ：
-1. 克隆仓库（如本地尚无）、启动服务、安装 `ontopulse` CLI，并运行 `ontopulse setup` 完成工作空间配置与 `onto-consume` / `onto-mine` / `onto-eval` Skills 同步；
-2. 阅读仓库根目录的 `AGENTS.md`，严格按统一的 L1 + L2 `onto-mine` 流程（先提取 L1 结构基线，再深挖代码、文档与样本补齐状态机、业务规则、治理指标、只读算子、概念 Wiki 与 Playbook，合并提交单一提案）完成我的数据源本体挖掘；
-3. 提案进入「变更评审」后通知我，列出需要我裁决的 P0 冲突项，待我确认后协助完成试算与发布。
+帮我接入 https://github.com/Hoswan/onto-pulse ：
+克隆仓库（如本地尚无）、启动本地服务、安装 `ontopulse` CLI，运行 `ontopulse setup` 完成工作空间配置与 `onto-consume` / `onto-mine` / `onto-eval` Skills 同步，并阅读根目录 `AGENTS.md`。完成后先向我汇报状态，不要擅自执行挖掘或写动作。
 ```
+
+完成初始化后，按你的目标发送对应提示词：
+
+- **本体挖掘与更新（`onto-mine`，L1 + L2）**：
+  > `请使用 onto-mine Skill 对工作空间 <slug> 执行完整 L1 + L2 本体挖掘，合并提交单一提案到变更评审，并列出需要我裁决的 P0 冲突项。`
+- **问答查询与业务执行（`onto-consume`）**：
+  > `请使用 onto-consume Skill 基于工作空间 <slug> 回答「<你的业务问题或排查目标>」，给出实时数据证据；涉及写动作时先预演并等我确认。`
+- **回归评测与修复（`onto-eval`）**：
+  > `请使用 onto-eval Skill 对工作空间 <slug> 执行回归评测与语义规范审查，定位失败原因并提交最小修复提案。`
 
 *（Agent 打开仓库后会自动读取 [AGENTS.md](AGENTS.md) / [CLAUDE.md](CLAUDE.md) 中的完整命令协议。）*
 
