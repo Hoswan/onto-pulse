@@ -35,11 +35,11 @@ onto-pulse 直连分散在数据库、湖仓文件、REST API、MCP 服务、代
 
 ---
 
-## 快速开始
+## 快速开始（开箱完整上手流程）
 
-用内置[订单示例](examples/oms_demo)走通「接入 → 挖掘 → 裁决 → 试算发布 → 核验」，验证有效 GMV 为 **2,620 元**。仅需 Git 与 Docker Compose，无需配置外部模型密钥。
+从克隆代码到跑通「启动服务 → 安装 CLI 与 Skills → 接入 Coding Agent 执行 L1+L2 挖掘 → 评审发布 → 消费与评测」，全程约 5 分钟。仅需 Git 与 Docker Compose（宿主机使用 CLI 需 `uv` 或 Python 3.12+）。
 
-### 1. 启动本地服务
+### 第 1 步：克隆仓库并启动本地服务
 
 ```bash
 git clone https://github.com/Hoswan/onto-pulse.git
@@ -48,15 +48,58 @@ cp .env.example .env
 docker compose up -d --build --wait
 ```
 
-打开 **onto-pulse 工作台**：`http://localhost:5173`（可在左侧栏底部或登录页随时切换中/英文）。
+打开 **onto-pulse 工作台**：`http://localhost:5173`（可在左侧栏底部或登录页随时切换 **中文 / EN**）。
 - 健康检查：`http://localhost:8000/health`（返回 `{"status": "ok"}`）
 - OpenAPI 接口文档：`http://localhost:8000/docs`
 
 > 默认开发配置仅监听本机回环地址（`127.0.0.1`），未设置 `ONTOPULSE_ADMIN_TOKEN` 时允许本机匿名管理。切勿将默认开发配置暴露在公网，生产部署请参阅 [SECURITY.md](SECURITY.md) 与 [部署与运维指南](docs/zh-CN/deployment.md)。
 
-### 2. 核对三处分歧并发布
+### 第 2 步：一键安装 CLI 并完成统一引导配置
 
-1. 首次打开工作台点击 **用订单示例体验**，系统自动创建 `oms-demo` 工作空间并扫描订单样本、PRD 文档与 ORM 代码。
+将 `ontopulse`（别名 `opulse`）安装到宿主机 `PATH` 并运行一站式向导：
+
+```bash
+# 方式 A：在克隆仓库内一键安装（editable 模式，后续 git pull 自动保持最新）
+./scripts/install-cli.sh --setup          # 或: make install-cli && ontopulse setup
+
+# 方式 B：无需克隆仓库，直接从 GitHub 全局安装
+uv tool install "git+https://github.com/Hoswan/onto-pulse.git#subdirectory=backend"
+ontopulse setup
+```
+
+`ontopulse setup` 会在单一流程内自动完成全部初始化（也支持 `--url`、`--workspace`、`--lang`、`--non-interactive` 供脚本调用）：
+1. **服务与工作空间配置**：保存 API 地址、默认工作空间、可选访问密钥与语言偏好（`zh` / `en`），并实时检查连通性；
+2. **自动同步 Agent Skills**：自动安装并更新 `onto-consume`、`onto-mine`（L1+L2）与 `onto-eval` 到本机已有的 Coding Agent（Antigravity、Claude Code、Codex、Cursor、OpenCode）；
+3. **输出 MCP 接入配置**：直接给出可粘贴的 `mcpServers` JSON 配置；
+4. **探测本机 Agent Runtime**：识别本机已安装的 Coding Agent CLI，并可一键启动 `ontopulse daemon start`。
+
+随时运行 `ontopulse --help` 查看完整命令与流程指引。
+
+### 第 3 步：使用 Coding Agent 执行完整 L1 + L2 本体挖掘（`onto-mine` Skill）
+
+onto-pulse 将**毫秒级 0-LLM 确定性 L1 结构基线抽取**（100% 物理表、列、主键、PII、ORM/外键/业务键关系与代码/DB 枚举漂移冲突）与 **L2 深度 Coding Agent 挖掘**（状态机与业务规则、前后端校验差异、治理指标、只读查询算子、概念 Wiki 与场景 Playbook）融合成一份完整提案：
+
+- **方式 A — 在工作台界面一键派发（推荐）**：
+  ```bash
+  ontopulse daemon start
+  ```
+  在工作台中接入数据库、湖仓、REST API、代码库或文档；守护进程在线后，工作台会自动默认选中 **Agent 完整挖掘 (L1 + L2)**。
+- **方式 B — 直接在本地 Coding Agent 对话中执行（Antigravity / Claude Code / Codex）**：
+  直接打开本仓库（或任意已同步 Skills 的环境），对你的 Coding Agent 说：
+  > *「请使用 `onto-mine` 对工作空间 `<slug>` 执行完整 L1+L2 本体挖掘，补齐状态机规则、治理指标、只读算子、概念 Wiki 与 Playbook。」*
+
+  Agent 会自动遵循已同步的 `onto-mine` Skill 与根目录 [AGENTS.md](AGENTS.md) / [CLAUDE.md](CLAUDE.md)：
+  ```bash
+  ontopulse mine baseline --out baseline.json --json               # Stage 1 (L1)：结构基线提取
+  # Stage 2 (L2)：Agent 精读源码、文档与样本数据，补齐语义/规则/指标/算子 -> proposal.json
+  ontopulse proposal submit --file proposal.json --dry-run --json  # Stage 3：预检并提交单一提案
+  ontopulse proposal submit --file proposal.json --json
+  ```
+
+<details>
+<summary>想先用 2 分钟零配置体验内置订单示例（无需接入 Coding Agent）？</summary>
+
+1. 在工作台（`http://localhost:5173`）点击 **用订单示例体验**，系统自动创建 `oms-demo` 工作空间并扫描订单样本、PRD 文档与 ORM 代码。
 2. 进入 **本体挖掘**，点击 **试算影响**，按下方依据裁决三处自动识别的分歧：
 
 | 待确认项 | 示例选择 | 核对依据 |
@@ -67,41 +110,38 @@ docker compose up -d --build --wait
 
 3. 确认 **2 / 2 项检查通过**、有效 GMV 试算值为 **2,620 元**后，点击 **确认发布**。
 
-### 3. 安装 CLI、一键初始化并接入本地 Coding Agent
+</details>
 
-在宿主机一键安装 `ontopulse`（别名 `opulse`）CLI 并运行统一引导配置（一次完成服务地址、工作空间、连通性校验、自动同步 `onto-consume` / `onto-mine` [L1+L2] / `onto-eval` Skills 到 Antigravity / Claude Code / Codex / Cursor / OpenCode，以及 MCP 配置输出）：
+### 第 4 步：核对证据、Savepoint 沙箱试算并发布
 
-```bash
-# 方式 A：在克隆仓库内一键安装（editable 模式，后续 git pull 自动同步最新 CLI）
-./scripts/install-cli.sh --setup          # 或: make install-cli && ontopulse setup
+打开工作台 **变更评审**：
+- 每份候选提案顶部均明确标注来源徽标（**`Agent 完整挖掘 (L1+L2)`** 或 **`仅结构预扫 (L1 · 无 Agent)`**）；
+- 依据跨源证据裁决 P0 冲突，点击 **试算影响**（数据库 Savepoint 沙箱全量复算指标与评测套件），确认无误后点击 **确认发布**。
 
-# 方式 B：无需克隆仓库，直接从 GitHub 全局安装
-uv tool install "git+https://github.com/Hoswan/onto-pulse.git#subdirectory=backend"
-ontopulse setup
-```
-
-随后启动本机守护进程，把本地 Coding Agent 接入 Studio，按 **`onto-mine` Skill（L1 结构基线 + L2 深度语义/状态机/规则/指标/算子挖掘）** 自动执行完整本体挖掘：
+### 第 5 步：通过工作台、CLI 或 MCP 消费与评测
 
 ```bash
-ontopulse daemon start
+# 快路径问答（一步命中治理指标、已验证计算方案或匹配 Playbook）
+ontopulse --lang zh --compact resolve "有效GMV是多少？"
+
+# 渐进式结构与知识探索
+ontopulse schema views --compact
+ontopulse schema discover --compact
+ontopulse schema show Order --hops 1 --compact
+ontopulse schema wiki Order
+ontopulse playbook search "对账"
+
+# 只读对象过滤、多跳关系遍历与参数化查询算子
+ontopulse query object Order --status:eq PAID --limit 20 --compact
+ontopulse query relation Order ORDER_HAS_FULFILLMENT --id ord-1 --compact
+ontopulse query operator ServiceApp.search_logs --app_name order-svc --keyword timeout --compact
+
+# 回归评测、语义规范审查与多轮 Agent 轨迹评分
+ontopulse eval run --failed-only --json
+ontopulse eval semantic-review --json
 ```
 
-或直接用 CLI 查询已发布口径（也可零本地 Python 依赖在容器内执行）：
-
-```bash
-# 宿主机 CLI（执行 `ontopulse setup --workspace oms-demo` 后）
-ontopulse --lang zh --compact --fields resolution,data resolve "有效GMV是多少？"
-
-# 或容器内置 CLI
-docker compose exec -T api uv run --no-sync ontopulse --workspace oms-demo \
-  --lang zh --compact --fields resolution,data resolve "有效GMV是多少？"
-```
-
-```json
-{"resolution": "metric_hit", "data": [{"net_gmv_cny": 2620.0}]}
-```
-
-*（运行 `ontopulse --help` 查看完整命令指引。任意 Coding Agent 克隆并打开本仓库时会自动读取根目录 [AGENTS.md](AGENTS.md) / [CLAUDE.md](CLAUDE.md)。）*
+*（本机无 Python 环境？可直接在容器内执行任意 CLI 命令：`docker compose exec -T api uv run --no-sync ontopulse --workspace oms-demo ...`。）*
 
 <details>
 <summary>启动排查与停止服务</summary>
@@ -127,7 +167,7 @@ flowchart LR
   end
 
   subgraph Core["onto-pulse 控制与治理平面"]
-    Mine["本体挖掘与漂移引擎\n（内置挖掘 + 外挂 Agent Runtime）"]
+    Mine["L1+L2 统一本体挖掘\n（确定性基线 + onto-mine Agent Skill）"]
     Gov["冲突裁决与 Savepoint 试算门禁\n（决策档案 + Digest 锁定）"]
     Model["已发布本体资产\n对象 · 关系 · 查询算子\n指标 · 联邦方案 · 写动作\nPlaybooks · 概念 Wiki"]
   end

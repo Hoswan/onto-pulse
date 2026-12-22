@@ -35,11 +35,11 @@ onto-pulse connects databases, data lakes, REST APIs, MCP servers, source code, 
 
 ---
 
-## Quick Start
+## Quick Start (Out-of-the-Box Walkthrough)
 
-Walk through the built-in [Order Management demo](examples/oms_demo) from mining to publication and verify Net GMV (**2,620 CNY**). Requires only Git and Docker with Compose — no external LLM API key needed.
+Get from fresh clone to a governed, Agent-ready ontology in 5 minutes. Requires Git and Docker Compose (plus `uv` or Python 3.12+ for the host CLI).
 
-### 1. Start Local Services
+### Step 1. Clone & Start Local Services
 
 ```bash
 git clone https://github.com/Hoswan/onto-pulse.git
@@ -48,15 +48,58 @@ cp .env.example .env
 docker compose up -d --build --wait
 ```
 
-Open **onto-pulse Studio** at `http://localhost:5173` (switch between **EN** and **中文** in the sidebar footer or login screen).
+Open **onto-pulse Studio** at `http://localhost:5173` (switch **EN / 中文** in the sidebar footer or login screen).
 - Health check: `http://localhost:8000/health` (`{"status": "ok"}`)
-- OpenAPI reference: `http://localhost:8000/docs`
+- OpenAPI docs: `http://localhost:8000/docs`
 
-> Default local development config binds to loopback (`127.0.0.1`) and allows anonymous local admin access when `ONTOPULSE_ADMIN_TOKEN` is unset. Never expose the default dev config to untrusted networks; see [SECURITY.md](SECURITY.md) and [Deployment Guide](docs/deployment.md).
+> Default local dev config binds to loopback (`127.0.0.1`) and allows anonymous local admin access when `ONTOPULSE_ADMIN_TOKEN` is unset. Never expose the default dev config to untrusted networks; see [SECURITY.md](SECURITY.md) and [Deployment Guide](docs/deployment.md).
 
-### 2. Mine, Resolve Conflicts & Publish
+### Step 2. Install the CLI & Run Unified Guided Setup
 
-1. Click **Try Order Demo** in Studio to create the `oms-demo` workspace and scan sample tables, PRD documents, and ORM code.
+Install `ontopulse` (alias `opulse`) onto your `PATH` and run the one-stop setup wizard:
+
+```bash
+# From this cloned repo (editable install — stays updated on `git pull`)
+./scripts/install-cli.sh --setup          # or: make install-cli && ontopulse setup
+
+# Or install globally from GitHub without cloning first
+uv tool install "git+https://github.com/Hoswan/onto-pulse.git#subdirectory=backend"
+ontopulse setup
+```
+
+`ontopulse setup` walks through everything in a single flow (also supports `--url`, `--workspace`, `--lang`, `--non-interactive` for scripts):
+1. **Profile & Connectivity**: Saves API URL, default workspace, optional grant key, and language (`en` / `zh`), and verifies server health.
+2. **Auto-Sync Agent Skills**: Installs and keeps up to date `onto-consume`, `onto-mine` (L1+L2), and `onto-eval` inside your local Coding Agents (Antigravity, Claude Code, Codex, Cursor, OpenCode).
+3. **MCP Config**: Outputs ready-to-paste `mcpServers` JSON for MCP-only clients.
+4. **Agent Runtime Check**: Detects local Coding Agent CLIs and offers to start `ontopulse daemon start`.
+
+Run `ontopulse --help` at any time for the complete quick-start and command guide.
+
+### Step 3. Mine Your Ontology with Full L1 + L2 (`onto-mine` Skill)
+
+onto-pulse combines a **millisecond 0-LLM L1 deterministic extractor** (100% physical tables, columns, PKs, PII, ORM/FK/business-key relations & DB-vs-code enum conflicts) with **L2 deep Coding Agent mining** (state machines, validation discrepancies, governed KPIs, read-only QueryOperators, Concept Wikis & Playbooks) into one unified proposal:
+
+- **Option A — Trigger from Studio UI (Recommended)**:
+  ```bash
+  ontopulse daemon start
+  ```
+  Connect your databases, lakes, REST APIs, codebases, or docs in Studio. Once the daemon is online, Studio automatically selects **Full Agent Mining (L1 + L2)** as the default engine.
+- **Option B — Run Directly in Your Coding Agent Chat (Antigravity / Claude Code / Codex)**:
+  Open this repo (or any workspace with synced skills) and ask your Agent:
+  > *"Run `onto-mine` on workspace `<slug>` to mine objects, relations, state-machine rules, metrics, read-only operators, Concept Wikis, and Playbooks."*
+
+  Your Agent follows the synced `onto-mine` Skill (and root [AGENTS.md](AGENTS.md) / [CLAUDE.md](CLAUDE.md)):
+  ```bash
+  ontopulse mine baseline --out baseline.json --json               # Stage 1 (L1): structural baseline
+  # Stage 2 (L2): Agent inspects codebase, docs & samples to enrich baseline.json -> proposal.json
+  ontopulse proposal submit --file proposal.json --dry-run --json  # Stage 3: validate & submit
+  ontopulse proposal submit --file proposal.json --json
+  ```
+
+<details>
+<summary>Want a 2-minute built-in demo first? (Zero Coding Agent required — OMS Order Demo)</summary>
+
+1. In Studio (`http://localhost:5173`), click **Try Order Demo** to create `oms-demo` and scan the sample DuckDB lake, ORM codebase, and PRD docs.
 2. In **Ontology Mining**, click **Preview Impact** and resolve the three detected discrepancies:
 
 | Item | Demo Selection | Evidence |
@@ -67,41 +110,38 @@ Open **onto-pulse Studio** at `http://localhost:5173` (switch between **EN** and
 
 3. Confirm **2 / 2 checks passed** and previewed Net GMV = **2,620**, then click **Confirm Publish**.
 
-### 3. Install CLI, Run Guided Setup & Connect Your Coding Agent
+</details>
 
-Install the `ontopulse` (alias `opulse`) CLI on your host machine and run the unified setup wizard (saves profile, verifies connectivity, auto-syncs `onto-consume` / `onto-mine` [L1+L2] / `onto-eval` Skills for Claude Code, Codex, Antigravity, Cursor & OpenCode, and prints MCP config):
+### Step 4. Review Evidence, Preview in Savepoint & Publish
 
-```bash
-# Option A: from a cloned repo (editable install — stays updated on `git pull`)
-./scripts/install-cli.sh --setup          # or: make install-cli && ontopulse setup
+Open **Review Workbench** in Studio:
+- Every candidate Changeset clearly displays its provenance badge (**`Agent Mining (L1+L2)`** vs **`Structural Pre-Scan Only (L1 · No Agent)`**).
+- Resolve any P0 cross-source conflicts with cited evidence, run **Preview Impact** (Savepoint trial simulation + evaluation suite), and click **Confirm Publish**.
 
-# Option B: install directly from GitHub without cloning
-uv tool install "git+https://github.com/Hoswan/onto-pulse.git#subdirectory=backend"
-ontopulse setup
-```
-
-Then connect your local Coding Agent runtime to Studio for **full L1 + L2 ontology mining** (`ontopulse mine baseline` deterministic structural baseline + Agent deep mining for state machines, rules, metrics, read-only operators, Concept Wikis & Playbooks):
+### Step 5. Consume & Evaluate via Studio, CLI, or MCP
 
 ```bash
-ontopulse daemon start
+# Fast-path governed query (hits metrics, verified recipes, or matched Playbooks in 1 call)
+ontopulse --lang en --compact resolve "What is Net GMV?"
+
+# Progressive schema & knowledge discovery
+ontopulse schema views --compact
+ontopulse schema discover --compact
+ontopulse schema show Order --hops 1 --compact
+ontopulse schema wiki Order
+ontopulse playbook search "reconciliation"
+
+# Read-only object, multi-hop relation, and parameterized query operator access
+ontopulse query object Order --status:eq PAID --limit 20 --compact
+ontopulse query relation Order ORDER_HAS_FULFILLMENT --id ord-1 --compact
+ontopulse query operator ServiceApp.search_logs --app_name order-svc --keyword timeout --compact
+
+# Regression eval, semantic quality review & multi-turn Agent trace grading
+ontopulse eval run --failed-only --json
+ontopulse eval semantic-review --json
 ```
 
-Or query the published demo ontology immediately via CLI (or inside Docker without local Python):
-
-```bash
-# Host CLI (after `ontopulse setup --workspace oms-demo`)
-ontopulse --lang en --compact --fields resolution,data resolve "What is Net GMV?"
-
-# Or via Docker container CLI
-docker compose exec -T api uv run --no-sync ontopulse --workspace oms-demo \
-  --lang en --compact --fields resolution,data resolve "What is Net GMV?"
-```
-
-```json
-{"resolution": "metric_hit", "data": [{"net_gmv_cny": 2620.0}]}
-```
-
-*(Run `ontopulse --help` for the complete command reference. Coding Agents opening this repo automatically read [AGENTS.md](AGENTS.md) / [CLAUDE.md](CLAUDE.md).)*
+*(No local Python? Run any CLI command inside the container via `docker compose exec -T api uv run --no-sync ontopulse --workspace oms-demo ...`.)*
 
 <details>
 <summary>Troubleshooting & stopping local services</summary>
@@ -127,7 +167,7 @@ flowchart LR
   end
 
   subgraph Core["onto-pulse Control & Governance Plane"]
-    Mine["Mining & Drift Engine\n(Built-in + BYO Agent Runtime)"]
+    Mine["Unified L1+L2 Mining\n(Baseline Extractor + onto-mine Agent Skill)"]
     Gov["Conflict Review & Savepoint Gate\n(Decision Dossier + Digest Lock)"]
     Model["Published Ontology\nObjects · Relations · Operators\nMetrics · Recipes · Actions\nPlaybooks · Concept Wikis"]
   end
