@@ -67,13 +67,32 @@ docker compose up -d --build --wait
 
 3. 确认 **2 / 2 项检查通过**、有效 GMV 试算值为 **2,620 元**后，点击 **确认发布**。
 
-### 3. 在工作台、CLI 与 MCP 中验证
+### 3. 安装 CLI、一键初始化并接入本地 Coding Agent
 
-在 **本体图谱** 浏览对象关系与概念 Wiki，在 **本体评测** 运行回归验证，或在 **决策台** 直接提问「有效GMV是多少？」。
-
-用容器内置 CLI 复核同一结果：
+在宿主机一键安装 `ontopulse`（别名 `opulse`）CLI 并运行统一引导配置（一次完成服务地址、工作空间、连通性校验、自动同步 `onto-consume` / `onto-mine` [L1+L2] / `onto-eval` Skills 到 Antigravity / Claude Code / Codex / Cursor / OpenCode，以及 MCP 配置输出）：
 
 ```bash
+# 方式 A：在克隆仓库内一键安装（editable 模式，后续 git pull 自动同步最新 CLI）
+./scripts/install-cli.sh --setup          # 或: make install-cli && ontopulse setup
+
+# 方式 B：无需克隆仓库，直接从 GitHub 全局安装
+uv tool install "git+https://github.com/Hoswan/onto-pulse.git#subdirectory=backend"
+ontopulse setup
+```
+
+随后启动本机守护进程，把本地 Coding Agent 接入 Studio，按 **`onto-mine` Skill（L1 结构基线 + L2 深度语义/状态机/规则/指标/算子挖掘）** 自动执行完整本体挖掘：
+
+```bash
+ontopulse daemon start
+```
+
+或直接用 CLI 查询已发布口径（也可零本地 Python 依赖在容器内执行）：
+
+```bash
+# 宿主机 CLI（执行 `ontopulse setup --workspace oms-demo` 后）
+ontopulse --lang zh --compact --fields resolution,data resolve "有效GMV是多少？"
+
+# 或容器内置 CLI
 docker compose exec -T api uv run --no-sync ontopulse --workspace oms-demo \
   --lang zh --compact --fields resolution,data resolve "有效GMV是多少？"
 ```
@@ -81,6 +100,8 @@ docker compose exec -T api uv run --no-sync ontopulse --workspace oms-demo \
 ```json
 {"resolution": "metric_hit", "data": [{"net_gmv_cny": 2620.0}]}
 ```
+
+*（运行 `ontopulse --help` 查看完整命令指引。任意 Coding Agent 克隆并打开本仓库时会自动读取根目录 [AGENTS.md](AGENTS.md) / [CLAUDE.md](CLAUDE.md)。）*
 
 <details>
 <summary>启动排查与停止服务</summary>

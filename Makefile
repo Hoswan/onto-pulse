@@ -1,8 +1,12 @@
-.PHONY: up-db down-db migrate api worker mcp web test lint typecheck setup
+.PHONY: up-db down-db migrate api worker mcp web test lint typecheck setup install-cli
+
+install-cli:
+	./scripts/install-cli.sh
 
 setup:
 	cd backend && uv sync --all-extras
 	cd frontend && pnpm install
+	./scripts/install-cli.sh
 
 up-db:
 	docker compose up -d postgres

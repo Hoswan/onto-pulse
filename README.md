@@ -67,13 +67,32 @@ Open **onto-pulse Studio** at `http://localhost:5173` (switch between **EN** and
 
 3. Confirm **2 / 2 checks passed** and previewed Net GMV = **2,620**, then click **Confirm Publish**.
 
-### 3. Verify via Studio, CLI, or MCP
+### 3. Install CLI, Run Guided Setup & Connect Your Coding Agent
 
-Explore relationships and Concept Wikis in **Ontology Graph**, run regression checks in **Evaluation**, or ask *"What is the Net GMV?"* in **Decision Desk**.
-
-Run the exact same query from the container CLI:
+Install the `ontopulse` (alias `opulse`) CLI on your host machine and run the unified setup wizard (saves profile, verifies connectivity, auto-syncs `onto-consume` / `onto-mine` [L1+L2] / `onto-eval` Skills for Claude Code, Codex, Antigravity, Cursor & OpenCode, and prints MCP config):
 
 ```bash
+# Option A: from a cloned repo (editable install — stays updated on `git pull`)
+./scripts/install-cli.sh --setup          # or: make install-cli && ontopulse setup
+
+# Option B: install directly from GitHub without cloning
+uv tool install "git+https://github.com/Hoswan/onto-pulse.git#subdirectory=backend"
+ontopulse setup
+```
+
+Then connect your local Coding Agent runtime to Studio for **full L1 + L2 ontology mining** (`ontopulse mine baseline` deterministic structural baseline + Agent deep mining for state machines, rules, metrics, read-only operators, Concept Wikis & Playbooks):
+
+```bash
+ontopulse daemon start
+```
+
+Or query the published demo ontology immediately via CLI (or inside Docker without local Python):
+
+```bash
+# Host CLI (after `ontopulse setup --workspace oms-demo`)
+ontopulse --lang en --compact --fields resolution,data resolve "What is Net GMV?"
+
+# Or via Docker container CLI
 docker compose exec -T api uv run --no-sync ontopulse --workspace oms-demo \
   --lang en --compact --fields resolution,data resolve "What is Net GMV?"
 ```
@@ -81,6 +100,8 @@ docker compose exec -T api uv run --no-sync ontopulse --workspace oms-demo \
 ```json
 {"resolution": "metric_hit", "data": [{"net_gmv_cny": 2620.0}]}
 ```
+
+*(Run `ontopulse --help` for the complete command reference. Coding Agents opening this repo automatically read [AGENTS.md](AGENTS.md) / [CLAUDE.md](CLAUDE.md).)*
 
 <details>
 <summary>Troubleshooting & stopping local services</summary>
