@@ -560,7 +560,6 @@ export function ActionDefinitions({
                 const isDryRunOpen = dryRunActionId === a.id;
                 const canEditRules =
                   admin &&
-                  a.policy.recipe &&
                   [
                     a.policy.submit_roles,
                     a.policy.review_roles,
@@ -684,72 +683,106 @@ export function ActionDefinitions({
                       )}
                     </div>
 
-                    {/* Collapsible Dry Run Runner (only shown on demand!) */}
-                    {!a.policy.recipe && isDryRunOpen && (
-                      <form
-                        className="action-dryrun-box"
-                        onSubmit={(e) => {
-                          e.preventDefault();
-                          const data = new FormData(e.currentTarget);
-                          void save(async () => {
-                            const params: Record<string, unknown> = {};
-                            for (const [k, v] of data) {
-                              try {
-                                params[k] = JSON.parse(String(v));
-                              } catch {
-                                params[k] = v;
+                    {/* Collapsible Dry Run Runner (with typed Schema hints!) */}
+                    {!a.policy.recipe && isDryRunOpen && (() => {
+                      const schemaProps =
+                        (a.input_schema as { properties?: Record<string, { type?: string; description?: string }> }).properties ||
+                        {};
+                      const reqSet = new Set(a.input_schema.required || []);
+                      const fieldKeys = Array.from(new Set([...(a.input_schema.required || []), ...Object.keys(schemaProps)]));
+                      return (
+                        <form
+                          className="action-dryrun-box"
+                          onSubmit={(e) => {
+                            e.preventDefault();
+                            const data = new FormData(e.currentTarget);
+                            void save(async () => {
+                              const params: Record<string, unknown> = {};
+                              for (const [k, raw] of data) {
+                                const strVal = String(raw).trim();
+                                if (!strVal && !reqSet.has(k)) continue;
+                                const fType = schemaProps[k]?.type;
+                                if (fType === "integer" || fType === "number") {
+                                  const num = Number(strVal);
+                                  params[k] = Number.isNaN(num) ? strVal : num;
+                                } else if (fType === "boolean") {
+                                  params[k] = strVal === "true";
+                                } else if (fType === "object" || fType === "array") {
+                                  try {
+                                    params[k] = JSON.parse(strVal);
+                                  } catch {
+                                    params[k] = strVal;
+                                  }
+                                } else {
+                                  params[k] = strVal;
+                                }
                               }
-                            }
-                            const preview = await workspace<{ ok: boolean; error?: string }>(
-                              ns,
-                              "exec/action",
-                              {
+                              const preview = await workspace<{ ok: boolean; error?: string }>(ns, "exec/action", {
                                 action_name: a.name,
                                 params,
                                 dry_run: true,
-                              },
-                            );
-                            if (!preview.ok) throw Error(preview.error);
-                            if (
-                              !(await approve(
-                                tr("预演通过，确认提交审批？", "Dry run succeeded. Submit for approval?"),
-                              ))
-                            )
-                              return tr("已预演，未提交。", "Dry run completed; not submitted.");
-                            const r = await workspace<{ ok: boolean; error?: string }>(
-                              ns,
-                              "exec/action",
-                              {
+                              });
+                              if (!preview.ok) throw Error(preview.error);
+                              if (!(await approve(tr("预演通过，确认提交审批？", "Dry run succeeded. Submit for approval?"))))
+                                return tr("已预演，未提交。", "Dry run completed; not submitted.");
+                              const r = await workspace<{ ok: boolean; error?: string }>(ns, "exec/action", {
                                 action_name: a.name,
                                 params,
                                 submit: true,
-                              },
-                            );
-                            if (!r.ok) throw Error(r.error);
-                            inbox();
-                            return tr("已提交审批。", "Submitted for approval.");
-                          });
-                        }}
-                      >
-                        <div className="action-dryrun-fields">
-                          {(a.input_schema.required || []).length > 0 ? (
-                            a.input_schema.required?.map((k) => (
-                              <label key={k}>
-                                <span className="mono">{k}</span>
-                                <input className="input" required name={k} placeholder={k} />
-                              </label>
-                            ))
-                          ) : (
-                            <span style={{ fontSize: 12, color: "var(--ink-muted)" }}>
-                              {tr("该动作无必填参数，可直接预演。", "No required parameters — ready to dry run.")}
-                            </span>
-                          )}
-                        </div>
-                        <button type="submit" className="btn btn-primary btn-sm" disabled={busy}>
-                          <Play size={12} strokeWidth={1.7} /> {tr("执行预演并提审", "Run Dry Run")}
-                        </button>
-                      </form>
-                    )}
+                              });
+                              if (!r.ok) throw Error(r.error);
+                              inbox();
+                              return tr("已提交审批。", "Submitted for approval.");
+                            });
+                          }}
+                        >
+                          <div className="action-dryrun-fields">
+                            {fieldKeys.length > 0 ? (
+                              fieldKeys.map((k) => {
+                                const meta = schemaProps[k] || {};
+                                const fType = meta.type || "string";
+                                const isReq = reqSet.has(k);
+                                return (
+                                  <label key={k}>
+                                    <span style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 4 }}>
+                                      <span className="mono" style={{ fontWeight: 500 }}>
+                                        {k}
+                                        {isReq && <span style={{ color: "var(--sem-negative)" }}> *</span>}
+                                      </span>
+                                      <span className="tag mono" style={{ fontSize: 10.5, padding: "0 5px" }}>
+                                        {fType}
+                                      </span>
+                                    </span>
+                                    {fType === "boolean" ? (
+                                      <select className="input" name={k} defaultValue="false">
+                                        <option value="true">true</option>
+                                        <option value="false">false</option>
+                                      </select>
+                                    ) : (
+                                      <input
+                                        className="input"
+                                        type={fType === "integer" || fType === "number" ? "number" : "text"}
+                                        step="any"
+                                        required={isReq}
+                                        name={k}
+                                        placeholder={meta.description || (fType === "array" ? '["a","b"]' : k)}
+                                      />
+                                    )}
+                                  </label>
+                                );
+                              })
+                            ) : (
+                              <span style={{ fontSize: 12, color: "var(--ink-muted)" }}>
+                                {tr("该动作无必填参数，可直接预演。", "No required parameters — ready to dry run.")}
+                              </span>
+                            )}
+                          </div>
+                          <button type="submit" className="btn btn-primary btn-sm" disabled={busy}>
+                            <Play size={12} strokeWidth={1.7} /> {tr("执行预演并提审", "Run Dry Run")}
+                          </button>
+                        </form>
+                      );
+                    })()}
                   </article>
                 );
               })}

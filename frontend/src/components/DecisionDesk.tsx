@@ -412,14 +412,20 @@ export function DecisionDesk({
       return;
     }
     const prompt = diagnose
-      ? `评测候选版本 ${id}，使用 --changeset-id ${id}，诊断未通过的检查，提交修复方案。`
-      : `根据现有证据，提交可复算的只读方案，保留完整原始问题。${question.trim()}`;
+      ? tr(
+          `评测候选版本 ${id}，使用 --changeset-id ${id}，诊断未通过的检查，提交修复方案。`,
+          `Evaluate candidate changeset ${id} with --changeset-id ${id}, diagnose failing checks, and submit a fix proposal.`,
+        )
+      : tr(
+          `根据现有证据，提交可复算的只读方案，保留完整原始问题。${question.trim()}`,
+          `Propose a reproducible read-only recipe from existing evidence preserving the original question: ${question.trim()}`,
+        );
     setTask(
       await api.createAgentTask(ns, {
         runtime_id: agent.id,
         task_type: diagnose ? "eval_diagnose" : "mine_ontology",
         title: diagnose ? tr("诊断候选版本", "Diagnose Candidate Changeset") : question.trim().slice(0, 100),
-        prompt: `目标 ontology_slug 为 ${domain}。${prompt}`,
+        prompt: tr(`目标 ontology_slug 为 ${domain}。${prompt}`, `Target ontology_slug: ${domain}. ${prompt}`),
       }),
     );
   }
@@ -431,12 +437,20 @@ export function DecisionDesk({
           runtime_id: runtimeId,
           task_type: "mine_ontology",
           title: goal.slice(0, 100) || tr("Agent 完整本体挖掘 (L1+L2)", "Full Agent Ontology Mining (L1+L2)"),
-          prompt: `目标 ontology_slug 为 ${domain}。仅分析所选来源 ${JSON.stringify(names)}。
+          prompt: tr(
+            `目标 ontology_slug 为 ${domain}。仅分析所选来源 ${JSON.stringify(names)}。
 请严格按 onto-mine Skill 执行 L1+L2 两阶段挖掘：
 1) 先运行 \`ontopulse mine baseline --ontology-slug ${domain} --out baseline.json\` 获取 L1 确定性结构基线（保留有效表/列/主键/PII/外键关系/P0 漂移冲突）；
 2) 深度阅读源码、业务文档与样本数据执行 L2 挖掘，补齐状态机与校验规则、治理指标、只读算子 (含 sample_params)、Concept Wiki 与完整 Playbook；
 3) 合并为一份 proposal.json（标注 \`mining_mode: "agent_l1_l2"\`），经 \`--dry-run\` 预检后提交。
 ${goal}`,
+            `Target ontology_slug: ${domain}. Scope to selected sources: ${JSON.stringify(names)}.
+Follow the onto-mine Skill for unified L1+L2 mining:
+1) Run \`ontopulse mine baseline --ontology-slug ${domain} --out baseline.json\` for the deterministic L1 structural baseline (preserve tables, columns, keys, PII, FKs, and P0 drift conflicts);
+2) Inspect source code, docs, and live samples for L2 enrichment: state machines, validation rules, governed metrics, read-only query operators (with sample_params), Concept Wikis, and whole-doc Playbooks;
+3) Merge into one proposal.json (with \`mining_mode: "agent_l1_l2"\`), validate via \`--dry-run\`, and submit.
+${goal}`,
+          ),
           context: { ontology_slug: domain, source_ids: sourceIds, mining_pipeline: "l1_l2" },
         });
         setTask(result);

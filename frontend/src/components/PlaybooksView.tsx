@@ -21,6 +21,8 @@ import { approve } from "./dialog";
 
 interface Props {
   namespaceSlug: string;
+  initialSlug?: string | null;
+  onSelectSlug?: (docSlug: string) => void;
   onJumpToReview: (changesetId?: string) => void;
   onBanner: (msg: string) => void;
 }
@@ -40,7 +42,7 @@ const TARGET_KIND_LABEL: Record<string, { zh: string; en: string }> = {
   action: { zh: "动作", en: "Action" },
 };
 
-export function PlaybooksView({ namespaceSlug, onJumpToReview, onBanner }: Props) {
+export function PlaybooksView({ namespaceSlug, initialSlug, onSelectSlug, onJumpToReview, onBanner }: Props) {
   const { lang, tr } = useI18n();
   const originText = (origin: string) => {
     const entry = ORIGIN_LABEL[origin] || ORIGIN_LABEL.manual;
@@ -53,8 +55,23 @@ export function PlaybooksView({ namespaceSlug, onJumpToReview, onBanner }: Props
   const [mode, setMode] = useState<"playbook" | "wiki">("playbook");
   const [playbooks, setPlaybooks] = useState<KnowledgeDocDetail[]>([]);
   const [wikis, setWikis] = useState<KnowledgeDocDetail[]>([]);
-  const [selectedSlug, setSelectedSlug] = useState<string>("");
+  const [selectedSlug, setSelectedSlug] = useState<string>(initialSlug || "");
   const [detail, setDetail] = useState<KnowledgeDocDetail | null>(null);
+
+  useEffect(() => {
+    if (initialSlug) {
+      setSelectedSlug(initialSlug);
+      if (wikis.some((w) => w.slug === initialSlug) && !playbooks.some((p) => p.slug === initialSlug)) {
+        setMode("wiki");
+      }
+    }
+  }, [initialSlug, wikis, playbooks]);
+
+  useEffect(() => {
+    if (selectedSlug && onSelectSlug) {
+      onSelectSlug(selectedSlug);
+    }
+  }, [selectedSlug, onSelectSlug]);
   const [searchQuery, setSearchQuery] = useState("");
   const [originFilter, setOriginFilter] = useState("");
   const [staleOnly, setStaleOnly] = useState(false);

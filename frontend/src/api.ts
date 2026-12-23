@@ -635,6 +635,21 @@ export const api = {
       };
     }>(`/namespaces/${slug}/operations/analytics`),
 
+  updateMetric: (
+    slug: string,
+    metricId: string,
+    body: {
+      name?: string;
+      synonyms?: string[];
+      description?: string;
+      sql_expression?: string;
+      unit?: string;
+    },
+  ) =>
+    req<Record<string, unknown>>(`/namespaces/${slug}/metrics/${metricId}`, {
+      method: "PATCH",
+      body: JSON.stringify(body),
+    }),
   deleteMetric: (slug: string, metricId: string) =>
     req<{ deleted: boolean; id: string }>(`/namespaces/${slug}/metrics/${metricId}`, {
       method: "DELETE",

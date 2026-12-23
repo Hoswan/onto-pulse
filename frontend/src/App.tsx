@@ -2,7 +2,9 @@ import { useCallback, useEffect, useMemo, useState, useRef, Suspense, lazy } fro
 import {
   Activity,
   AlertCircle,
+  BookOpen,
   KeyRound,
+  Link2,
   ListChecks,
   Moon,
   Network,
@@ -31,6 +33,7 @@ import { WorkspaceManageModal } from "./components/WorkspaceManageModal";
 import { AlertsCenter } from "./components/AlertsCenter";
 import { AccessAndServingView } from "./components/AccessAndServingView";
 import { ToastHost, type ToastItem } from "./components/ToastHost";
+import { WorkflowGuideDrawer } from "./components/WorkflowGuideDrawer";
 import { CommandPalette } from "./components/CommandPalette";
 import { WorkspacePicker } from "./components/WorkspacePicker";
 import type { GovernanceSection } from "./components/GovernanceCenter";
@@ -117,7 +120,7 @@ export function App() {
   const viewLabel = (v: ActiveView) => (lang === "en" ? VIEW_META[v].labelEn : VIEW_META[v].label);
   const viewGroup = (v: ActiveView) => (lang === "en" ? VIEW_META[v].groupEn : VIEW_META[v].group);
 
-  const initialRoute = useMemo(() => parseRoute(window.location.pathname), []);
+  const initialRoute = useMemo(() => parseRoute(window.location.pathname, window.location.search), []);
   const [namespaces, setNamespaces] = useState<Namespace[]>([]);
   const [activeNs, setActiveNs] = useState<string>(initialRoute.slug || "");
   const currentSpace = useRef(activeNs);
@@ -125,6 +128,10 @@ export function App() {
   const [loadedSpace, setLoadedSpace] = useState("");
   const [view, setView] = useState<ActiveView>(initialRoute.view || "desk");
   const [prefillQuestion, setPrefillQuestion] = useState<string>("");
+  const [guideOpen, setGuideOpen] = useState(false);
+  const [activeDocSlug, setActiveDocSlug] = useState<string | null>(
+    initialRoute.view === "playbooks" ? initialRoute.resourceId : null,
+  );
 
   const [theme, setTheme] = useState<"light" | "dark">(() => {
     try {
@@ -137,7 +144,11 @@ export function App() {
   const [graphFocusTarget, setGraphFocusTarget] = useState<{
     kind: "object" | "metric" | "operator";
     name: string;
-  } | null>(null);
+  } | null>(
+    initialRoute.focusKind && initialRoute.focusName
+      ? { kind: initialRoute.focusKind, name: initialRoute.focusName }
+      : null,
+  );
 
   // Floating toast system
   const toastSeq = useRef(1);
@@ -156,27 +167,45 @@ export function App() {
     }, 4500);
   }, []);
 
-  // Sync browser URL on navigation / workspace changes
-  const syncUrl = useCallback((slug: string, nextView: ActiveView, replace = false) => {
-    if (!slug) return;
-    const target = buildRoute(slug, nextView);
-    if (window.location.pathname !== target) {
-      if (replace) {
-        window.history.replaceState({ slug, view: nextView }, "", target);
-      } else {
-        window.history.pushState({ slug, view: nextView }, "", target);
+  // Sync browser URL on navigation / workspace / resource changes
+  const syncUrl = useCallback(
+    (
+      slug: string,
+      nextView: ActiveView,
+      replace = false,
+      opts?: { resourceId?: string | null; focusKind?: "object" | "metric" | "operator" | null; focusName?: string | null },
+    ) => {
+      if (!slug) return;
+      const target = buildRoute(slug, nextView, opts);
+      const currentFull = `${window.location.pathname}${window.location.search}`;
+      if (currentFull !== target) {
+        if (replace) {
+          window.history.replaceState({ slug, view: nextView }, "", target);
+        } else {
+          window.history.pushState({ slug, view: nextView }, "", target);
+        }
       }
-    }
-  }, []);
+    },
+    [],
+  );
 
   useEffect(() => {
     const onPopState = () => {
-      const parsed = parseRoute(window.location.pathname);
+      const parsed = parseRoute(window.location.pathname, window.location.search);
       if (parsed.slug && parsed.slug !== currentSpace.current) {
         setActiveNs(parsed.slug);
       }
       if (parsed.view) {
         setView(parsed.view);
+      }
+      if (parsed.view === "playbooks") {
+        setActiveDocSlug(parsed.resourceId);
+      }
+      if (parsed.view === "review" && parsed.resourceId) {
+        setActiveCsId(parsed.resourceId);
+      }
+      if (parsed.focusKind && parsed.focusName) {
+        setGraphFocusTarget({ kind: parsed.focusKind, name: parsed.focusName });
       }
     };
     window.addEventListener("popstate", onPopState);
@@ -289,7 +318,9 @@ export function App() {
 
   const [sources, setSources] = useState<DataSource[]>([]);
   const [changesets, setChangesets] = useState<ChangesetSummary[]>([]);
-  const [activeCsId, setActiveCsId] = useState<string>("");
+  const [activeCsId, setActiveCsId] = useState<string>(
+    initialRoute.view === "review" && initialRoute.resourceId ? initialRoute.resourceId : "",
+  );
   const [csDetail, setCsDetail] = useState<ChangesetDetail | null>(null);
   const [selectedItemId, setSelectedItemId] = useState<string | null>(null);
 
@@ -406,6 +437,9 @@ export function App() {
     if (csId && activeNs) {
       setActiveCsId(csId);
       await refreshChangeset(csId);
+      setView("review");
+      syncUrl(activeNs, "review", false, { resourceId: csId });
+      return;
     }
     navigate("review");
   };
@@ -836,6 +870,29 @@ export function App() {
                 <kbd className="keycap">⌘K</kbd>
               </button>
             )}
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              onClick={() => setGuideOpen(true)}
+              title={tr("打开交互式使用指南与流程演示", "Open interactive workflow guide & docs")}
+            >
+              <BookOpen size={14} strokeWidth={1.6} />
+              <span>{tr("使用指南", "Guide")}</span>
+            </button>
+            {activeNs && (
+              <button
+                type="button"
+                className="btn btn-ghost btn-icon"
+                onClick={() => {
+                  void navigator.clipboard.writeText(window.location.href);
+                  notify(tr("已复制当前页面深链接，可直接分享给同事", "Deep link copied to clipboard"), "info");
+                }}
+                title={tr("复制当前页面分享链接", "Copy shareable deep link")}
+                aria-label={tr("复制当前页面分享链接", "Copy shareable deep link")}
+              >
+                <Link2 size={14} strokeWidth={1.6} />
+              </button>
+            )}
             {view === "sources" && (
               <button
                 className="btn btn-primary"
@@ -993,6 +1050,11 @@ export function App() {
             <PlaybooksView
               key={`pb-${activeNs}`}
               namespaceSlug={activeNs}
+              initialSlug={activeDocSlug}
+              onSelectSlug={(docSlug) => {
+                setActiveDocSlug(docSlug);
+                syncUrl(activeNs, "playbooks", true, { resourceId: docSlug });
+              }}
               onJumpToReview={(csId) => void openReviewForChangeset(csId)}
               onBanner={(m) => notify(m)}
             />
@@ -1009,6 +1071,7 @@ export function App() {
               busy={busy}
               onSelectChangeset={async (csId) => {
                 setActiveCsId(csId);
+                syncUrl(activeNs, "review", true, { resourceId: csId });
                 const detail = await api.getChangesetDetail(activeNs, csId);
                 if (currentSpace.current !== activeNs) return;
                 setCsDetail(detail);
@@ -1390,8 +1453,10 @@ export function App() {
                     runtime_id: onlineRt.id,
                     task_type: "mine_ontology",
                     title: `Agent 完整本体挖掘 (L1+L2): ${domain?.name || domainSlug}`,
-                    prompt:
+                    prompt: tr(
                       `目标 ontology_slug 为 ${domainSlug}。请按 onto-mine Skill 先运行 \`ontopulse mine baseline --ontology-slug ${domainSlug} --out baseline.json\` 获取 L1 结构基线，再深度阅读源码/文档/样本补齐状态机规则、指标、算子、Wiki 与 Playbook，以 mining_mode="agent_l1_l2" 提交单一提案。`,
+                      `Target ontology_slug is ${domainSlug}. Follow the onto-mine Skill: run \`ontopulse mine baseline --ontology-slug ${domainSlug} --out baseline.json\`, enrich state machines, rules, metrics, operators, Wikis, and Playbooks, and submit one unified proposal with mining_mode="agent_l1_l2".`,
+                    ),
                     context: { ontology_slug: domainSlug, mining_pipeline: "l1_l2" },
                   });
                   notify(
@@ -1461,6 +1526,14 @@ export function App() {
         />
       )}
 
+      <WorkflowGuideDrawer
+        open={guideOpen}
+        activeView={view}
+        namespaceSlug={activeNs}
+        onClose={() => setGuideOpen(false)}
+        onNavigate={(v) => navigate(v)}
+      />
+
       <CommandPalette
         open={cmdkOpen}
         onClose={() => setCmdkOpen(false)}
@@ -1471,9 +1544,14 @@ export function App() {
         onSelectWorkspace={switchWorkspace}
         onJumpToOntologyItem={(kind, name) => {
           setGraphFocusTarget({ kind, name });
-          navigate("live");
+          setView("live");
+          if (activeNs) syncUrl(activeNs, "live", false, { focusKind: kind, focusName: name });
         }}
-        onJumpToPlaybook={() => navigate("playbooks")}
+        onJumpToPlaybook={(docSlug) => {
+          setActiveDocSlug(docSlug);
+          setView("playbooks");
+          if (activeNs) syncUrl(activeNs, "playbooks", false, { resourceId: docSlug });
+        }}
       />
     </div>
   );

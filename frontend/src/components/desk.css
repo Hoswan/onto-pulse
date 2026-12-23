@@ -2,14 +2,15 @@
   flex: 1;
   min-height: 0;
   overflow: auto;
-  background: var(--bg-surface);
+  background: var(--bg-canvas);
   color: var(--ink-primary);
   overflow-wrap: anywhere;
 }
 .desk-inner {
   width: 100%;
-  margin: auto;
-  padding: 24px clamp(24px, 4vw, 64px) 64px;
+  max-width: 1120px;
+  margin: 0 auto;
+  padding: 24px clamp(20px, 3.5vw, 40px) 64px;
 }
 .desk h1 {
   font-size: 24px;

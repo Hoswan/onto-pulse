@@ -126,6 +126,56 @@ async def list_governed_metrics(
     ]
 
 
+class GovernedMetricPatch(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=128)
+    synonyms: list[str] | None = None
+    description: str | None = None
+    sql_expression: str | None = Field(default=None, min_length=1)
+    unit: str | None = None
+
+
+@router.patch("/metrics/{metric_id}")
+async def update_governed_metric(
+    slug: str,
+    metric_id: uuid.UUID,
+    body: GovernedMetricPatch,
+    session: AsyncSession = Depends(get_db_session),
+) -> dict[str, Any]:
+    """Update a governed metric's display metadata, synonyms, unit, or read-only SQL."""
+    ns = await get_namespace_or_404(session, slug)
+    m = await session.get(GovernedMetric, metric_id)
+    if m is None or m.namespace_id != ns.id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Metric not found")
+    if body.sql_expression is not None:
+        cleaned_sql = body.sql_expression.strip()
+        if not cleaned_sql.lower().startswith(("select", "with")):
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="Metric SQL must be a read-only SELECT / WITH query",
+            )
+        m.sql_expression = cleaned_sql
+    if body.name is not None:
+        m.name = body.name.strip()
+    if body.synonyms is not None:
+        m.synonyms = [s.strip() for s in body.synonyms if s.strip()]
+    if body.description is not None:
+        m.description = body.description.strip()
+    if body.unit is not None:
+        m.unit = body.unit.strip()
+    await session.flush()
+    return {
+        "id": str(m.id),
+        "name": m.name,
+        "ontology_id": str(m.ontology_id),
+        "parameters": m.parameters,
+        "synonyms": m.synonyms,
+        "description": m.description,
+        "sql_expression": m.sql_expression,
+        "unit": m.unit,
+        "status": m.status,
+    }
+
+
 @router.delete("/metrics/{metric_id}")
 async def delete_governed_metric(
     slug: str,
@@ -1576,11 +1626,12 @@ async def update_alert_status(
         row.acknowledged_by = None
         row.acknowledged_at = None
     await session.flush()
+    ack_at = row.acknowledged_at
     return {
         "id": str(row.id),
         "status": row.status,
         "acknowledged_by": row.acknowledged_by,
-        "acknowledged_at": row.acknowledged_at.isoformat() if row.acknowledged_at else None,
+        "acknowledged_at": ack_at.isoformat() if ack_at is not None else None,
     }
 
 

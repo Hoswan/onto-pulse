@@ -17,25 +17,40 @@ test("ReviewWorkbench covers playbook, wiki, operator and has safe fallback", ()
   assert.ok(!code.includes("KIND_META[it.entity_kind]"), "Direct unguarded KIND_META queue lookup must not exist");
 });
 
-test("PlaybooksView renders MarkdownText instead of raw pre block", () => {
+test("PlaybooksView renders MarkdownText and supports deep-link initialSlug + delete", () => {
   const code = fs.readFileSync(path.join(srcDir, "components/PlaybooksView.tsx"), "utf8");
   assert.ok(code.includes("<MarkdownText content={detail.content_markdown}"), "PlaybooksView must render MarkdownText");
   assert.ok(code.includes("deleteKnowledgeDoc"), "PlaybooksView must support document deletion");
+  assert.ok(code.includes("initialSlug"), "PlaybooksView must support initialSlug deep links");
 });
 
-test("URL routing helper parses /w/:slug/:view and normalizes legacy serving route", () => {
+test("URL routing helper supports resourceId and focus query deep links", () => {
   const code = fs.readFileSync(path.join(srcDir, "utils/routing.ts"), "utf8");
   assert.ok(code.includes("export function parseRoute"), "parseRoute must exist");
   assert.ok(code.includes("export function buildRoute"), "buildRoute must exist");
+  assert.ok(code.includes("resourceId"), "routing must parse & build resourceId deep links");
+  assert.ok(code.includes("focusKind"), "routing must parse & build ?object=/?metric= deep links");
   assert.ok(code.includes('if (trimmed === "serving") return "access"'), "Legacy serving route must normalize to access");
 });
 
-test("App wraps ErrorBoundary in main.tsx and uses ToastHost + 6-workspace IA", () => {
+test("Dead Operations.tsx removed and GovernanceCenter decomposed into focused modules", () => {
+  assert.equal(fs.existsSync(path.join(srcDir, "components/Operations.tsx")), false, "Dead Operations.tsx must be deleted");
+  const govCode = fs.readFileSync(path.join(srcDir, "components/GovernanceCenter.tsx"), "utf8");
+  assert.ok(govCode.split("\n").length < 600, "GovernanceCenter should stay compact (< 600 lines)");
+  assert.ok(fs.existsSync(path.join(srcDir, "components/governance/OntologiesSection.tsx")), "OntologiesSection must exist");
+  assert.ok(fs.existsSync(path.join(srcDir, "components/governance/MetricsSection.tsx")), "MetricsSection must exist");
+  assert.ok(fs.existsSync(path.join(srcDir, "components/governance/RuntimesSettingsSection.tsx")), "RuntimesSettingsSection must exist");
+  assert.ok(fs.existsSync(path.join(srcDir, "components/WorkflowGuideDrawer.tsx")), "WorkflowGuideDrawer must exist");
+  assert.ok(fs.existsSync(path.join(srcDir, "components/Disclosure.tsx")), "Disclosure component must exist");
+});
+
+test("App mounts ErrorBoundary, ToastHost, WorkflowGuideDrawer, and 6-workspace IA", () => {
   const mainCode = fs.readFileSync(path.join(srcDir, "main.tsx"), "utf8");
   assert.ok(mainCode.includes("<ErrorBoundary>"), "main.tsx must wrap App in ErrorBoundary");
 
   const appCode = fs.readFileSync(path.join(srcDir, "App.tsx"), "utf8");
   assert.ok(appCode.includes("<ToastHost"), "App must mount ToastHost");
+  assert.ok(appCode.includes("<WorkflowGuideDrawer"), "App must mount WorkflowGuideDrawer");
   assert.ok(appCode.includes("SourceEditModal"), "App must support editing data sources");
   assert.ok(appCode.includes("WorkspaceManageModal"), "App must support workspace manage modal");
   assert.ok(appCode.includes("AlertsCenter"), "App must mount AlertsCenter");

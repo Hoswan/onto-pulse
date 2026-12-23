@@ -45,8 +45,12 @@
   margin: 14px 0;
 }
 .ticket {
-  padding: 20px 0;
-  border-top: 1px solid var(--border-strong);
+  padding: 16px 20px;
+  margin-bottom: 10px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
 }
 .ticket h3,
 .action-page h1,
