@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { CheckCircle2, ChevronDown, Cpu, Database, Play, XCircle } from "lucide-react";
+import { Activity, CheckCircle2, ChevronDown, Cpu, Database, Play, XCircle } from "lucide-react";
 import { api } from "../api";
 import { useI18n } from "../i18n";
 import type {
@@ -13,6 +13,7 @@ import type {
 } from "../types";
 import { Disclosure } from "./Disclosure";
 import { EvalDatasetsView } from "./EvalDatasetsView";
+import { SlideOverDrawer } from "./SlideOverDrawer";
 import { MetricsSection } from "./governance/MetricsSection";
 import { OntologiesSection } from "./governance/OntologiesSection";
 import { RuntimesSettingsSection } from "./governance/RuntimesSettingsSection";
@@ -64,6 +65,7 @@ function renderInlineText(text: string) {
 
 interface Props {
   section: GovernanceSection;
+  embedded?: boolean;
   admin: boolean;
   builder: boolean;
   pendingCount: number;
@@ -81,12 +83,11 @@ interface Props {
 
 export function GovernanceCenter({
   section,
+  embedded = false,
   admin,
   builder,
   onMining,
   onDesk,
-  onOpenDatasets,
-  onOpenEvalResults,
   onOpenReview,
   pendingCount,
   namespaceSlug,
@@ -101,6 +102,8 @@ export function GovernanceCenter({
     map[key] ? tr(map[key][0], map[key][1]) : key;
 
   const [busy, setBusy] = useState(false);
+  const [evalMode, setEvalMode] = useState<"results" | "datasets">(section === "scenarios" ? "datasets" : "results");
+  const [healthDrawerOpen, setHealthDrawerOpen] = useState(false);
   const [metrics, setMetrics] = useState<Array<Record<string, unknown>>>([]);
   const [experiences, setExperiences] = useState<ExecutionRecipe[]>([]);
   const [views, setViews] = useState<OntologyViewInfo[]>([]);
@@ -122,6 +125,11 @@ export function GovernanceCenter({
     configured: false,
   });
 
+  useEffect(() => {
+    if (section === "scenarios") setEvalMode("datasets");
+    if (section === "eval") setEvalMode("results");
+  }, [section]);
+
   const published = ontologies.some((o) => o.kind !== "builtin" && o.status === "published");
   const latest = evalRuns.find((r) => !r.is_preview) || evalRuns[0] || null;
   const evaluation = section === "eval" || section === "scenarios";
@@ -139,7 +147,7 @@ export function GovernanceCenter({
       section === "settings" ? api.listAgentTasks(namespaceSlug).catch(() => []) : Promise.resolve([]),
       evaluation ? api.listEvalScenarios(namespaceSlug).catch(() => []) : Promise.resolve([]),
       section === "settings" && admin ? api.getLlmSettings().catch(() => null) : Promise.resolve(null),
-      section === "eval" ? api.getOperationalAnalytics(namespaceSlug).catch(() => null) : Promise.resolve(null),
+      evaluation ? api.getOperationalAnalytics(namespaceSlug).catch(() => null) : Promise.resolve(null),
     ]);
 
     if (section === "metrics") {
@@ -172,8 +180,6 @@ export function GovernanceCenter({
     }
     if (evaluation) {
       setEvalScenarios(scenList);
-    }
-    if (section === "eval") {
       setOpsAnalytics(opsRes);
     }
   }, [namespaceSlug, section, evaluation, admin]);
@@ -203,9 +209,8 @@ export function GovernanceCenter({
     }
   }, [evalRuns, selectedRunId, latest]);
 
-  return (
-    <div className="page-scroll">
-      <div className="page-container">
+  const inner = (
+    <>
         {section === "ontologies" && (
           <OntologiesSection
             namespaceSlug={namespaceSlug}
@@ -230,17 +235,7 @@ export function GovernanceCenter({
           />
         )}
 
-        {section === "scenarios" && (
-          <EvalDatasetsView
-            namespaceSlug={namespaceSlug}
-            admin={admin}
-            onRefresh={onRefresh}
-            onBanner={onBanner}
-            onOpenResults={onOpenEvalResults}
-          />
-        )}
-
-        {section === "eval" && (() => {
+        {evaluation && (() => {
           const selectedRun = evalRuns.find((r) => r.id === selectedRunId) || latest;
           const runtime = admin && runtimes.find((r) => r.status === "online");
           const suiteNames = Array.from(new Set(evalScenarios.map((s) => s.suite || "default"))).sort();
@@ -248,7 +243,7 @@ export function GovernanceCenter({
             <>
               <div className="page-header">
                 <div>
-                  <h1 className="page-title">{tr("本体评测与运行概览", "Ontology Evaluation & Health")}</h1>
+                  <h1 className="page-title">{tr("本体评测", "Ontology Evaluation")}</h1>
                   <p className="page-subtitle">
                     {published
                       ? evalScenarios.length
@@ -257,8 +252,8 @@ export function GovernanceCenter({
                             `${evalScenarios.length} cases across ${suiteNames.length} dataset(s) ready for regression validation.`,
                           )
                         : tr(
-                            "首次评测会根据已发布的对象和指标自动生成基准用例，也可前往「评测集」批量导入。",
-                            "First run auto-generates baseline cases from published ontology, or import datasets under Eval Datasets.",
+                            "首次评测会根据已发布对象和指标自动生成基准用例，也可切换「用例库」批量导入。",
+                            "First run auto-generates baseline cases from published ontology, or switch to Datasets to import.",
                           )
                       : tr(
                           "发布首个本体后，就能在这里验证业务问题能否得到预期答案。",
@@ -267,12 +262,32 @@ export function GovernanceCenter({
                   </p>
                 </div>
                 <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", flexShrink: 0 }}>
-                  {onOpenDatasets && (
-                    <button type="button" className="btn" onClick={onOpenDatasets}>
-                      {tr(`管理评测集（${evalScenarios.length}）`, `Manage Datasets (${evalScenarios.length})`)}
+                  <div className="segmented-control" role="tablist" aria-label={tr("评测视图", "Eval view")}>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={evalMode === "results"}
+                      className={`seg-btn ${evalMode === "results" ? "active" : ""}`}
+                      onClick={() => setEvalMode("results")}
+                    >
+                      {tr("评测结果", "Results")}
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={evalMode === "datasets"}
+                      className={`seg-btn ${evalMode === "datasets" ? "active" : ""}`}
+                      onClick={() => setEvalMode("datasets")}
+                    >
+                      {tr(`用例库 (${evalScenarios.length})`, `Datasets (${evalScenarios.length})`)}
+                    </button>
+                  </div>
+                  {opsAnalytics && (
+                    <button type="button" className="btn btn-sm" onClick={() => setHealthDrawerOpen(true)}>
+                      <Activity size={13} /> {tr("运行健康度", "Health")}
                     </button>
                   )}
-                  {published && suiteNames.length > 1 && (
+                  {evalMode === "results" && published && suiteNames.length > 1 && (
                     <select
                       className="input"
                       style={{ width: "auto", height: 32, fontSize: 12.5 }}
@@ -287,7 +302,7 @@ export function GovernanceCenter({
                       ))}
                     </select>
                   )}
-                  {published && (
+                  {evalMode === "results" && published && (
                     <button
                       type="button"
                       className="btn btn-primary"
@@ -307,8 +322,8 @@ export function GovernanceCenter({
                                   `Evaluation complete${evalSuiteFilter ? ` (${evalSuiteFilter})` : ""}: ${run.passed_scenarios} / ${run.total_scenarios} passed.`,
                                 )
                               : tr(
-                                  "本次没有可执行的单轮断言用例，请前往「评测集」导入。",
-                                  "No executable scenarios found. Import datasets under Eval Datasets.",
+                                  "本次没有可执行的单轮断言用例，请切换「用例库」导入。",
+                                  "No executable scenarios found. Switch to Datasets to import.",
                                 ),
                           );
                         } catch (e) {
@@ -324,78 +339,55 @@ export function GovernanceCenter({
                 </div>
               </div>
 
-              {opsAnalytics && (
-                <div className="living-stat-grid" style={{ marginBottom: 16 }}>
-                  <div className="living-stat-card">
-                    <div className="living-stat-label">{tr("Wiki 覆盖率", "Wiki Coverage")}</div>
-                    <div className="living-stat-val tabular">
-                      {opsAnalytics.coverage.wiki_coverage_pct}%
-                      <span className="living-stat-meta">
-                        {opsAnalytics.coverage.published_wikis} Wiki · {opsAnalytics.coverage.published_playbooks} Playbook
+              {evalMode === "datasets" ? (
+                <EvalDatasetsView
+                  namespaceSlug={namespaceSlug}
+                  admin={admin}
+                  onRefresh={onRefresh}
+                  onBanner={onBanner}
+                  onOpenResults={() => setEvalMode("results")}
+                />
+              ) : (
+                <>
+                  {(!published || pendingCount > 0) && (
+                    <div className="eval-guidance">
+                      <span>
+                        {pendingCount
+                          ? tr(
+                              `还有 ${pendingCount} 份待确认变更。要验证未发布的内容，请先试算。`,
+                              `${pendingCount} pending changesets awaiting confirmation. Simulate them to validate unpublished changes.`,
+                            )
+                          : tr(
+                              "还没有已发布的本体。请先完成数据接入、挖掘和发布。",
+                              "No published ontology yet. Connect sources, mine the ontology, and publish first.",
+                            )}
                       </span>
+                      <button type="button" className="btn" onClick={onMining}>
+                        {pendingCount
+                          ? tr("核对变更并试算", "Review & Simulate")
+                          : builder
+                            ? tr("前往数据源挖掘", "Mine from Sources")
+                            : tr("查看当前进度", "View Progress")}
+                      </button>
                     </div>
-                  </div>
-                  <div className="living-stat-card">
-                    <div className="living-stat-label">{tr("消费轨迹统计", "Trace Telemetry")}</div>
-                    <div className="living-stat-val tabular">
-                      {opsAnalytics.traces.total}
-                      <span className="living-stat-meta">
-                        {opsAnalytics.traces.avg_latency_ms} ms ·{" "}
-                        {tr(
-                          `${opsAnalytics.traces.top_error_codes.reduce((s, e) => s + e.count, 0)} 异常`,
-                          `${opsAnalytics.traces.top_error_codes.reduce((s, e) => s + e.count, 0)} errors`,
-                        )}
-                      </span>
-                    </div>
-                  </div>
-                  <div className="living-stat-card">
-                    <div className="living-stat-label">{tr("受控写动作", "Action Requests")}</div>
-                    <div className="living-stat-val tabular">
-                      {opsAnalytics.actions.total_requests}
-                      <span className="living-stat-meta">
-                        {tr(
-                          `成功 ${opsAnalytics.actions.by_state.succeeded || 0} · 待核实 ${opsAnalytics.actions.by_state.uncertain || 0}`,
-                          `OK ${opsAnalytics.actions.by_state.succeeded || 0} · Pending ${opsAnalytics.actions.by_state.uncertain || 0}`,
-                        )}
-                      </span>
-                    </div>
-                  </div>
-                  <div className="living-stat-card">
-                    <div className="living-stat-label">{tr("运行时韧性", "Runtime Resilience")}</div>
-                    <div className="living-stat-val tabular">
-                      {opsAnalytics.resilience.backend.toUpperCase()}
-                      <span className="living-stat-meta">
-                        RPM {opsAnalytics.resilience.rate_limits_rpm.global}/
-                        {opsAnalytics.resilience.rate_limits_rpm.source}/
-                        {opsAnalytics.resilience.rate_limits_rpm.actor}
-                      </span>
-                    </div>
-                  </div>
-                </div>
-              )}
+                  )}
 
-              {(!published || pendingCount > 0) && (
-                <div className="eval-guidance">
-                  <span>
-                    {pendingCount
-                      ? tr(
-                          `还有 ${pendingCount} 份待确认变更。要验证未发布的内容，请先试算。`,
-                          `${pendingCount} pending changesets awaiting confirmation. Simulate them to validate unpublished changes.`,
-                        )
-                      : tr(
-                          "还没有已发布的本体。请先完成数据接入、挖掘和发布。",
-                          "No published ontology yet. Connect sources, mine the ontology, and publish first.",
+                  {published && !selectedRun && (
+                    <div className="panel" style={{ padding: "40px 24px", textAlign: "center" }}>
+                      <div style={{ fontWeight: 600, fontSize: 15, marginBottom: 6 }}>
+                        {tr("尚未运行过本体评测", "No Evaluation Runs Yet")}
+                      </div>
+                      <p style={{ margin: "0 auto 16px", maxWidth: 420, fontSize: 13, color: "var(--ink-muted)" }}>
+                        {tr(
+                          "点击右上角「开始评测」即可验证当前已发布本体对业务问题的回答准确率，或先在「用例库」中导入回归集。",
+                          'Click "Run Evaluation" to verify answer accuracy against the published ontology, or import test cases under Datasets.',
                         )}
-                  </span>
-                  <button type="button" className="btn" onClick={onMining}>
-                    {pendingCount
-                      ? tr("核对变更并试算", "Review & Simulate")
-                      : builder
-                        ? tr("前往本体挖掘", "Go to Ontology Mining")
-                        : tr("查看当前进度", "View Progress")}
-                  </button>
-                </div>
-              )}
+                      </p>
+                      <button type="button" className="btn btn-sm" onClick={() => setEvalMode("datasets")}>
+                        {tr(`查看用例库 (${evalScenarios.length})`, `View Datasets (${evalScenarios.length})`)}
+                      </button>
+                    </div>
+                  )}
 
               {selectedRun && (
                 <>
@@ -546,9 +538,69 @@ export function GovernanceCenter({
                             </div>
                           </div>
                         ))}
+                      </div>
+                    </div>
+                  </>
+                )}
+              </>
+              )}
+
+              {opsAnalytics && (
+                <SlideOverDrawer
+                  open={healthDrawerOpen}
+                  title={tr("运行健康度与治理指标", "Operational Health & Telemetry")}
+                  subtitle={tr("Wiki 覆盖、消费轨迹、受控动作与运行时限流状态", "Wiki coverage, trace telemetry, governed actions, and runtime resilience")}
+                  size="md"
+                  onClose={() => setHealthDrawerOpen(false)}
+                >
+                  <div className="living-stat-grid" style={{ gridTemplateColumns: "1fr 1fr", gap: 12 }}>
+                    <div className="living-stat-card">
+                      <div className="living-stat-label">{tr("Wiki 覆盖率", "Wiki Coverage")}</div>
+                      <div className="living-stat-val tabular">
+                        {opsAnalytics.coverage.wiki_coverage_pct}%
+                        <span className="living-stat-meta">
+                          {opsAnalytics.coverage.published_wikis} Wiki · {opsAnalytics.coverage.published_playbooks} Playbook
+                        </span>
+                      </div>
+                    </div>
+                    <div className="living-stat-card">
+                      <div className="living-stat-label">{tr("消费轨迹统计", "Trace Telemetry")}</div>
+                      <div className="living-stat-val tabular">
+                        {opsAnalytics.traces.total}
+                        <span className="living-stat-meta">
+                          {opsAnalytics.traces.avg_latency_ms} ms ·{" "}
+                          {tr(
+                            `${opsAnalytics.traces.top_error_codes.reduce((s, e) => s + e.count, 0)} 异常`,
+                            `${opsAnalytics.traces.top_error_codes.reduce((s, e) => s + e.count, 0)} errors`,
+                          )}
+                        </span>
+                      </div>
+                    </div>
+                    <div className="living-stat-card">
+                      <div className="living-stat-label">{tr("受控写动作", "Action Requests")}</div>
+                      <div className="living-stat-val tabular">
+                        {opsAnalytics.actions.total_requests}
+                        <span className="living-stat-meta">
+                          {tr(
+                            `成功 ${opsAnalytics.actions.by_state.succeeded || 0} · 待核实 ${opsAnalytics.actions.by_state.uncertain || 0}`,
+                            `OK ${opsAnalytics.actions.by_state.succeeded || 0} · Pending ${opsAnalytics.actions.by_state.uncertain || 0}`,
+                          )}
+                        </span>
+                      </div>
+                    </div>
+                    <div className="living-stat-card">
+                      <div className="living-stat-label">{tr("运行时韧性", "Runtime Resilience")}</div>
+                      <div className="living-stat-val tabular">
+                        {opsAnalytics.resilience.backend.toUpperCase()}
+                        <span className="living-stat-meta">
+                          RPM {opsAnalytics.resilience.rate_limits_rpm.global}/
+                          {opsAnalytics.resilience.rate_limits_rpm.source}/
+                          {opsAnalytics.resilience.rate_limits_rpm.actor}
+                        </span>
+                      </div>
                     </div>
                   </div>
-                </>
+                </SlideOverDrawer>
               )}
             </>
           );
@@ -566,7 +618,14 @@ export function GovernanceCenter({
             onBanner={onBanner}
           />
         )}
-      </div>
+    </>
+  );
+
+  return embedded ? (
+    inner
+  ) : (
+    <div className="page-scroll">
+      <div className="page-container">{inner}</div>
     </div>
   );
 }

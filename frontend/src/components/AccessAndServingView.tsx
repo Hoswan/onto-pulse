@@ -16,15 +16,17 @@ import { api } from "../api";
 import { useI18n } from "../i18n";
 import type { LivingClassNode, OidcGroupMappingRule } from "../types";
 import { approve } from "./dialog";
+import { SlideOverDrawer } from "./SlideOverDrawer";
 
 interface Props {
   namespaceSlug: string;
+  embedded?: boolean;
   onNotify: (msg: string, tone?: "info" | "success" | "error") => void;
 }
 
 type SnippetTab = "cli" | "claude" | "cursor" | "mcp" | "rest";
 
-export function AccessAndServingView({ namespaceSlug, onNotify }: Props) {
+export function AccessAndServingView({ namespaceSlug, embedded = false, onNotify }: Props) {
   const { tr } = useI18n();
   const [grants, setGrants] = useState<Array<Record<string, unknown>>>([]);
   const [classes, setClasses] = useState<LivingClassNode[]>([]);
@@ -34,6 +36,7 @@ export function AccessAndServingView({ namespaceSlug, onNotify }: Props) {
 
   // Create credential drawer
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [clientDrawerOpen, setClientDrawerOpen] = useState(false);
   const [grantName, setGrantName] = useState("");
   const [grantRole, setGrantRole] = useState("consumer");
   const [selectedTables, setSelectedTables] = useState<string[]>([]);
@@ -262,24 +265,26 @@ ontopulse schema discover`,
     }
   };
 
-  return (
-    <div className="page-scroll">
-      <div className="page-container">
-        <div className="page-head">
+  const content = (
+    <>
+        <div className="page-header">
           <div>
-            <h1 className="page-title">{tr("访问凭证与 Agent 接入", "Access Credentials & Agent Serving")}</h1>
-            <p className="page-sub">
+            <h1 className="page-title">{tr("访问凭证与接入", "Access Credentials & Serving")}</h1>
+            <p className="page-subtitle">
               {tr(
-                "统一管理当前空间的 API / MCP / CLI 访问密钥、表与行级权限、自动 PII 脱敏，以及一键复制多端接入配置。",
-                "Unified API / MCP / CLI credentials, table & row-level scopes, automatic PII redaction, and ready-to-paste client configs.",
+                "管理空间 API / MCP / CLI 访问密钥、表与行级权限和自动 PII 脱敏。",
+                "Manage workspace API / MCP / CLI credentials, table & row scopes, and automatic PII redaction.",
               )}
             </p>
           </div>
-          <div style={{ display: "flex", gap: 8 }}>
-            <button type="button" className="btn" onClick={() => setOidcOpen((v) => !v)}>
-              <Users size={14} /> {tr("OIDC 组织映射", "OIDC Group Mappings")}
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap", flexShrink: 0 }}>
+            <button type="button" className="btn btn-sm" onClick={() => setClientDrawerOpen(true)}>
+              <Terminal size={13} /> {tr("客户端接入", "Client Setup")}
             </button>
-            <button type="button" className="btn btn-primary" onClick={() => setDrawerOpen(true)}>
+            <button type="button" className="btn btn-sm" onClick={() => setOidcOpen(true)}>
+              <Users size={13} /> {tr("OIDC 映射", "OIDC Mappings")}
+            </button>
+            <button type="button" className="btn btn-primary btn-sm" onClick={() => setDrawerOpen(true)}>
               <Plus size={14} /> {tr("签发新凭证", "Issue Credential")}
             </button>
           </div>
@@ -410,57 +415,58 @@ ontopulse schema discover`,
           )}
         </div>
 
-        {/* Section 2: 5-Client Integration Snippets + Live MCP Verification */}
-        <div className="panel" style={{ padding: 16, marginBottom: 18 }}>
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 10, marginBottom: 12 }}>
-            <div style={{ display: "flex", alignItems: "center", gap: 8, fontWeight: 600, fontSize: 13.5 }}>
-              <Terminal size={15} color="var(--ink-muted)" />
-              {tr("一键接入配置（CLI / Claude / Cursor / MCP / REST）", "Quick Client Integration")}
+        {/* Drawer: 5-Client Integration Snippets + Live MCP Verification */}
+        <SlideOverDrawer
+          open={clientDrawerOpen}
+          title={tr("客户端接入指南", "Client Integration Setup")}
+          subtitle={tr("复制 CLI / Claude Code / Cursor / MCP / REST 接入配置，并可在线测试 MCP 工具", "Copy ready-to-use configs for CLI, Claude Code, Cursor, MCP, or REST and test live MCP tools")}
+          size="lg"
+          onClose={() => setClientDrawerOpen(false)}
+          headerActions={
+            <button type="button" className="btn btn-sm" disabled={testingMcp} onClick={() => void handleTestMcp()}>
+              {testingMcp ? <Loader2 size={12} className="spin" /> : <Play size={12} />}
+              {tr("测试 MCP", "Test MCP")}
+            </button>
+          }
+        >
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, flexWrap: "wrap", marginBottom: 12 }}>
+            <div className="segmented-control">
+              {(
+                [
+                  ["cli", "CLI + Skill"],
+                  ["claude", "Claude Code"],
+                  ["cursor", "Cursor / IDE"],
+                  ["mcp", "MCP"],
+                  ["rest", "REST"],
+                ] as const
+              ).map(([k, label]) => (
+                <button
+                  key={k}
+                  type="button"
+                  className={`seg-btn ${snippetTab === k ? "active" : ""}`}
+                  onClick={() => setSnippetTab(k)}
+                >
+                  {label}
+                </button>
+              ))}
             </div>
-            <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
-              <button type="button" className="btn btn-sm" disabled={testingMcp} onClick={() => void handleTestMcp()}>
-                {testingMcp ? <Loader2 size={12} className="spin" /> : <Play size={12} />}
-                {tr("在线测试 MCP 工具", "Test MCP Tools")}
-              </button>
-              <button
-                type="button"
-                className="btn btn-sm btn-primary"
-                onClick={() => copyText(`snip-${snippetTab}`, snippets[snippetTab])}
-              >
-                {copiedId === `snip-${snippetTab}` ? <Check size={12} /> : <Copy size={12} />}
-                {tr("复制代码", "Copy")}
-              </button>
-            </div>
+            <button
+              type="button"
+              className="btn btn-sm btn-primary"
+              onClick={() => copyText(`snip-${snippetTab}`, snippets[snippetTab])}
+            >
+              {copiedId === `snip-${snippetTab}` ? <Check size={12} /> : <Copy size={12} />}
+              {tr("复制代码", "Copy")}
+            </button>
           </div>
 
-          <div className="segmented-control" style={{ marginBottom: 10 }}>
-            {(
-              [
-                ["cli", "CLI + Skill"],
-                ["claude", "Claude Code"],
-                ["cursor", "Cursor / IDE"],
-                ["mcp", "MCP JSON-RPC"],
-                ["rest", "REST API"],
-              ] as const
-            ).map(([k, label]) => (
-              <button
-                key={k}
-                type="button"
-                className={`seg-btn ${snippetTab === k ? "active" : ""}`}
-                onClick={() => setSnippetTab(k)}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-
-          <pre className="code-block" style={{ fontSize: 12, whiteSpace: "pre-wrap", margin: 0 }}>
+          <pre className="code-block" style={{ fontSize: 12, whiteSpace: "pre-wrap", overflowWrap: "anywhere", margin: 0 }}>
             {snippets[snippetTab]}
           </pre>
 
           {mcpTools.length > 0 && (
-            <div style={{ marginTop: 12, paddingTop: 12, borderTop: "1px solid var(--border-subtle)" }}>
-              <div style={{ fontSize: 12, fontWeight: 600, color: "var(--ink-muted)", marginBottom: 6 }}>
+            <div style={{ marginTop: 16, paddingTop: 14, borderTop: "1px solid var(--border-subtle)" }}>
+              <div style={{ fontSize: 12, fontWeight: 600, color: "var(--ink-muted)", marginBottom: 8 }}>
                 {tr(`MCP 实时暴露工具（${mcpTools.length}）`, `Live Exposed MCP Tools (${mcpTools.length})`)}
               </div>
               <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
@@ -472,100 +478,91 @@ ontopulse schema discover`,
               </div>
             </div>
           )}
-        </div>
+        </SlideOverDrawer>
 
-        {/* Section 3: Collapsible Dynamic OIDC Group Mappings (DB-backed) */}
-        {oidcOpen && (
-          <div className="panel" style={{ padding: 16 }}>
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10 }}>
-              <div>
-                <div style={{ fontWeight: 600, fontSize: 13.5 }}>
-                  {tr("企业 OIDC 组织 / 组映射（数据库持久化）", "Enterprise OIDC Group Mappings (Persisted)")}
-                </div>
-                <div style={{ fontSize: 12, color: "var(--ink-muted)" }}>
-                  {tr(
-                    "无需重启服务，动态将 IdP 的 groups/roles claim 映射到工作空间与角色（覆盖 .env 静态映射的回退项）。",
-                    "Dynamically map IdP groups/roles claims to workspaces and roles without restarting services.",
-                  )}
-                </div>
-              </div>
-              <button
-                type="button"
-                className="btn btn-sm"
-                onClick={() =>
-                  setOidcMappings((prev) => [
-                    ...prev,
-                    { group: "", workspace_slug: namespaceSlug, role: "consumer" },
-                  ])
-                }
-              >
-                <Plus size={12} /> {tr("添加映射", "Add Rule")}
-              </button>
+        {/* Drawer: Dynamic OIDC Group Mappings (DB-backed) */}
+        <SlideOverDrawer
+          open={oidcOpen}
+          title={tr("OIDC 组织 / 组映射", "OIDC Group Mappings")}
+          subtitle={tr("无需重启服务，将企业 IdP 的 groups/roles 映射到工作空间与角色", "Dynamically map IdP groups/roles claims to workspaces and roles")}
+          size="lg"
+          onClose={() => setOidcOpen(false)}
+          headerActions={
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={() =>
+                setOidcMappings((prev) => [
+                  ...prev,
+                  { group: "", workspace_slug: namespaceSlug, role: "consumer" },
+                ])
+              }
+            >
+              <Plus size={12} /> {tr("添加映射", "Add Rule")}
+            </button>
+          }
+        >
+          {oidcMappings.length === 0 ? (
+            <div style={{ fontSize: 13, color: "var(--ink-muted)", padding: "16px 0" }}>
+              {tr("暂无动态映射规则，点击右上角「添加映射」。", "No dynamic mappings configured yet.")}
             </div>
-
-            {oidcMappings.length === 0 ? (
-              <div style={{ fontSize: 12.5, color: "var(--ink-muted)", padding: "8px 0" }}>
-                {tr("暂无动态映射规则，点击右上角添加。", "No dynamic mappings configured yet.")}
-              </div>
-            ) : (
-              <div style={{ display: "grid", gap: 8, marginBottom: 12 }}>
-                {oidcMappings.map((m, idx) => (
-                  <div key={idx} style={{ display: "grid", gridTemplateColumns: "1fr 1fr 150px 36px", gap: 8 }}>
-                    <input
-                      className="input mono"
-                      placeholder="idp-group-name"
-                      value={m.group}
-                      onChange={(e) => {
-                        const next = [...oidcMappings];
-                        next[idx] = { ...m, group: e.target.value };
-                        setOidcMappings(next);
-                      }}
-                    />
-                    <input
-                      className="input mono"
-                      placeholder={namespaceSlug}
-                      value={m.workspace_slug}
-                      onChange={(e) => {
-                        const next = [...oidcMappings];
-                        next[idx] = { ...m, workspace_slug: e.target.value };
-                        setOidcMappings(next);
-                      }}
-                    />
-                    <select
-                      className="input"
-                      value={m.role}
-                      onChange={(e) => {
-                        const next = [...oidcMappings];
-                        next[idx] = { ...m, role: e.target.value as OidcGroupMappingRule["role"] };
-                        setOidcMappings(next);
-                      }}
-                    >
-                      <option value="consumer">consumer</option>
-                      <option value="steward">steward</option>
-                      <option value="data_engineer">data_engineer</option>
-                      <option value="admin">admin</option>
-                    </select>
-                    <button
-                      type="button"
-                      className="btn btn-icon btn-ghost"
-                      onClick={() => setOidcMappings((prev) => prev.filter((_, i) => i !== idx))}
-                    >
-                      <Trash2 size={14} color="var(--sem-negative)" />
-                    </button>
-                  </div>
-                ))}
-              </div>
-            )}
-
-            <div style={{ display: "flex", justifyContent: "flex-end" }}>
-              <button type="button" className="btn btn-primary btn-sm" disabled={savingOidc} onClick={() => void handleSaveOidc()}>
-                {savingOidc ? <Loader2 size={12} className="spin" /> : <Check size={12} />}
-                {tr("保存映射规则", "Save Mappings")}
-              </button>
+          ) : (
+            <div style={{ display: "grid", gap: 8, marginBottom: 16 }}>
+              {oidcMappings.map((m, idx) => (
+                <div key={idx} style={{ display: "grid", gridTemplateColumns: "1fr 1fr 140px 36px", gap: 8 }}>
+                  <input
+                    className="input mono"
+                    placeholder="idp-group-name"
+                    value={m.group}
+                    onChange={(e) => {
+                      const next = [...oidcMappings];
+                      next[idx] = { ...m, group: e.target.value };
+                      setOidcMappings(next);
+                    }}
+                  />
+                  <input
+                    className="input mono"
+                    placeholder={namespaceSlug}
+                    value={m.workspace_slug}
+                    onChange={(e) => {
+                      const next = [...oidcMappings];
+                      next[idx] = { ...m, workspace_slug: e.target.value };
+                      setOidcMappings(next);
+                    }}
+                  />
+                  <select
+                    className="input"
+                    value={m.role}
+                    onChange={(e) => {
+                      const next = [...oidcMappings];
+                      next[idx] = { ...m, role: e.target.value as OidcGroupMappingRule["role"] };
+                      setOidcMappings(next);
+                    }}
+                  >
+                    <option value="consumer">consumer</option>
+                    <option value="steward">steward</option>
+                    <option value="data_engineer">data_engineer</option>
+                    <option value="admin">admin</option>
+                  </select>
+                  <button
+                    type="button"
+                    className="btn btn-icon btn-ghost"
+                    onClick={() => setOidcMappings((prev) => prev.filter((_, i) => i !== idx))}
+                  >
+                    <Trash2 size={14} color="var(--sem-negative)" />
+                  </button>
+                </div>
+              ))}
             </div>
+          )}
+
+          <div style={{ display: "flex", justifyContent: "flex-end" }}>
+            <button type="button" className="btn btn-primary btn-sm" disabled={savingOidc} onClick={() => void handleSaveOidc()}>
+              {savingOidc ? <Loader2 size={12} className="spin" /> : <Check size={12} />}
+              {tr("保存映射规则", "Save Mappings")}
+            </button>
           </div>
-        )}
-      </div>
+        </SlideOverDrawer>
 
       {/* Right Slide-Over Drawer: Issue New Credential */}
       {drawerOpen && (
@@ -689,6 +686,14 @@ ontopulse schema discover`,
           </div>
         </div>
       )}
+    </>
+  );
+
+  return embedded ? (
+    content
+  ) : (
+    <div className="page-scroll">
+      <div className="page-container">{content}</div>
     </div>
   );
 }

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import {
   Background,
   Controls,
@@ -15,21 +15,17 @@ import "@xyflow/react/dist/style.css";
 import {
   Activity,
   Boxes,
-  Clock,
   Compass,
   Database,
   GitPullRequest,
-  Grid2x2,
+  Layers,
   Lock,
-  Network,
   RefreshCw,
   ShieldAlert,
-  Table2,
 } from "lucide-react";
 import { api } from "../api";
 import { useI18n } from "../i18n";
 import type {
-  EvolutionEvent,
   KnowledgeDocDetail,
   LivingClassNode,
   LivingEdge,
@@ -96,17 +92,6 @@ function formatMetricValue(val: unknown, locale = "zh-CN"): string {
       : n.toLocaleString(locale, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   }
   return String(val);
-}
-
-function formatShortTime(iso: string | null | undefined, lang: "zh" | "en" = "zh"): string {
-  if (!iso) return lang === "en" ? "Not synced" : "未同步";
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return iso;
-  return d.toLocaleTimeString(lang === "en" ? "en-US" : "zh-CN", {
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-  });
 }
 
 interface LivingClassFlowData extends Record<string, unknown> {
@@ -323,6 +308,8 @@ interface Props {
   onJumpToSources: () => void;
   onJumpToMining: () => void;
   onJumpToPlayground: (prefillQuestion?: string) => void;
+  onOpenVersions?: () => void;
+  topBarPrefix?: ReactNode;
   onBanner: (msg: string) => void;
 }
 
@@ -334,6 +321,8 @@ export function LivingGraphView({
   onJumpToSources,
   onJumpToMining,
   onJumpToPlayground,
+  onOpenVersions,
+  topBarPrefix,
   onBanner,
 }: Props) {
   const { tr, lang } = useI18n();
@@ -369,6 +358,12 @@ export function LivingGraphView({
 
   const handleSelectEdge = useCallback((edgeId: string) => {
     setSelectedEdgeId(edgeId);
+  }, []);
+
+  const handleCloseInspector = useCallback(() => {
+    setSelectedNodeId(null);
+    setSelectedEdgeId(null);
+    setInspectorExpanded(false);
   }, []);
 
   const pickDefaultOntologySlug = useCallback((data: LivingGraphResponse | null): string => {
@@ -432,6 +427,8 @@ export function LivingGraphView({
         });
 
         const hubId = pickHubNodeId(data);
+        // Keep inspector closed by default so the canvas starts completely clean;
+        // preserve selection only if the user already opened a valid node.
         setSelectedNodeId((prev) => {
           if (
             prev &&
@@ -439,7 +436,7 @@ export function LivingGraphView({
           ) {
             return prev;
           }
-          return hubId || data.metrics[0]?.id || data.classes[0]?.id || null;
+          return null;
         });
         setFocusCenterId((prev) => {
           if (
@@ -951,93 +948,59 @@ export function LivingGraphView({
     scopedMetrics.find((m) => m.id === effectiveCenterId)?.name ||
     "";
 
+  const inspectorOpen = Boolean(selectedClass || selectedMetric || selectedEdge);
+
   return (
     <div className="living-workspace">
-      {/* Compact Architectural Toolbar + Inline Telemetry Strip */}
+      {/* Clean Single-Row Architectural Toolbar */}
       <div className="explorer-toolbar">
         <div className="explorer-toolbar-left">
-          {/* Primary 3-View Switcher */}
-          <div className="segmented-control" role="tablist" aria-label={tr("本体承载视图", "Ontology view mode")}>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={explorerMode === "focus_graph"}
-              className={`seg-btn ${explorerMode === "focus_graph" ? "active" : ""}`}
-              onClick={() => setExplorerMode("focus_graph")}
-            >
-              <Network size={13} strokeWidth={1.6} style={{ marginRight: 5, verticalAlign: "-2px" }} />
-              {tr("焦点子图", "Focus Graph")}
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={explorerMode === "catalog_table"}
-              className={`seg-btn ${explorerMode === "catalog_table" ? "active" : ""}`}
-              onClick={() => setExplorerMode("catalog_table")}
-            >
-              <Table2 size={13} strokeWidth={1.6} style={{ marginRight: 5, verticalAlign: "-2px" }} />
-              {tr("对象目录", "Catalog")}
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={explorerMode === "domain_matrix"}
-              className={`seg-btn ${explorerMode === "domain_matrix" ? "active" : ""}`}
-              onClick={() => setExplorerMode("domain_matrix")}
-            >
-              <Grid2x2 size={13} strokeWidth={1.6} style={{ marginRight: 5, verticalAlign: "-2px" }} />
-              {tr("域与矩阵", "Matrix")}
-            </button>
-          </div>
+          {topBarPrefix}
 
-          {/* Hop selector when in Focus Graph */}
+          <select
+            className="ns-select"
+            style={{ width: "auto", minWidth: 112, height: 30, fontSize: 12.5 }}
+            value={explorerMode}
+            onChange={(e) => setExplorerMode(e.target.value as ExplorerMode)}
+            aria-label={tr("展示形式", "View mode")}
+          >
+            <option value="focus_graph">{tr("图谱视图", "Graph View")}</option>
+            <option value="catalog_table">{tr("对象目录", "Object Catalog")}</option>
+            <option value="domain_matrix">{tr("域与矩阵", "Domain Matrix")}</option>
+          </select>
+
           {explorerMode === "focus_graph" && (
-            <div className="segmented-control" role="group" aria-label={tr("子图跳数", "Graph depth")}>
-              {(
-                [
-                  [1, tr("1 跳", "1-Hop")],
-                  [2, tr("2 跳", "2-Hop")],
-                  [0, tr("全图", "Full")],
-                ] as const
-              ).map(([depth, label]) => (
-                <button
-                  key={depth}
-                  type="button"
-                  className={`seg-btn ${hopDepth === depth ? "active" : ""}`}
-                  onClick={() => setHopDepth(depth)}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
+            <select
+              className="ns-select"
+              style={{ width: "auto", minWidth: 90, height: 30, fontSize: 12.5 }}
+              value={String(hopDepth)}
+              onChange={(e) => setHopDepth(Number(e.target.value) as HopDepth)}
+              aria-label={tr("子图跳数", "Graph depth")}
+            >
+              <option value="0">{tr("全图", "Full Graph")}</option>
+              <option value="1">{tr("1 跳焦点", "1-Hop Focus")}</option>
+              <option value="2">{tr("2 跳焦点", "2-Hop Focus")}</option>
+            </select>
           )}
 
-          {/* Filter pills */}
-          {explorerMode === "focus_graph" && (
-            <div className="segmented-control" role="group" aria-label={tr("节点过滤", "Node filter")}>
-              {(
-                [
-                  ["all", tr("全部", "All")],
-                  ["classes", tr("对象", "Objects")],
-                  ["drifted", tr("漂移", "Drifted")],
-                ] as const
-              ).map(([k, label]) => (
-                <button
-                  key={k}
-                  type="button"
-                  className={`seg-btn ${filter === k ? "active" : ""}`}
-                  onClick={() => setFilter(k)}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
+          {explorerMode === "focus_graph" && (stats.drifted_nodes > 0 || filter !== "all") && (
+            <select
+              className="ns-select"
+              style={{ width: "auto", minWidth: 92, height: 30, fontSize: 12.5 }}
+              value={filter}
+              onChange={(e) => setFilter(e.target.value as GraphFilter)}
+              aria-label={tr("节点过滤", "Node filter")}
+            >
+              <option value="all">{tr("全部节点", "All Nodes")}</option>
+              <option value="classes">{tr("仅对象", "Objects Only")}</option>
+              <option value="drifted">{tr("仅漂移", "Drifted Only")}</option>
+            </select>
           )}
 
           {graph.ontologies.length > 1 && (
             <select
               className="ns-select"
-              style={{ width: "auto", minWidth: 150, height: 30, fontSize: 12.5 }}
+              style={{ width: "auto", minWidth: 140, height: 30, fontSize: 12.5 }}
               value={activeScopeSlug}
               onChange={(e) => setOntologyScope(e.target.value)}
               aria-label={tr("筛选本体", "Filter ontology")}
@@ -1055,14 +1018,9 @@ export function LivingGraphView({
         </div>
 
         <div className="explorer-toolbar-right">
-          {/* Compact inline telemetry pills */}
           <div className="explorer-telemetry tabular">
             <span className="telemetry-item">
               <strong className="mono">{stats.published_classes}</strong> {tr("对象", "objects")}
-            </span>
-            <span className="telemetry-sep">·</span>
-            <span className="telemetry-item">
-              <strong className="mono">{stats.published_metrics}</strong> {tr("指标", "metrics")}
             </span>
             <span className="telemetry-sep">·</span>
             <span className="telemetry-item">
@@ -1075,26 +1033,34 @@ export function LivingGraphView({
                 <span className="telemetry-item mono">v{latestOnto.version}</span>
               </>
             )}
-            <span className="telemetry-sep">·</span>
-            <button
-              type="button"
-              className={`telemetry-status-btn ${hasAttention ? "is-attention" : "is-healthy"}`}
-              onClick={() => onJumpToReview(graph.drift_summary.pending_changeset_id)}
-              title={tr("查看变更与漂移状态", "Inspect drift and pending proposals")}
-            >
-              <span className={`status-dot ${hasAttention ? "warning" : "positive"}`} />
-              <span>{hasAttention ? attentionText : tr("正常", "Healthy")}</span>
-            </button>
+            {hasAttention && (
+              <>
+                <span className="telemetry-sep">·</span>
+                <button
+                  type="button"
+                  className="telemetry-status-btn is-attention"
+                  onClick={() => onJumpToReview(graph.drift_summary.pending_changeset_id)}
+                  title={tr("查看变更与漂移状态", "Inspect drift and pending proposals")}
+                >
+                  <span className="status-dot warning" />
+                  <span>{attentionText}</span>
+                </button>
+              </>
+            )}
           </div>
 
-          <button
-            className="btn btn-sm"
-            disabled={loading || pulsing}
-            onClick={() => void loadGraph()}
-            title={tr("刷新图谱元数据", "Refresh metadata")}
-          >
-            <RefreshCw size={13} strokeWidth={1.6} />
-          </button>
+          {onOpenVersions && (
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={onOpenVersions}
+              title={tr("管理本体版本、语义视图、W3C 导出与导入", "Manage versions, views, W3C export & import")}
+            >
+              <Layers size={13} strokeWidth={1.6} />
+              {tr("版本与视图", "Versions & Views")}
+            </button>
+          )}
+
           <button
             className="btn btn-primary btn-sm"
             disabled={pulsing}
@@ -1106,30 +1072,35 @@ export function LivingGraphView({
         </div>
       </div>
 
-      {/* Main Split: Active Explorer View + Right Inspector */}
+      {/* Full-Bleed Canvas + On-Demand Floating Slide-Over Inspector Drawer */}
       <div className={`living-main-split ${explorerMode !== "focus_graph" ? "is-catalog-mode" : ""}`}>
         <div className="living-canvas-pane">
           {explorerMode === "focus_graph" && (
             <>
-              {/* Subtle floating focus context pill */}
               {(hopDepth > 0 || scopedClasses.length > LARGE_GRAPH_THRESHOLD) && (
                 <div className="graph-focus-banner">
                   <Compass size={13} strokeWidth={1.6} />
                   {hopDepth > 0 ? (
                     <span>
                       {tr(
-                        `焦点中心：${centerNodeName}（${hopDepth} 跳邻居 · 隐藏其余 ${hiddenByEgoCount} 个远端节点；双击任意节点切换中心）`,
-                        `Centered on ${centerNodeName} (${hopDepth}-hop · ${hiddenByEgoCount} distant nodes hidden · double-click any node to re-center)`,
+                        `焦点中心：${centerNodeName}（${hopDepth} 跳邻居 · 隐藏 ${hiddenByEgoCount} 个远端节点 · 双击切换中心）`,
+                        `Centered on ${centerNodeName} (${hopDepth}-hop · ${hiddenByEgoCount} hidden · double-click to re-center)`,
                       )}
                     </span>
                   ) : (
                     <span>
                       {tr(
-                        `当前展示全量 ${scopedClasses.length} 个对象，复杂本体建议切换「1 跳」或「对象目录」`,
-                        `Showing all ${scopedClasses.length} objects — switch to 1-Hop or Catalog for faster exploration`,
+                        `全量 ${scopedClasses.length} 个对象，复杂本体可切换「1 跳焦点」或「对象目录」`,
+                        `Showing all ${scopedClasses.length} objects — try 1-Hop Focus or Object Catalog`,
                       )}
                     </span>
                   )}
+                </div>
+              )}
+
+              {!inspectorOpen && (
+                <div className="graph-canvas-hint">
+                  {tr("点击任意对象或关系连线，右侧滑出详情抽屉", "Click any object or relation edge to open details")}
                 </div>
               )}
 
@@ -1151,7 +1122,8 @@ export function LivingGraphView({
                 fitView
                 minZoom={0.18}
                 maxZoom={1.5}
-                fitViewOptions={{ padding: 0.2, maxZoom: 1.05 }}
+                fitViewOptions={{ padding: 0.22, maxZoom: 1.05 }}
+                onPaneClick={handleCloseInspector}
                 onNodeClick={(_, n) => handleSelectNode(n.id)}
                 onEdgeClick={(_, e) => handleSelectEdge(e.id)}
                 onNodeDoubleClick={(_, n) => openFocusOnNode(n.id)}
@@ -1204,7 +1176,7 @@ export function LivingGraphView({
           )}
         </div>
 
-        {/* Wide, Tabbed, Expandable Right Inspector Drawer */}
+        {/* Floating Slide-Over Inspector Drawer (Only rendered when user clicks a node or edge) */}
         <OntologyInspector
           selectedClass={selectedClass}
           selectedMetric={selectedMetric}
@@ -1227,47 +1199,8 @@ export function LivingGraphView({
           onOpenFocusOnNode={openFocusOnNode}
           onPulse={() => void handlePulse()}
           onJumpToPlayground={onJumpToPlayground}
+          onClose={handleCloseInspector}
         />
-      </div>
-
-      {/* Bottom Compact Activity Strip */}
-      <div className="living-timeline-bar">
-        <div className="timeline-label">
-          <Clock size={13} strokeWidth={1.6} />
-          <span>{tr("动态", "Activity")}</span>
-        </div>
-        <div className="timeline-items">
-          {graph.timeline.length === 0 ? (
-            <span style={{ fontSize: 12, color: "var(--ink-muted)" }}>
-              {tr("暂无近期自动巡检或发布事件", "No recent sync or publish events")}
-            </span>
-          ) : (
-            graph.timeline.slice(0, 8).map((ev: EvolutionEvent) => {
-              const dot =
-                ev.status === "drifted"
-                  ? "negative"
-                  : ev.status === "pending" || ev.status === "feedback"
-                  ? "warning"
-                  : "positive";
-              const clickable = Boolean(ev.changeset_id);
-              return (
-                <button
-                  key={ev.id}
-                  type="button"
-                  className={`timeline-chip ${clickable ? "is-clickable" : ""}`}
-                  onClick={() => {
-                    if (ev.changeset_id) onJumpToReview(ev.changeset_id);
-                  }}
-                  title={ev.detail}
-                >
-                  <span className={`status-dot ${dot}`} />
-                  <span className="timeline-chip-title">{ev.title}</span>
-                  <span className="timeline-chip-time tabular">{formatShortTime(ev.timestamp, lang)}</span>
-                </button>
-              );
-            })
-          )}
-        </div>
       </div>
     </div>
   );

@@ -3,7 +3,10 @@ import {
   Activity,
   AlertCircle,
   BookOpen,
+  Database,
+  GitPullRequest,
   KeyRound,
+  Layers,
   Link2,
   ListChecks,
   Moon,
@@ -17,7 +20,9 @@ import {
   ScanSearch,
   Search,
   Settings,
+  SlidersHorizontal,
   Sun,
+  Terminal,
   Trash2,
   Inbox,
 } from "lucide-react";
@@ -30,12 +35,13 @@ import { ActionDefinitions } from "./components/ActionDefinitions";
 import { AddSourceModal } from "./components/AddSourceModal";
 import { SourceEditModal } from "./components/SourceEditModal";
 import { WorkspaceManageModal } from "./components/WorkspaceManageModal";
-import { AlertsCenter } from "./components/AlertsCenter";
-import { AccessAndServingView } from "./components/AccessAndServingView";
 import { ToastHost, type ToastItem } from "./components/ToastHost";
 import { WorkflowGuideDrawer } from "./components/WorkflowGuideDrawer";
 import { CommandPalette } from "./components/CommandPalette";
 import { WorkspacePicker } from "./components/WorkspacePicker";
+import { MiningDrawer } from "./components/MiningDrawer";
+import type { SettingsTab } from "./components/PlatformSettingsView";
+import { SlideOverDrawer } from "./components/SlideOverDrawer";
 import type { GovernanceSection } from "./components/GovernanceCenter";
 import { PlaygroundPanel } from "./components/PlaygroundPanel";
 import { buildRoute, normalizeView, parseRoute, type ActiveView } from "./utils/routing";
@@ -49,6 +55,9 @@ import type {
   OntologyInfo,
 } from "./types";
 
+const PlatformSettingsView = lazy(() =>
+  import("./components/PlatformSettingsView").then((m) => ({ default: m.PlatformSettingsView })),
+);
 const ReviewWorkbench = lazy(() =>
   import("./components/ReviewWorkbench").then((m) => ({ default: m.ReviewWorkbench })),
 );
@@ -66,24 +75,24 @@ const VIEW_META: Record<
   ActiveView,
   { group: string; groupEn: string; label: string; labelEn: string }
 > = {
-  desk: { group: "问答台", groupEn: "Query Desk", label: "问答台", labelEn: "Query Desk" },
-  playground: { group: "问答台", groupEn: "Query Desk", label: "联邦 SQL 调试", labelEn: "Federated SQL Lab" },
-  inbox: { group: "我的待办", groupEn: "My Inbox", label: "我的待办", labelEn: "My Inbox" },
-  live: { group: "本体资产", groupEn: "Ontology Assets", label: "本体资产", labelEn: "Ontology Assets" },
-  metrics: { group: "本体资产", groupEn: "Ontology Assets", label: "指标口径", labelEn: "Metrics" },
-  playbooks: { group: "本体资产", groupEn: "Ontology Assets", label: "场景手册", labelEn: "Playbooks" },
-  ontologies: { group: "本体资产", groupEn: "Ontology Assets", label: "版本与视图", labelEn: "Versions & Views" },
-  sources: { group: "构建与评审", groupEn: "Build & Review", label: "1. 数据源", labelEn: "1. Data Sources" },
-  mine: { group: "构建与评审", groupEn: "Build & Review", label: "2. 挖掘与发布", labelEn: "2. Mine & Publish" },
-  review: { group: "构建与评审", groupEn: "Build & Review", label: "3. 变更评审", labelEn: "3. Review Workbench" },
-  scenarios: { group: "质量与动作", groupEn: "Quality & Actions", label: "评测集", labelEn: "Eval Datasets" },
-  eval: { group: "质量与动作", groupEn: "Quality & Actions", label: "评测结果", labelEn: "Eval Results" },
-  actions: { group: "质量与动作", groupEn: "Quality & Actions", label: "业务动作", labelEn: "Business Actions" },
-  access: { group: "平台设置", groupEn: "Platform Settings", label: "访问凭证与接入", labelEn: "Access & Serving" },
-  serving: { group: "平台设置", groupEn: "Platform Settings", label: "访问凭证与接入", labelEn: "Access & Serving" },
-  settings: { group: "平台设置", groupEn: "Platform Settings", label: "助手与运行端", labelEn: "Runtimes & LLM" },
-  alerts: { group: "平台设置", groupEn: "Platform Settings", label: "告警通知", labelEn: "Alerts" },
-  audit: { group: "平台设置", groupEn: "Platform Settings", label: "审计日志", labelEn: "Audit Log" },
+  desk: { group: "问答", groupEn: "Ask", label: "问答", labelEn: "Ask" },
+  playground: { group: "问答", groupEn: "Ask", label: "问答", labelEn: "Ask" },
+  inbox: { group: "待办", groupEn: "Inbox", label: "待办", labelEn: "Inbox" },
+  actions: { group: "待办", groupEn: "Inbox", label: "待办", labelEn: "Inbox" },
+  live: { group: "本体", groupEn: "Ontology", label: "对象图谱", labelEn: "Explorer" },
+  metrics: { group: "本体", groupEn: "Ontology", label: "指标口径", labelEn: "Metrics" },
+  playbooks: { group: "本体", groupEn: "Ontology", label: "场景手册", labelEn: "Playbooks" },
+  ontologies: { group: "本体", groupEn: "Ontology", label: "对象图谱", labelEn: "Explorer" },
+  sources: { group: "数据源", groupEn: "Sources", label: "数据源", labelEn: "Sources" },
+  mine: { group: "数据源", groupEn: "Sources", label: "数据源", labelEn: "Sources" },
+  review: { group: "变更评审", groupEn: "Review", label: "变更评审", labelEn: "Review" },
+  scenarios: { group: "评测", groupEn: "Evaluation", label: "评测", labelEn: "Evaluation" },
+  eval: { group: "评测", groupEn: "Evaluation", label: "评测", labelEn: "Evaluation" },
+  access: { group: "设置", groupEn: "Settings", label: "平台设置", labelEn: "Settings" },
+  serving: { group: "设置", groupEn: "Settings", label: "平台设置", labelEn: "Settings" },
+  settings: { group: "设置", groupEn: "Settings", label: "平台设置", labelEn: "Settings" },
+  alerts: { group: "设置", groupEn: "Settings", label: "平台设置", labelEn: "Settings" },
+  audit: { group: "设置", groupEn: "Settings", label: "平台设置", labelEn: "Settings" },
 };
 
 function inferToastTone(msg: string): "info" | "success" | "error" {
@@ -126,9 +135,20 @@ export function App() {
   const currentSpace = useRef(activeNs);
   currentSpace.current = activeNs;
   const [loadedSpace, setLoadedSpace] = useState("");
-  const [view, setView] = useState<ActiveView>(initialRoute.view || "desk");
+  const [view, setView] = useState<ActiveView>(() => {
+    const v = initialRoute.view || "desk";
+    if (v === "playground") return "desk";
+    if (v === "ontologies") return "live";
+    if (v === "actions") return "inbox";
+    if (v === "mine") return "sources";
+    return v;
+  });
   const [prefillQuestion, setPrefillQuestion] = useState<string>("");
   const [guideOpen, setGuideOpen] = useState(false);
+  const [sqlDrawerOpen, setSqlDrawerOpen] = useState(initialRoute.view === "playground");
+  const [versionsDrawerOpen, setVersionsDrawerOpen] = useState(initialRoute.view === "ontologies");
+  const [actionsDrawerOpen, setActionsDrawerOpen] = useState(initialRoute.view === "actions");
+  const [miningDrawerOpen, setMiningDrawerOpen] = useState(initialRoute.view === "mine");
   const [activeDocSlug, setActiveDocSlug] = useState<string | null>(
     initialRoute.view === "playbooks" ? initialRoute.resourceId : null,
   );
@@ -307,9 +327,27 @@ export function App() {
   const navigate = useCallback(
     (next: ActiveView) => {
       const normalized = normalizeView(next) || "desk";
-      setView(normalized);
-      if (currentSpace.current) {
-        syncUrl(currentSpace.current, normalized);
+      if (normalized === "playground") {
+        setView("desk");
+        setSqlDrawerOpen(true);
+        if (currentSpace.current) syncUrl(currentSpace.current, "desk");
+      } else if (normalized === "ontologies") {
+        setView("live");
+        setVersionsDrawerOpen(true);
+        if (currentSpace.current) syncUrl(currentSpace.current, "live");
+      } else if (normalized === "actions") {
+        setView("inbox");
+        setActionsDrawerOpen(true);
+        if (currentSpace.current) syncUrl(currentSpace.current, "inbox");
+      } else if (normalized === "mine") {
+        setView("sources");
+        setMiningDrawerOpen(true);
+        if (currentSpace.current) syncUrl(currentSpace.current, "sources");
+      } else {
+        setView(normalized);
+        if (currentSpace.current) {
+          syncUrl(currentSpace.current, normalized);
+        }
       }
       if (window.innerWidth <= 760) setSidebarCollapsed(true);
     },
@@ -462,7 +500,7 @@ export function App() {
       const res = await api.bootstrapDemo(targetSlug);
       if (!res.ok) throw new Error(tr("未找到示例，请检查部署中的 examples 目录", "Demo files not found."));
       await loadWorkspace(targetSlug);
-      navigate("mine");
+      navigate("review");
       notify(tr("订单示例已就绪，请先核对冲突分歧后试算发布。", "OMS demo ready! Resolve conflicts and simulate to publish."), "success");
     } catch (e) {
       notify(tr(`初始化失败：${String(e)}`, `Bootstrap failed: ${String(e)}`), "error");
@@ -583,62 +621,72 @@ export function App() {
   const lastRun = evalRuns.find((run) => !run.is_preview && run.total_scenarios > 0);
   const failures = lastRun ? lastRun.total_scenarios - lastRun.passed_scenarios : 0;
 
-  // Consolidated 6 Primary Workspaces (Clean To B Information Architecture)
+  // Flat 6-Destination Information Architecture (Zero Level-2 Sub-Tab Bar)
   type NavItem = {
     key: ActiveView;
     label: string;
     icon: typeof Activity;
+    group: "daily" | "build";
     visible: boolean;
     badge?: string | number;
-    tabs?: ActiveView[];
+    matches?: ActiveView[];
   };
-
-  const buildTabs: ActiveView[] = [
-    ...(builder ? (["sources", "mine"] as ActiveView[]) : []),
-    ...(reviewer ? (["review"] as ActiveView[]) : []),
-  ];
 
   const navItems: NavItem[] = [
     {
       key: "desk",
-      label: tr("问答台", "Query Desk"),
+      label: tr("问答", "Ask"),
       icon: Activity,
+      group: "daily",
       visible: true,
-      tabs: builder ? ["desk", "playground"] : undefined,
-    },
-    {
-      key: "inbox",
-      label: tr("我的待办", "My Inbox"),
-      icon: Inbox,
-      visible: !!activeNs,
-      badge: todoCount || undefined,
+      matches: ["desk", "playground"],
     },
     {
       key: "live",
-      label: tr("本体资产", "Ontology Assets"),
+      label: tr("本体", "Ontology"),
       icon: Network,
-      visible: !!activeNs, // Visible to ALL roles (consumer / steward / data_engineer / admin)
-      tabs: ["live", "metrics", "playbooks", "ontologies"],
+      group: "daily",
+      visible: !!activeNs,
+      matches: ["live", "metrics", "playbooks", "ontologies"],
       badge:
         driftHasChanges && ontologies.some((o) => o.kind === "induced" && o.status === "published")
           ? tr("漂移", "Drift")
           : undefined,
     },
     {
-      key: builder ? "sources" : "review",
-      label: tr("构建与评审", "Build & Review"),
-      icon: ScanSearch,
-      visible: builder || reviewer,
-      tabs: buildTabs.length > 1 ? buildTabs : undefined,
+      key: "inbox",
+      label: tr("待办", "Inbox"),
+      icon: Inbox,
+      group: "daily",
+      visible: !!activeNs,
+      matches: ["inbox", "actions"],
+      badge: todoCount || undefined,
+    },
+    {
+      key: "sources",
+      label: tr("数据源", "Sources"),
+      icon: Database,
+      group: "build",
+      visible: builder && !!activeNs,
+      matches: ["sources", "mine"],
+    },
+    {
+      key: "review",
+      label: tr("变更评审", "Review"),
+      icon: GitPullRequest,
+      group: "build",
+      visible: reviewer && !!activeNs,
+      matches: ["review"],
       badge: pendingCount || undefined,
     },
     {
-      key: "scenarios",
-      label: tr("质量与动作", "Quality & Actions"),
+      key: "eval",
+      label: tr("评测", "Evaluation"),
       icon: ListChecks,
-      visible: showWorkbench,
-      tabs: ["scenarios", "eval", "actions"],
-      badge: failures ? tr(`${failures} 未通过`, `${failures} failed`) : undefined,
+      group: "build",
+      visible: showWorkbench && !!activeNs,
+      matches: ["eval", "scenarios"],
+      badge: failures ? tr(`${failures} 失败`, `${failures} fail`) : undefined,
     },
   ];
 
@@ -655,29 +703,66 @@ export function App() {
     syncUrl(slug, view);
   };
 
-  const parent = navItems.find((item) => item.visible && (item.key === view || item.tabs?.includes(view)));
-  const tabs = platform ? platformViews : parent?.tabs;
-  const isGovernanceView =
-    view === "ontologies" || view === "metrics" || view === "eval" || view === "scenarios" || view === "settings";
+  const activeSettingsTab: SettingsTab =
+    view === "settings"
+      ? "runtimes"
+      : view === "alerts"
+        ? "alerts"
+        : view === "audit"
+          ? "audit"
+          : "access";
+
+  const isOntologyArea = view === "live" || view === "metrics" || view === "playbooks";
   const needsSpace = !activeNs && view !== "desk" && view !== "mine";
 
-  const tabLabels: Partial<Record<ActiveView, string>> = {
-    desk: tr("业务问答", "Business Q&A"),
-    playground: tr("联邦 SQL 调试", "Federated SQL Lab"),
-    live: tr("探索器", "Explorer"),
-    metrics: tr("指标口径", "Metrics"),
-    playbooks: tr("场景手册", "Playbooks"),
-    ontologies: tr("版本与视图", "Versions & Views"),
-    sources: tr("1. 数据源", "1. Data Sources"),
-    mine: tr("2. 挖掘与发布", "2. Mine & Publish"),
-    review: tr("3. 变更评审", "3. Review Workbench"),
-    scenarios: tr("评测集", "Eval Datasets"),
-    eval: tr("评测结果", "Eval Results"),
-    actions: tr("业务动作", "Business Actions"),
-    access: tr("访问凭证与接入", "Access & Serving"),
-    settings: tr("助手与运行端", "Runtimes & LLM"),
-    alerts: tr("告警通知", "Alerts"),
-    audit: tr("审计日志", "Audit Log"),
+  const ontologySwitcher = (
+    <div className="segmented-control" role="tablist" aria-label={tr("本体视图", "Ontology asset view")}>
+      {(
+        [
+          ["live", tr("对象图谱", "Graph")],
+          ["metrics", tr("指标口径", "Metrics")],
+          ["playbooks", tr("场景手册", "Playbooks")],
+        ] as const
+      ).map(([k, label]) => (
+        <button
+          key={k}
+          type="button"
+          role="tab"
+          aria-selected={view === k}
+          className={`seg-btn ${view === k ? "active" : ""}`}
+          onClick={() => navigate(k)}
+        >
+          {label}
+        </button>
+      ))}
+    </div>
+  );
+
+  const dailyNav = navItems.filter((i) => i.visible && i.group === "daily");
+  const buildNav = navItems.filter((i) => i.visible && i.group === "build");
+
+  const renderNavBtn = ({ key, label, icon: Icon, badge, matches }: NavItem) => {
+    const active = matches ? matches.includes(view) : view === key;
+    const isAlertBadge =
+      typeof badge === "string" &&
+      (badge.includes("漂移") || badge.includes("Drift") || badge.includes("失败") || badge.includes("fail"));
+    return (
+      <button
+        key={key}
+        type="button"
+        className={`sidebar-item${active ? " active" : ""}`}
+        aria-label={label}
+        aria-current={active ? "page" : undefined}
+        title={sidebarCollapsed ? label : undefined}
+        onClick={() => navigate(key)}
+      >
+        <Icon size={16} strokeWidth={1.6} />
+        <span className="sidebar-item-label">{label}</span>
+        {!sidebarCollapsed && !!badge && (
+          <span className={`sidebar-item-count ${isAlertBadge ? "is-alert" : ""}`}>{badge}</span>
+        )}
+      </button>
+    );
   };
 
   return (
@@ -718,7 +803,7 @@ export function App() {
       )}
 
       {/* ================================================================
-          Enterprise Collapsible Left Navigation Sidebar (6 Workspaces)
+          Flat Collapsible Left Navigation Sidebar (Zero Nested Tabs)
           ================================================================ */}
       <aside className={`app-sidebar ${sidebarCollapsed ? "collapsed" : ""}`}>
         <div className="sidebar-brand-row">
@@ -772,32 +857,16 @@ export function App() {
 
         <nav className="sidebar-nav" aria-label={tr("主导航", "Main navigation")}>
           <div className="sidebar-group">
-            {navItems
-              .filter((item) => item.visible)
-              .map(({ key, label, icon: Icon, badge }) => {
-                const active = parent?.key === key;
-                const isAlertBadge =
-                  typeof badge === "string" &&
-                  (badge.includes("漂移") || badge.includes("Drift") || badge.includes("未通过") || badge.includes("failed"));
-                return (
-                  <button
-                    key={key}
-                    type="button"
-                    className={`sidebar-item${active ? " active" : ""}`}
-                    aria-label={label}
-                    aria-current={active ? "page" : undefined}
-                    title={sidebarCollapsed ? label : undefined}
-                    onClick={() => navigate(key)}
-                  >
-                    <Icon size={16} strokeWidth={1.6} />
-                    <span className="sidebar-item-label">{label}</span>
-                    {!sidebarCollapsed && !!badge && (
-                      <span className={`sidebar-item-count ${isAlertBadge ? "is-alert" : ""}`}>{badge}</span>
-                    )}
-                  </button>
-                );
-              })}
+            {dailyNav.map(renderNavBtn)}
           </div>
+          {buildNav.length > 0 && (
+            <div className="sidebar-group sidebar-group-sep">
+              {!sidebarCollapsed && (
+                <div className="sidebar-group-label">{tr("构建与治理", "Build & Quality")}</div>
+              )}
+              {buildNav.map(renderNavBtn)}
+            </div>
+          )}
         </nav>
 
         {/* Theme, language, account, and 6th workspace: Platform Settings */}
@@ -839,7 +908,7 @@ export function App() {
       </aside>
 
       {/* ================================================================
-          Right Main Column: Breadcrumb + Sub-Tabs + Active Workspace
+          Right Main Column: Clean Context Bar + Flat Active Workspace
           ================================================================ */}
       <div className="app-main">
         <header className="context-bar">
@@ -870,14 +939,71 @@ export function App() {
                 <kbd className="keycap">⌘K</kbd>
               </button>
             )}
+
+            {/* Contextual drawer triggers — secondary tools stay out of the main nav */}
+            {activeNs && view === "desk" && builder && (
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => setSqlDrawerOpen(true)}
+                title={tr("打开联邦 SQL 调试抽屉", "Open Federated SQL Lab drawer")}
+              >
+                <Terminal size={13} strokeWidth={1.6} />
+                <span>{tr("SQL 调试", "SQL Lab")}</span>
+              </button>
+            )}
+            {activeNs && view === "inbox" && showWorkbench && (
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => setActionsDrawerOpen(true)}
+                title={tr("管理业务动作定义、审批规则与试跑", "Manage business actions, approval rules & dry runs")}
+              >
+                <SlidersHorizontal size={13} strokeWidth={1.6} />
+                <span>{tr("动作配置", "Action Rules")}</span>
+              </button>
+            )}
+            {activeNs && view === "review" && builder && (
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => setMiningDrawerOpen(true)}
+                title={tr("发起新一轮本体挖掘", "Start a new ontology mining run")}
+              >
+                <ScanSearch size={13} strokeWidth={1.6} />
+                <span>{tr("发起挖掘", "Mine")}</span>
+              </button>
+            )}
+            {view === "sources" && (
+              <>
+                {sources.length > 0 && (
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    disabled={busy || !activeNs}
+                    onClick={() => setMiningDrawerOpen(true)}
+                  >
+                    <ScanSearch size={13} strokeWidth={1.6} /> {tr("发起挖掘", "Start Mining")}
+                  </button>
+                )}
+                <button
+                  className="btn btn-primary btn-sm"
+                  disabled={busy || !activeNs}
+                  onClick={() => setShowAddSource(true)}
+                >
+                  <Plus size={14} strokeWidth={1.6} /> {tr("添加数据源", "Add Source")}
+                </button>
+              </>
+            )}
+
             <button
               type="button"
               className="btn btn-ghost btn-sm"
               onClick={() => setGuideOpen(true)}
-              title={tr("打开交互式使用指南与流程演示", "Open interactive workflow guide & docs")}
+              title={tr("打开使用指南与 Agent 配置说明", "Open workflow guide & Agent setup docs")}
             >
               <BookOpen size={14} strokeWidth={1.6} />
-              <span>{tr("使用指南", "Guide")}</span>
+              <span>{tr("指南", "Guide")}</span>
             </button>
             {activeNs && (
               <button
@@ -885,21 +1011,12 @@ export function App() {
                 className="btn btn-ghost btn-icon"
                 onClick={() => {
                   void navigator.clipboard.writeText(window.location.href);
-                  notify(tr("已复制当前页面深链接，可直接分享给同事", "Deep link copied to clipboard"), "info");
+                  notify(tr("已复制当前页面分享链接", "Deep link copied to clipboard"), "info");
                 }}
                 title={tr("复制当前页面分享链接", "Copy shareable deep link")}
                 aria-label={tr("复制当前页面分享链接", "Copy shareable deep link")}
               >
                 <Link2 size={14} strokeWidth={1.6} />
-              </button>
-            )}
-            {view === "sources" && (
-              <button
-                className="btn btn-primary"
-                disabled={busy || !activeNs}
-                onClick={() => setShowAddSource(true)}
-              >
-                <Plus size={14} strokeWidth={1.6} /> {tr("添加数据源", "Add Source")}
               </button>
             )}
             {activeNs && (
@@ -916,40 +1033,59 @@ export function App() {
           </div>
         </header>
 
-        {tabs && !needsSpace && (
-          <nav className="ws-subbar" aria-label={platform ? tr("平台设置", "Platform Settings") : viewGroup(view)}>
-            <div className="ws-subtabs">
-              {tabs.map((v) => (
-                <button
-                  key={v}
-                  type="button"
-                  className={`ws-subtab ${view === v ? "is-active" : ""}`}
-                  aria-current={view === v ? "page" : undefined}
-                  onClick={() => navigate(v)}
-                >
-                  {tabLabels[v] || viewLabel(v)}
-                  {v === "review" && pendingCount > 0 && (
-                    <span className="tag tag-warning" style={{ fontSize: 10.5, padding: "0 5px" }}>
-                      {pendingCount}
-                    </span>
-                  )}
-                </button>
-              ))}
+        {/* Single-row toolbar for Metrics & Playbooks (matches Graph toolbar height & alignment) */}
+        {activeNs && isOntologyArea && view !== "live" && (
+          <div className="explorer-toolbar">
+            <div className="explorer-toolbar-left">{ontologySwitcher}</div>
+            <div className="explorer-toolbar-right">
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => setVersionsDrawerOpen(true)}
+              >
+                <Layers size={13} strokeWidth={1.6} />
+                {tr("版本与视图", "Versions & Views")}
+              </button>
             </div>
-          </nav>
+          </div>
         )}
 
         {identity && activeNs && view === "inbox" && (
           <ActionInbox key={activeNs} ns={activeNs} onCount={setTodoCount} />
         )}
-        {platform && activeNs && view === "audit" && (
-          <ActionInbox key={"audit:" + activeNs} ns={activeNs} audit />
-        )}
-        {platform && activeNs && view === "alerts" && (
-          <AlertsCenter key={activeNs} namespaceSlug={activeNs} onNotify={notify} />
-        )}
-        {admin && activeNs && (view === "access" || view === "serving") && (
-          <AccessAndServingView key={activeNs} namespaceSlug={activeNs} onNotify={notify} />
+
+        {platform && activeNs && (
+          <Suspense
+            fallback={
+              <div style={{ padding: 28, display: "grid", gap: 12 }}>
+                <div className="skeleton" style={{ height: 32, width: "36%" }} />
+                <div className="skeleton" style={{ height: 180 }} />
+              </div>
+            }
+          >
+            <PlatformSettingsView
+              namespaceSlug={activeNs}
+              activeTab={activeSettingsTab}
+              onSelectTab={(tab) => {
+                const map: Record<SettingsTab, ActiveView> = {
+                  access: "access",
+                  runtimes: "settings",
+                  alerts: "alerts",
+                  audit: "audit",
+                };
+                navigate(map[tab]);
+              }}
+              admin={admin}
+              builder={builder}
+              role={role}
+              ontologies={ontologies}
+              evalRuns={evalRuns}
+              pendingCount={pendingCount}
+              onRefresh={() => loadWorkspace(activeNs)}
+              onOpenReview={(csId) => void openReviewForChangeset(csId)}
+              onNotify={notify}
+            />
+          </Suspense>
         )}
 
         {needsSpace && (
@@ -976,26 +1112,11 @@ export function App() {
           </main>
         )}
 
-        {showWorkbench && activeNs && view === "actions" && (
-          <ActionDefinitions
-            key={activeNs}
-            ns={activeNs}
-            admin={admin}
-            adminOrBuilder={builder}
-            sources={sources}
-            ontologies={ontologies}
-            refresh={() => loadWorkspace(activeNs)}
-            inbox={() => navigate("inbox")}
-            openSources={() => navigate("sources")}
-            openReview={() => navigate("review")}
-          />
-        )}
-
-        {identity && (view === "desk" || view === "mine") && loadedSpace === activeNs && (
+        {identity && view === "desk" && loadedSpace === activeNs && (
           <DecisionDesk
             role={identity.role}
-            mining={view === "mine"}
-            openMining={() => navigate("mine")}
+            mining={false}
+            openMining={() => setMiningDrawerOpen(true)}
             openSources={() => navigate("sources")}
             openEvaluation={() => navigate("eval")}
             openGraph={() => navigate("live")}
@@ -1027,15 +1148,17 @@ export function App() {
             </div>
           }
         >
-          {/* 本体资产 · 探索器 (All roles!) */}
+          {/* 本体 · 对象图谱 (100% Full-Bleed Canvas + Floating Inspector Drawer) */}
           {view === "live" && activeNs && (
             <LivingGraphView
               key={activeNs}
               namespaceSlug={activeNs}
+              topBarPrefix={ontologySwitcher}
+              onOpenVersions={() => setVersionsDrawerOpen(true)}
               initialFocusTarget={graphFocusTarget}
               onClearInitialFocus={() => setGraphFocusTarget(null)}
               onJumpToReview={(csId) => void openReviewForChangeset(csId)}
-              onJumpToMining={() => navigate("mine")}
+              onJumpToMining={() => setMiningDrawerOpen(true)}
               onJumpToSources={() => navigate("sources")}
               onJumpToPlayground={(q) => {
                 if (q) setPrefillQuestion(q);
@@ -1045,7 +1168,7 @@ export function App() {
             />
           )}
 
-          {/* 本体资产 · 场景手册与概念 Wiki */}
+          {/* 本体 · 场景手册与概念 Wiki */}
           {view === "playbooks" && activeNs && (
             <PlaybooksView
               key={`pb-${activeNs}`}
@@ -1060,7 +1183,7 @@ export function App() {
             />
           )}
 
-          {/* 构建与评审 · 变更评审 */}
+          {/* 变更评审 (Clean 2-Column Layout + On-Demand AI Probe Drawer) */}
           {view === "review" && reviewer && activeNs && (
             <ReviewWorkbench
               sources={sources}
@@ -1086,7 +1209,7 @@ export function App() {
               onBatchApproveP2={handleBatchApproveP2}
               onPublish={handlePublish}
               onSendChat={handleSendChat}
-              onOpenMining={builder ? () => navigate("mine") : undefined}
+              onOpenMining={builder ? () => setMiningDrawerOpen(true) : undefined}
             />
           )}
 
@@ -1111,8 +1234,8 @@ export function App() {
                       </button>
                     )}
                     {sources.length > 0 && (
-                      <button className="btn btn-primary" disabled={busy} onClick={() => navigate("mine")}>
-                        <ScanSearch size={15} /> {tr("下一步：本体挖掘", "Next: Ontology Mining")}
+                      <button className="btn btn-primary" disabled={busy} onClick={() => setMiningDrawerOpen(true)}>
+                        <ScanSearch size={15} /> {tr("发起本体挖掘", "Start Ontology Mining")}
                       </button>
                     )}
                   </div>
@@ -1350,78 +1473,54 @@ export function App() {
                   )}
                 </div>
 
-                {drift && (
-                  <>
-                    <div className="stat-row">
-                      <div className="stat-card">
-                        <div className="stat-label">{tr("上游漂移状态", "Upstream Drift")}</div>
-                        <div className="stat-value" style={{ fontSize: 18 }}>
-                          {driftHasChanges ? tr("检测到变更", "Drift Detected") : tr("结构一致", "In Sync")}
-                        </div>
-                      </div>
-                      <div className="stat-card">
-                        <div className="stat-label">{tr("已接入数据源", "Connected Sources")}</div>
-                        <div className="stat-value">{sources.length}</div>
-                      </div>
-                      <div className="stat-card">
-                        <div className="stat-label">{tr("漂移条目", "Drift Events")}</div>
-                        <div className="stat-value">{driftEvents.length}</div>
-                      </div>
+                {driftEvents.length > 0 && (
+                  <div className="card" style={{ padding: 0, overflow: "hidden", marginTop: 18 }}>
+                    <div style={{ padding: "12px 16px", borderBottom: "1px solid var(--border-subtle)", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                      <h2 className="card-title" style={{ margin: 0 }}>
+                        {tr(`上游结构漂移 (${driftEvents.length})`, `Upstream Schema Drift (${driftEvents.length})`)}
+                      </h2>
+                      <button type="button" className="btn btn-sm btn-primary" onClick={() => setMiningDrawerOpen(true)}>
+                        {tr("发起挖掘对齐 →", "Align via Mining →")}
+                      </button>
                     </div>
-
-                    {driftEvents.length > 0 && (
-                      <div className="card" style={{ padding: 0, overflow: "hidden" }}>
-                        <div style={{ padding: "12px 16px", borderBottom: "1px solid var(--border-subtle)", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                          <h2 className="card-title" style={{ margin: 0 }}>{tr("上游结构漂移清单", "Upstream Schema Drift")}</h2>
-                          <button type="button" className="btn btn-sm btn-primary" onClick={() => navigate("mine")}>
-                            {tr("前往挖掘对齐 →", "Align via Mining →")}
-                          </button>
-                        </div>
-                        <table className="table-clean">
-                          <thead>
-                            <tr>
-                              <th style={{ width: 150 }}>{tr("变更类型", "Change Kind")}</th>
-                              <th>{tr("涉及资产", "Affected Asset")}</th>
-                              <th>{tr("说明", "Details")}</th>
-                            </tr>
-                          </thead>
-                          <tbody>
-                            {driftEvents.map((ev, idx) => (
-                              <tr key={idx}>
-                                <td>
-                                  <span className="tag tag-warning mono">{String(ev.kind || ev.type || "drift")}</span>
-                                </td>
-                                <td className="mono" style={{ fontSize: 12.5 }}>
-                                  {String(ev.asset_name || ev.target || ev.source || "—")}
-                                </td>
-                                <td style={{ fontSize: 12.5, color: "var(--ink-secondary)" }}>
-                                  {String(ev.summary || ev.detail || ev.message || "—")}
-                                </td>
-                              </tr>
-                            ))}
-                          </tbody>
-                        </table>
-                      </div>
-                    )}
-                  </>
+                    <table className="table-clean">
+                      <thead>
+                        <tr>
+                          <th style={{ width: 150 }}>{tr("变更类型", "Change Kind")}</th>
+                          <th>{tr("涉及资产", "Affected Asset")}</th>
+                          <th>{tr("说明", "Details")}</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {driftEvents.map((ev, idx) => (
+                          <tr key={idx}>
+                            <td>
+                              <span className="tag tag-warning mono">{String(ev.kind || ev.type || "drift")}</span>
+                            </td>
+                            <td className="mono" style={{ fontSize: 12.5 }}>
+                              {String(ev.asset_name || ev.target || ev.source || "—")}
+                            </td>
+                            <td style={{ fontSize: 12.5, color: "var(--ink-secondary)" }}>
+                              {String(ev.summary || ev.detail || ev.message || "—")}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
                 )}
               </div>
             </div>
           )}
 
-          {/* 问答台 · 联邦 SQL 调试 */}
-          {view === "playground" && activeNs && <PlaygroundPanel namespaceSlug={activeNs} />}
-
-          {/* 本体资产 & 质量 & 平台设置子页 */}
-          {isGovernanceView && activeNs && (
+          {/* 本体 · 指标口径 & 统一评测页 */}
+          {(view === "metrics" || view === "eval" || view === "scenarios") && activeNs && (
             <GovernanceCenter
               key={activeNs + ":" + view}
               builder={builder}
               admin={admin}
-              onMining={() => navigate(builder ? "mine" : "desk")}
+              onMining={() => setMiningDrawerOpen(true)}
               onDesk={() => navigate("desk")}
-              onOpenDatasets={builder || reviewer ? () => navigate("scenarios") : undefined}
-              onOpenEvalResults={() => navigate("eval")}
               onOpenReview={(csId) => void openReviewForChangeset(csId)}
               pendingCount={pendingCount}
               section={view as GovernanceSection}
@@ -1435,12 +1534,111 @@ export function App() {
         </Suspense>
       </div>
 
+      {/* ================================================================
+          On-Demand Slide-Over Drawers (Keep Main Screens Calm & Focused)
+          ================================================================ */}
+      {activeNs && builder && (
+        <SlideOverDrawer
+          open={sqlDrawerOpen}
+          title={tr("联邦 SQL 调试", "Federated SQL Lab")}
+          subtitle={tr("直接编写并验证跨源只读 SQL，不影响业务问答台", "Run ad-hoc read-only federated SQL without leaving Ask")}
+          size="xl"
+          noPadding
+          onClose={() => setSqlDrawerOpen(false)}
+        >
+          <PlaygroundPanel namespaceSlug={activeNs} />
+        </SlideOverDrawer>
+      )}
+
+      {activeNs && (
+        <SlideOverDrawer
+          open={versionsDrawerOpen}
+          title={tr("版本管理、语义视图与导出", "Versions, Semantic Views & Export")}
+          subtitle={tr("管理已发布本体版本回滚、语义视图、W3C OWL/R2RML 导出与 BYOO 导入", "Manage published versions, rollbacks, views, W3C export, and BYOO import")}
+          size="xl"
+          onClose={() => setVersionsDrawerOpen(false)}
+        >
+          <Suspense fallback={<div className="skeleton" style={{ height: 180 }} />}>
+            <GovernanceCenter
+              key={`ver-${activeNs}`}
+              section="ontologies"
+              embedded
+              builder={builder}
+              admin={admin}
+              onMining={() => {
+                setVersionsDrawerOpen(false);
+                setMiningDrawerOpen(true);
+              }}
+              onDesk={() => {
+                setVersionsDrawerOpen(false);
+                navigate("desk");
+              }}
+              onOpenReview={(csId) => {
+                setVersionsDrawerOpen(false);
+                void openReviewForChangeset(csId);
+              }}
+              pendingCount={pendingCount}
+              namespaceSlug={activeNs}
+              ontologies={ontologies}
+              evalRuns={evalRuns}
+              onRefresh={() => loadWorkspace(activeNs)}
+              onBanner={(m) => notify(m)}
+            />
+          </Suspense>
+        </SlideOverDrawer>
+      )}
+
+      {showWorkbench && activeNs && (
+        <SlideOverDrawer
+          open={actionsDrawerOpen}
+          title={tr("业务动作配置与试跑", "Business Action Rules & Dry Run")}
+          subtitle={tr("配置受控写动作的参数校验、审批层级与试跑验证", "Configure governed write actions, approval policies, and dry runs")}
+          size="xl"
+          noPadding
+          onClose={() => setActionsDrawerOpen(false)}
+        >
+          <ActionDefinitions
+            key={activeNs}
+            ns={activeNs}
+            admin={admin}
+            adminOrBuilder={builder}
+            sources={sources}
+            ontologies={ontologies}
+            refresh={() => loadWorkspace(activeNs)}
+            inbox={() => setActionsDrawerOpen(false)}
+            openSources={() => {
+              setActionsDrawerOpen(false);
+              navigate("sources");
+            }}
+            openReview={() => {
+              setActionsDrawerOpen(false);
+              navigate("review");
+            }}
+          />
+        </SlideOverDrawer>
+      )}
+
+      {activeNs && builder && (
+        <MiningDrawer
+          open={miningDrawerOpen}
+          namespaceSlug={activeNs}
+          sources={sources}
+          ontologies={ontologies}
+          pendingCount={pendingCount}
+          onClose={() => setMiningDrawerOpen(false)}
+          onRefresh={() => loadWorkspace(activeNs)}
+          onOpenSources={() => navigate("sources")}
+          onOpenSettings={() => navigate("settings")}
+          onOpenReview={(csId) => void openReviewForChangeset(csId)}
+          onNotify={notify}
+        />
+      )}
+
       {showAddSource && activeNs && (
         <AddSourceModal
           namespaceSlug={activeNs}
           onClose={() => setShowAddSource(false)}
           onCreated={async (mine) => {
-            navigate("mine");
             notify(tr("数据源扫描完成。", "Source scan completed."), "success");
             if (mine) {
               const domain = ontologies.find((o) => o.kind === "induced" && o.slug !== "manual");

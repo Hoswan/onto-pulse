@@ -9,7 +9,6 @@ import {
   Copy,
   Database,
   GitFork,
-  Layers,
   Lock,
   Maximize2,
   Minimize2,
@@ -17,6 +16,7 @@ import {
   Search,
   ShieldAlert,
   Terminal,
+  X,
 } from "lucide-react";
 import { useI18n } from "../i18n";
 import type {
@@ -96,6 +96,7 @@ interface Props {
   onOpenFocusOnNode: (nodeId: string) => void;
   onPulse: () => void;
   onJumpToPlayground: (prefillQuestion?: string) => void;
+  onClose?: () => void;
 }
 
 export function OntologyInspector({
@@ -120,6 +121,7 @@ export function OntologyInspector({
   onOpenFocusOnNode,
   onPulse,
   onJumpToPlayground,
+  onClose,
 }: Props) {
   const { tr, lang } = useI18n();
   const locale = lang === "en" ? "en-US" : "zh-CN";
@@ -129,6 +131,16 @@ export function OntologyInspector({
   const [propQuery, setPropQuery] = useState("");
   const [piiOnly, setPiiOnly] = useState(false);
   const [copiedCli, setCopiedCli] = useState(false);
+
+  const isOpen = Boolean(selectedClass || selectedMetric || selectedEdge);
+  useEffect(() => {
+    if (!isOpen || !onClose) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [isOpen, onClose]);
 
   // Reset per-object search filters when switching selected object
   useEffect(() => {
@@ -244,15 +256,28 @@ export function OntologyInspector({
   );
 
   const expandBtn = (
-    <button
-      type="button"
-      className="btn btn-ghost btn-icon inspector-expand-btn"
-      title={expanded ? tr("收窄详情栏", "Narrow inspector") : tr("加宽详情栏", "Widen inspector")}
-      aria-label={expanded ? tr("收窄详情栏", "Narrow inspector") : tr("加宽详情栏", "Widen inspector")}
-      onClick={onToggleExpanded}
-    >
-      {expanded ? <Minimize2 size={14} strokeWidth={1.6} /> : <Maximize2 size={14} strokeWidth={1.6} />}
-    </button>
+    <div style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
+      <button
+        type="button"
+        className="btn btn-ghost btn-icon inspector-expand-btn"
+        title={expanded ? tr("收窄抽屉", "Narrow drawer") : tr("加宽抽屉", "Widen drawer")}
+        aria-label={expanded ? tr("收窄抽屉", "Narrow drawer") : tr("加宽抽屉", "Widen drawer")}
+        onClick={onToggleExpanded}
+      >
+        {expanded ? <Minimize2 size={14} strokeWidth={1.6} /> : <Maximize2 size={14} strokeWidth={1.6} />}
+      </button>
+      {onClose && (
+        <button
+          type="button"
+          className="btn btn-ghost btn-icon"
+          title={tr("关闭详情抽屉 (Esc)", "Close inspector drawer (Esc)")}
+          aria-label={tr("关闭详情抽屉", "Close inspector drawer")}
+          onClick={onClose}
+        >
+          <X size={15} strokeWidth={1.6} />
+        </button>
+      )}
+    </div>
   );
 
   // 1. Relation Edge Detail Inspector
@@ -1068,17 +1093,5 @@ export function OntologyInspector({
     );
   }
 
-  return (
-    <aside className={`living-inspector ${expanded ? "is-expanded" : ""}`}>
-      <div className="inspector-empty">
-        <Layers size={20} strokeWidth={1.5} color="var(--ink-muted)" />
-        <p>
-          {tr(
-            "点击左侧对象、指标或关系连线，查看完整语义定义、属性与关联详情。",
-            "Select an object, metric, or relation edge to inspect its definition, properties, and lineage.",
-          )}
-        </p>
-      </div>
-    </aside>
-  );
+  return null;
 }

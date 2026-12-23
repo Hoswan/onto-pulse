@@ -14,6 +14,7 @@ import {
   FileText,
   GitFork,
   ListChecks,
+  MessageSquare,
   Network,
   Pencil,
   Scale,
@@ -27,6 +28,7 @@ import type { ChangesetDetail, ChangesetItem, ChangesetSummary, DataSource } fro
 import { CopilotPanel } from "./CopilotPanel";
 import { MarkdownText } from "./MarkdownText";
 import { OntologyGraphCanvas } from "./OntologyGraphCanvas";
+import { SlideOverDrawer } from "./SlideOverDrawer";
 
 interface Props {
   sources: DataSource[];
@@ -333,6 +335,7 @@ export function ReviewWorkbench({
 }: Props) {
   const { tr } = useI18n();
   const [queueFilter, setQueueFilter] = useState<"pending" | "all">("all");
+  const [copilotOpen, setCopilotOpen] = useState(false);
   const [stageMode, setStageMode] = useState<"card" | "graph">("card");
   const [editingInline, setEditingInline] = useState(false);
   const [editDisplayName, setEditDisplayName] = useState("");
@@ -583,6 +586,16 @@ export function ReviewWorkbench({
               {tr("变更图谱", "Change Graph")}
             </button>
           </div>
+
+          <button
+            type="button"
+            className="btn btn-sm"
+            onClick={() => setCopilotOpen(true)}
+            title={tr("打开评审助手进行现场数据探查与讨论", "Open review assistant for live data probing")}
+          >
+            <MessageSquare size={13} strokeWidth={1.6} />
+            {tr("AI 探查", "AI Probe")}
+          </button>
 
           {!isPublished && (
             <button
@@ -1355,8 +1368,16 @@ export function ReviewWorkbench({
             </div>
           )}
         </main>
+      </div>
 
-        {/* Right: Focused Review Assistant */}
+      <SlideOverDrawer
+        open={copilotOpen}
+        title={tr("评审 AI 探查助手", "Review AI Assistant")}
+        subtitle={tr("针对当前变更项实时抽样验证源库数据、追问代码依据或提出修订建议", "Probe live source data, verify code evidence, or discuss this proposed change")}
+        size="md"
+        noPadding
+        onClose={() => setCopilotOpen(false)}
+      >
         <CopilotPanel
           detail={csDetail}
           selectedItem={selectedItem}
@@ -1364,7 +1385,7 @@ export function ReviewWorkbench({
           isPublished={isPublished}
           onSendChat={onSendChat}
         />
-      </div>
+      </SlideOverDrawer>
     </div>
   );
 }
