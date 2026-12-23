@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { Database, MessageSquare, Send } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { AlertCircle, Database, Loader2, MessageSquare, Send } from "lucide-react";
 import { useI18n } from "../i18n";
 import type { ChangesetDetail, ChangesetItem } from "../types";
 import { MarkdownText } from "./MarkdownText";
@@ -63,19 +63,43 @@ function renderProbeData(data: unknown) {
 export function CopilotPanel({ detail, selectedItem, busy, isPublished = false, onSendChat }: Props) {
   const { tr } = useI18n();
   const [input, setInput] = useState("");
+  const [sending, setSending] = useState(false);
+  const [chatError, setChatError] = useState<string | null>(null);
+  const feedRef = useRef<HTMLDivElement | null>(null);
   const { messages, items } = detail;
+
+  useEffect(() => {
+    const el = feedRef.current;
+    if (el) {
+      el.scrollTop = el.scrollHeight;
+    }
+  }, [messages.length, sending]);
 
   const pendingCount = items.filter((i) => i.decision_status === "pending").length;
   const focusTitle = selectedItem
     ? String(selectedItem.payload_json.name || selectedItem.payload_json.title || "")
     : "";
 
+  const dispatchMessage = async (text: string) => {
+    const trimmed = text.trim();
+    if (!trimmed || busy || sending) return;
+    setChatError(null);
+    setSending(true);
+    try {
+      await onSendChat(trimmed);
+    } catch (e) {
+      setChatError((e as Error).message || tr("发送失败，请稍后重试", "Failed to send message"));
+    } finally {
+      setSending(false);
+    }
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const trimmed = input.trim();
-    if (!trimmed || busy) return;
+    if (!trimmed || busy || sending) return;
     setInput("");
-    await onSendChat(trimmed);
+    await dispatchMessage(trimmed);
   };
 
   const quickPrompts = isPublished
@@ -103,7 +127,9 @@ export function CopilotPanel({ detail, selectedItem, busy, isPublished = false, 
           <span>{tr("评审助手", "Review Copilot")}</span>
         </div>
         <span className="tabular" style={{ fontSize: 12, color: "var(--ink-muted)" }}>
-          {isPublished ? tr("只读复核", "Read-only") : tr(`待审 ${pendingCount} / ${items.length}`, `Pending ${pendingCount} / ${items.length}`)}
+          {isPublished
+            ? tr("只读复核", "Read-only")
+            : tr(`待审 ${pendingCount} / ${items.length}`, `Pending ${pendingCount} / ${items.length}`)}
         </span>
       </div>
 
@@ -114,7 +140,7 @@ export function CopilotPanel({ detail, selectedItem, busy, isPublished = false, 
         </div>
       )}
 
-      <div className="chat-feed">
+      <div className="chat-feed" ref={feedRef}>
         {messages.map((m) => {
           const hasProbes = Boolean(m.probe_results && m.probe_results.length > 0);
           return (
@@ -143,6 +169,27 @@ export function CopilotPanel({ detail, selectedItem, busy, isPublished = false, 
             </div>
           );
         })}
+        {sending && (
+          <div className="chat-msg assistant" style={{ display: "flex", alignItems: "center", gap: 8, color: "var(--ink-muted)" }}>
+            <Loader2 size={14} className="spin" />
+            <span>{tr("正在分析证据并现场查数…", "Analyzing evidence & probing live data…")}</span>
+          </div>
+        )}
+        {chatError && (
+          <div
+            className="chat-msg assistant"
+            style={{
+              display: "flex",
+              alignItems: "center",
+              gap: 6,
+              color: "var(--sem-negative)",
+              borderColor: "color-mix(in srgb, var(--sem-negative) 30%, transparent)",
+            }}
+          >
+            <AlertCircle size={14} />
+            <span>{chatError}</span>
+          </div>
+        )}
       </div>
 
       <div className="quick-prompts">
@@ -151,8 +198,8 @@ export function CopilotPanel({ detail, selectedItem, busy, isPublished = false, 
             key={q}
             type="button"
             className="chip-btn"
-            disabled={busy}
-            onClick={() => onSendChat(q)}
+            disabled={busy || sending}
+            onClick={() => void dispatchMessage(q)}
           >
             {q}
           </button>
@@ -172,16 +219,16 @@ export function CopilotPanel({ detail, selectedItem, busy, isPublished = false, 
           }
           value={input}
           onChange={(e) => setInput(e.target.value)}
-          disabled={busy}
+          disabled={busy || sending}
         />
         <button
           className="btn btn-primary btn-icon"
           type="submit"
           title={tr("发送", "Send")}
           aria-label={tr("发送消息", "Send message")}
-          disabled={busy || !input.trim()}
+          disabled={busy || sending || !input.trim()}
         >
-          <Send size={15} strokeWidth={1.5} />
+          {sending ? <Loader2 size={15} className="spin" /> : <Send size={15} strokeWidth={1.5} />}
         </button>
       </form>
     </aside>

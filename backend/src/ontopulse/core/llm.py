@@ -17,7 +17,7 @@ _JSON_BLOCK_RE = re.compile(r"```(?:json)?\s*(\{.*?\}|\[.*?\])\s*```", re.DOTALL
 _EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
 _PHONE_RE = re.compile(r"(?<!\d)(?:\+?86)?1[3-9]\d{9}(?!\d)|(?<!\d)\d{3}-\d{3}-\d{4}(?!\d)")
 
-# Runtime hot-configurable overrides (allows Studio Settings UI to configure LLM without container restart)
+# Runtime cached overrides backed by PostgreSQL `system_settings` (key="llm_config")
 _RUNTIME_LLM_OVERRIDES: dict[str, Any] = {}
 
 
@@ -28,7 +28,7 @@ def set_runtime_llm_config(
     llm_model: str | None = None,
     embedding_model: str | None = None,
 ) -> dict[str, Any]:
-    """Update in-process LLM configuration overrides safely."""
+    """Update in-process LLM configuration cache safely."""
     if llm_base_url is not None:
         _RUNTIME_LLM_OVERRIDES["llm_base_url"] = llm_base_url.strip()
     if llm_api_key is not None:
@@ -40,8 +40,53 @@ def set_runtime_llm_config(
     return get_effective_llm_config(redact_key=True)
 
 
+async def refresh_llm_config_from_db(session: Any) -> dict[str, Any]:
+    """Load persisted encrypted LLM config from PostgreSQL into the runtime cache."""
+    from ontopulse.core.settings_store import KEY_LLM_CONFIG, load_setting
+
+    stored = await load_setting(session, KEY_LLM_CONFIG)
+    if isinstance(stored, dict):
+        for k in ("llm_base_url", "llm_api_key", "llm_model", "embedding_model"):
+            if k in stored and stored[k] is not None:
+                _RUNTIME_LLM_OVERRIDES[k] = str(stored[k]).strip()
+    return get_effective_llm_config(redact_key=True)
+
+
+async def persist_llm_config(
+    session: Any,
+    *,
+    llm_base_url: str | None = None,
+    llm_api_key: str | None = None,
+    llm_model: str | None = None,
+    embedding_model: str | None = None,
+    updated_by: str = "admin",
+) -> dict[str, Any]:
+    """Persist encrypted LLM settings to PostgreSQL and sync the in-process cache."""
+    from ontopulse.core.settings_store import KEY_LLM_CONFIG, load_setting, save_setting
+
+    existing = await load_setting(session, KEY_LLM_CONFIG) or {}
+    merged = dict(existing)
+    if llm_base_url is not None:
+        merged["llm_base_url"] = llm_base_url.strip()
+    if llm_api_key is not None and llm_api_key.strip() and not set(llm_api_key.strip()) <= {"*"}:
+        merged["llm_api_key"] = llm_api_key.strip()
+    if llm_model is not None:
+        merged["llm_model"] = llm_model.strip()
+    if embedding_model is not None:
+        merged["embedding_model"] = embedding_model.strip()
+
+    await save_setting(session, KEY_LLM_CONFIG, merged, updated_by=updated_by)
+    set_runtime_llm_config(
+        llm_base_url=merged.get("llm_base_url"),
+        llm_api_key=merged.get("llm_api_key"),
+        llm_model=merged.get("llm_model"),
+        embedding_model=merged.get("embedding_model"),
+    )
+    return get_effective_llm_config(redact_key=True)
+
+
 def get_effective_llm_config(redact_key: bool = True) -> dict[str, Any]:
-    """Return effective LLM settings combining env defaults and runtime overrides."""
+    """Return effective LLM settings combining env defaults and persisted overrides."""
     s = get_settings()
     base_url = str(_RUNTIME_LLM_OVERRIDES.get("llm_base_url") or s.llm_base_url)
     api_key = str(_RUNTIME_LLM_OVERRIDES.get("llm_api_key") if "llm_api_key" in _RUNTIME_LLM_OVERRIDES else s.llm_api_key)
@@ -59,6 +104,7 @@ def get_effective_llm_config(redact_key: bool = True) -> dict[str, Any]:
         "embedding_dim": s.embedding_dim,
         "redact_pii_for_llm": s.redact_pii_for_llm,
         "is_configured": configured,
+        "persisted": True,
     }
 
 

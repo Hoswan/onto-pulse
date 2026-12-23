@@ -1,6 +1,9 @@
 import type {
   AgentRuntimeInfo,
   AgentTaskInfo,
+  AlertChannelConfig,
+  AlertRecord,
+  AuditEntryRecord,
   ChangesetDetail,
   ChangesetSummary,
   DataSource,
@@ -10,6 +13,7 @@ import type {
   KnowledgeDocDetail,
   LivingGraphResponse,
   Namespace,
+  OidcGroupMappingRule,
   OntologyInfo,
   OntologyViewInfo,
   TargetWikiResponse,
@@ -119,6 +123,19 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ slug, name, language: language || getCurrentLang() }),
     }),
+  updateNamespace: (slug: string, body: { name?: string; description?: string; language?: string }) =>
+    req<Namespace>(`/namespaces/${slug}`, {
+      method: "PATCH",
+      body: JSON.stringify(body),
+    }),
+  deleteNamespace: (slug: string) =>
+    req<{ deleted: boolean; slug: string }>(`/namespaces/${slug}`, { method: "DELETE" }),
+  exportWorkspace: (slug: string) => req<Record<string, unknown>>(`/namespaces/${slug}/export`),
+  importWorkspace: (slug: string, bundle: Record<string, unknown>, overwriteKnowledge = false) =>
+    req<Record<string, unknown>>(`/namespaces/${slug}/import`, {
+      method: "POST",
+      body: JSON.stringify({ bundle, overwrite_knowledge: overwriteKnowledge }),
+    }),
   bootstrapDemo: (slug: string) =>
     req<{ ok: boolean; changeset_id: string; mining_summary: Record<string, unknown> }>(
       `/namespaces/${slug}/demo/bootstrap`,
@@ -144,6 +161,26 @@ export const api = {
     req<DataSource>(`/namespaces/${slug}/sources`, {
       method: "POST",
       body: JSON.stringify(body),
+    }),
+  updateSource: (
+    slug: string,
+    sourceId: string,
+    body: {
+      name?: string;
+      description?: string;
+      config?: Record<string, unknown>;
+      auto_sync_enabled?: boolean;
+      sync_interval_minutes?: number;
+      auto_mine_on_drift?: boolean;
+    },
+  ) =>
+    req<DataSource>(`/namespaces/${slug}/sources/${sourceId}`, {
+      method: "PATCH",
+      body: JSON.stringify(body),
+    }),
+  deleteSource: (slug: string, sourceId: string) =>
+    req<{ deleted: boolean; id: string }>(`/namespaces/${slug}/sources/${sourceId}`, {
+      method: "DELETE",
     }),
   uploadDocs: async (slug: string, name: string, description: string, files: FileList) => {
     const form = new FormData();
@@ -203,10 +240,16 @@ export const api = {
     decision_status: string,
     human_rationale = "",
     choice?: string,
+    payload_patch?: Record<string, unknown>,
   ) =>
     req<Record<string, unknown>>(`/namespaces/${slug}/changesets/${csId}/items/${itemId}`, {
       method: "PATCH",
-      body: JSON.stringify({ decision_status, human_rationale, choice }),
+      body: JSON.stringify({
+        decision_status,
+        human_rationale,
+        ...(choice ? { choice } : {}),
+        ...(payload_patch ? { payload_patch } : {}),
+      }),
     }),
   batchApproveP2: (slug: string, csId: string) =>
     req<{ approved_count: number }>(`/namespaces/${slug}/changesets/${csId}/batch-approve-p2`, {
@@ -591,4 +634,62 @@ export const api = {
         max_concurrent_per_source: number;
       };
     }>(`/namespaces/${slug}/operations/analytics`),
+
+  deleteMetric: (slug: string, metricId: string) =>
+    req<{ deleted: boolean; id: string }>(`/namespaces/${slug}/metrics/${metricId}`, {
+      method: "DELETE",
+    }),
+  deleteKnowledgeDoc: (slug: string, docSlug: string) =>
+    req<{ deleted: boolean; slug: string }>(
+      `/namespaces/${slug}/playbooks/${encodeURIComponent(docSlug)}`,
+      { method: "DELETE" },
+    ),
+
+  listAlerts: (slug: string, status?: string) => {
+    const qs = status && status !== "all" ? `?status=${encodeURIComponent(status)}` : "";
+    return req<AlertRecord[]>(`/namespaces/${slug}/alerts${qs}`);
+  },
+  updateAlertStatus: (slug: string, alertId: string, status: "open" | "acknowledged" | "resolved") =>
+    req<AlertRecord>(`/namespaces/${slug}/alerts/${alertId}`, {
+      method: "PATCH",
+      body: JSON.stringify({ status }),
+    }),
+  getAlertChannels: () => req<{ channels: AlertChannelConfig[] }>("/system/alert-channels"),
+  saveAlertChannels: (channels: AlertChannelConfig[]) =>
+    req<{ channels: AlertChannelConfig[] }>("/system/alert-channels", {
+      method: "PUT",
+      body: JSON.stringify({ channels }),
+    }),
+  testAlertChannel: (body: {
+    kind: AlertChannelConfig["kind"];
+    webhook_url: string;
+    secret?: string;
+    name?: string;
+  }) =>
+    req<{ ok: boolean; status_code: number; message: string }>("/system/alert-channels/test", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+
+  getOidcMappings: () => req<{ mappings: OidcGroupMappingRule[] }>("/system/oidc-mappings"),
+  saveOidcMappings: (mappings: OidcGroupMappingRule[]) =>
+    req<{ mappings: OidcGroupMappingRule[] }>("/system/oidc-mappings", {
+      method: "PUT",
+      body: JSON.stringify({ mappings }),
+    }),
+
+  listAudit: (
+    slug: string,
+    opts?: { q?: string; actor?: string; status_min?: number; status_max?: number; limit?: number; offset?: number },
+  ) => {
+    const qs = new URLSearchParams();
+    if (opts?.q) qs.set("q", opts.q);
+    if (opts?.actor) qs.set("actor", opts.actor);
+    if (opts?.status_min !== undefined) qs.set("status_min", String(opts.status_min));
+    if (opts?.status_max !== undefined) qs.set("status_max", String(opts.status_max));
+    if (opts?.limit !== undefined) qs.set("limit", String(opts.limit));
+    if (opts?.offset !== undefined) qs.set("offset", String(opts.offset));
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return req<AuditEntryRecord[]>(`/namespaces/${slug}/audit${suffix}`);
+  },
 };

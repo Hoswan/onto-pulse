@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Check, ChevronRight, RefreshCw } from "lucide-react";
-import { workspace } from "../api";
+import { api, workspace } from "../api";
 import { type Lang, useI18n } from "../i18n";
 import { approve, askText } from "./dialog";
 import { ResultTable } from "./ResultTable";
@@ -512,50 +512,75 @@ export function ActionInbox({
       generation.current++;
     };
   }, [load, audit]);
+
+  const [drawerOp, setDrawerOp] = useState<{ ticket: Ticket; op: "approve" | "reject" | "execute" | "manual" | "lookup" } | null>(null);
+  const [drawerNote, setDrawerNote] = useState("");
+  const [drawerReceipt, setDrawerReceipt] = useState("");
+  const [stateFilter, setStateFilter] = useState<string>("all");
+  const [auditQuery, setAuditQuery] = useState("");
+  const [auditActor, setAuditActor] = useState("");
+  const [auditStatusFilter, setAuditStatusFilter] = useState<"all" | "ok" | "error">("all");
+  const [auditRows, setAuditRows] = useState<Record<string, unknown>[]>([]);
+  const [auditLoading, setAuditLoading] = useState(false);
+
+  const loadFilteredAudit = useCallback(async () => {
+    if (!audit) return;
+    setAuditLoading(true);
+    try {
+      const data = await api.listAudit(ns, {
+        q: auditQuery.trim() || undefined,
+        actor: auditActor.trim() || undefined,
+        status_min: auditStatusFilter === "error" ? 400 : auditStatusFilter === "ok" ? 200 : undefined,
+        status_max: auditStatusFilter === "ok" ? 399 : undefined,
+        limit: 250,
+      });
+      setAuditRows(data as unknown as Record<string, unknown>[]);
+    } catch {
+      setAuditRows(raw);
+    } finally {
+      setAuditLoading(false);
+    }
+  }, [audit, ns, auditQuery, auditActor, auditStatusFilter, raw]);
+
+  useEffect(() => {
+    if (audit) {
+      void loadFilteredAudit();
+    }
+  }, [audit, loadFilteredAudit]);
+
+  const exportAuditCsv = () => {
+    const source = auditRows.length > 0 ? auditRows : raw;
+    if (source.length === 0) return;
+    const cols = ["at", "actor", "operation", "status", "detail"];
+    const esc = (v: unknown) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+    const lines = [cols.join(","), ...source.map((r) => cols.map((c) => esc(r[c])).join(","))];
+    const blob = new Blob([lines.join("\n")], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `ontopulse-audit-${ns}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
   async function process(t: Ticket, op: string) {
+    if (op === "lookup") {
+      await executeOp(t, "lookup", "", "");
+      return;
+    }
+    setDrawerNote("");
+    setDrawerReceipt("");
+    setDrawerOp({ ticket: t, op: op as "approve" | "reject" | "execute" | "manual" | "lookup" });
+  }
+
+  async function executeOp(t: Ticket, op: string, note: string, receipt: string) {
     const execute = op === "execute",
       pass = op === "approve";
     const check = op === "manual" || op === "lookup";
-    const receipt =
-      op === "manual"
-        ? await askText(
-            tr(
-              "请输入已在目标账本核实的回执编号",
-              "Enter the receipt ID verified in the target ledger",
-            ),
-          )
-        : "";
-    if (receipt === null || (op === "manual" && !receipt.trim())) return;
-    const note =
-      op === "reject"
-        ? await askText(tr("请填写拒绝原因", "Enter rejection reason"))
-        : op === "manual"
-          ? await askText(
-              tr(
-                "填写对账依据，核销后将标记成功",
-                "Enter reconciliation note (will mark request as succeeded)",
-              ),
-            )
-          : "";
-    if (note === null) return;
-    const summaryText = total(t.decision, lang, tr);
-    if (
-      !check &&
-      op !== "reject" &&
-      !(await approve(
-        tr(
-          `${execute ? "将提交到业务系统，可能产生不可撤销的变更。确认执行" : t.required_levels === 2 && !t.completed_levels ? "通过后交给复审人。确认初审通过" : t.resume ? "批准后将自动执行。确认批准" : "批准后需由申请人执行。确认批准"}“${t.label}”${summaryText}？`,
-          execute
-            ? `This will submit to the target business system and may cause irreversible changes. Confirm execution of "${t.label}"${summaryText ? ` (${summaryText})` : ""}?`
-            : t.required_levels === 2 && !t.completed_levels
-              ? `After first approval, this will route to the second reviewer. Confirm first approval for "${t.label}"${summaryText ? ` (${summaryText})` : ""}?`
-              : t.resume
-                ? `This will execute automatically upon approval. Confirm approval for "${t.label}"${summaryText ? ` (${summaryText})` : ""}?`
-                : `After approval, the requester must confirm execution. Confirm approval for "${t.label}"${summaryText ? ` (${summaryText})` : ""}?`,
-        ),
-      ))
-    )
+    if (op === "manual" && !receipt.trim()) {
+      setMessage(tr("请输入已在目标账本核实的回执编号", "Please enter the verified receipt ID"));
       return;
+    }
     setBusy(true);
     try {
       const r = check
@@ -563,6 +588,7 @@ export function ActionInbox({
         : execute
           ? await workspace<Response>(ns, "exec/action", { action_name: t.action, request_id: t.id })
           : await workspace<Response>(ns, `action-requests/${t.id}/approve?approve=${pass}`, { note });
+      setDrawerOp(null);
       setMessage(
         !r.ok
           ? r.error || r.summary || tr("处理失败", "Processing failed")
@@ -590,18 +616,48 @@ export function ActionInbox({
       await load();
     }
   }
+
+  const needle = filter.trim().toLowerCase();
+  const filteredRecords = records.filter((t) => {
+    if (stateFilter !== "all" && t.state !== stateFilter) return false;
+    if (!needle) return true;
+    const hay = [
+      t.label,
+      t.id,
+      t.action,
+      t.actor,
+      t.reviewer,
+      ...t.history.map((h) => h.note || ""),
+    ]
+      .join(" ")
+      .toLowerCase();
+    return hay.includes(needle);
+  });
+
   return (
     <main className="desk">
       <div className="desk-inner action-page">
         <div className="desk-line">
           <h1>{audit ? tr("审计日志", "Audit Log") : tr("我的待办", "Action Inbox")}</h1>
-          <button className="btn" disabled={busy} onClick={() => void load()}>
-            <RefreshCw size={14} />
-            {tr("刷新记录", "Refresh")}
-          </button>
+          <div style={{ display: "flex", gap: 8 }}>
+            {audit && (
+              <button className="btn" type="button" onClick={exportAuditCsv}>
+                {tr("导出 CSV", "Export CSV")}
+              </button>
+            )}
+            <button className="btn" disabled={busy} onClick={() => void (audit ? loadFilteredAudit() : load())}>
+              <RefreshCw size={14} />
+              {tr("刷新记录", "Refresh")}
+            </button>
+          </div>
         </div>
         {message && <p role="status">{message}</p>}
-        {!loaded && !message && <p>{tr("正在读取记录…", "Loading records…")}</p>}
+        {!loaded && !message && (
+          <div style={{ display: "grid", gap: 10, margin: "12px 0" }}>
+            <div className="skeleton" style={{ height: 52 }} />
+            <div className="skeleton" style={{ height: 52 }} />
+          </div>
+        )}
         {!audit && loaded && (
           <>
             <h2>
@@ -614,42 +670,206 @@ export function ActionInbox({
           </>
         )}
         <h2>
-          {audit ? tr("业务动作", "Business Actions") : tr("我的申请", "My Requests")}{" "}
-          <small>{tr(`最近 ${audit ? 250 : 50} 条`, `Latest ${audit ? 250 : 50}`)}</small>
+          {audit ? tr("业务动作记录", "Business Actions") : tr("我的申请", "My Requests")}{" "}
+          <small>{tr(`显示 ${filteredRecords.length} / ${records.length} 条`, `Showing ${filteredRecords.length} / ${records.length}`)}</small>
         </h2>
         {records.length > 0 && (
-          <input
-            className="ticket-filter"
-            aria-label={tr("搜索申请", "Search requests")}
-            placeholder={tr("按名称、申请编号或回执搜索", "Search by name, request ID, or receipt")}
-            value={filter}
-            onChange={(e) => setFilter(e.target.value)}
-          />
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", marginBottom: 10 }}>
+            <input
+              className="input"
+              style={{ flex: 1, minWidth: 220 }}
+              aria-label={tr("搜索申请", "Search requests")}
+              placeholder={tr("按名称、申请编号、申请人或回执搜索（不区分大小写）", "Search by name, request ID, actor, or receipt")}
+              value={filter}
+              onChange={(e) => setFilter(e.target.value)}
+            />
+            <select
+              className="input"
+              style={{ width: 150 }}
+              value={stateFilter}
+              onChange={(e) => setStateFilter(e.target.value)}
+            >
+              <option value="all">{tr("全部状态", "All States")}</option>
+              <option value="pending">{tr("待审批", "Pending")}</option>
+              <option value="approved">{tr("已批准", "Approved")}</option>
+              <option value="succeeded">{tr("已执行", "Succeeded")}</option>
+              <option value="rejected">{tr("已拒绝", "Rejected")}</option>
+              <option value="failed">{tr("执行失败", "Failed")}</option>
+            </select>
+          </div>
         )}
-        {loaded && !records.length && (
+        {loaded && !filteredRecords.length && (
           <p>
             {audit
-              ? tr("暂无业务动作记录。", "No business action records yet.")
+              ? tr("暂无匹配的业务动作记录。", "No matching business action records.")
               : tr(
-                  "在决策台查询后，可从符合条件的结果发起申请。",
-                  "Run a query in Decision Desk to submit a request from eligible results.",
+                  "在问答台查询后，可从符合条件的结果发起申请。",
+                  "Run a query in Query Desk to submit a request from eligible results.",
                 )}
           </p>
         )}
-        {records
-          .filter((t) =>
-            [t.label, t.id, t.actor, t.reviewer, t.history.at(-1)?.note].join(" ").includes(filter.trim()),
-          )
-          .map((t) => (
-            <TicketRecord ticket={t} key={t.id} />
-          ))}
+        {filteredRecords.map((t) => (
+          <TicketRecord ticket={t} key={t.id} />
+        ))}
         {audit && (
-          <details>
-            <summary>{tr("接口访问记录 · 最近 250 条", "API Access Log · Latest 250")}</summary>
-            <ResultTable rows={raw} />
-          </details>
+          <section className="panel" style={{ padding: 14, marginTop: 18 }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap", marginBottom: 12 }}>
+              <div style={{ fontWeight: 600, fontSize: 13.5 }}>
+                {tr(`接口访问审计（${auditRows.length} 条）`, `API Access Audit (${auditRows.length})`)}
+              </div>
+              <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                <input
+                  className="input"
+                  style={{ width: 180 }}
+                  placeholder={tr("搜索操作或详情…", "Filter operation / detail…")}
+                  value={auditQuery}
+                  onChange={(e) => setAuditQuery(e.target.value)}
+                />
+                <input
+                  className="input"
+                  style={{ width: 130 }}
+                  placeholder={tr("操作人…", "Actor…")}
+                  value={auditActor}
+                  onChange={(e) => setAuditActor(e.target.value)}
+                />
+                <select
+                  className="input"
+                  style={{ width: 120 }}
+                  value={auditStatusFilter}
+                  onChange={(e) => setAuditStatusFilter(e.target.value as "all" | "ok" | "error")}
+                >
+                  <option value="all">{tr("全部状态码", "All HTTP")}</option>
+                  <option value="ok">{tr("成功 (2xx/3xx)", "OK (2xx/3xx)")}</option>
+                  <option value="error">{tr("异常 (4xx/5xx)", "Errors (4xx+)")}</option>
+                </select>
+              </div>
+            </div>
+            {auditLoading ? (
+              <div style={{ display: "grid", gap: 8 }}>
+                <div className="skeleton" style={{ height: 26 }} />
+                <div className="skeleton" style={{ height: 26 }} />
+              </div>
+            ) : (
+              <ResultTable rows={auditRows.length > 0 ? auditRows : raw} />
+            )}
+          </section>
         )}
       </div>
+
+      {/* Right Slide-Over Drawer for Approval / Reject / Execute / Reconcile */}
+      {drawerOp && (
+        <div className="drawer-backdrop" onClick={() => setDrawerOp(null)}>
+          <div className="drawer-panel" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-head">
+              <div>
+                <h2 style={{ margin: 0, fontSize: 16 }}>
+                  {drawerOp.op === "approve"
+                    ? tr("审批通过确认", "Confirm Approval")
+                    : drawerOp.op === "reject"
+                    ? tr("驳回动作申请", "Reject Action Request")
+                    : drawerOp.op === "execute"
+                    ? tr("执行受控动作", "Execute Governed Action")
+                    : tr("人工回执对账核销", "Manual Receipt Reconciliation")}
+                </h2>
+                <p style={{ margin: "2px 0 0", fontSize: 12, color: "var(--ink-muted)" }}>
+                  {drawerOp.ticket.label} · <span className="mono">{drawerOp.ticket.id}</span>
+                </p>
+              </div>
+              <button type="button" className="btn btn-icon btn-ghost" onClick={() => setDrawerOp(null)}>
+                ×
+              </button>
+            </div>
+            <div style={{ flex: 1, overflowY: "auto", padding: 18, display: "grid", gap: 12, alignContent: "start" }}>
+              <div className="panel" style={{ padding: 12, background: "var(--bg-muted)", fontSize: 12.5 }}>
+                <div>
+                  <strong>{tr("动作标识：", "Action: ")}</strong>
+                  <span className="mono">{drawerOp.ticket.action}</span>
+                </div>
+                <div style={{ marginTop: 4 }}>
+                  <strong>{tr("申请人：", "Requester: ")}</strong>
+                  {drawerOp.ticket.actor}
+                </div>
+                {total(drawerOp.ticket.decision, lang, tr) && (
+                  <div style={{ marginTop: 4 }}>
+                    <strong>{tr("影响范围：", "Impact: ")}</strong>
+                    {total(drawerOp.ticket.decision, lang, tr)}
+                  </div>
+                )}
+              </div>
+
+              {drawerOp.op === "execute" && (
+                <div
+                  style={{
+                    padding: "10px 12px",
+                    borderRadius: 8,
+                    background: "rgba(245,158,11,0.1)",
+                    fontSize: 12.5,
+                    color: "#92400e",
+                  }}
+                >
+                  {tr(
+                    "确认后将直接调用目标业务系统执行，并可能产生不可撤销的变更。",
+                    "Confirming will invoke the target system and may apply irreversible changes.",
+                  )}
+                </div>
+              )}
+
+              {drawerOp.op === "manual" && (
+                <div>
+                  <label className="form-label">
+                    {tr("目标账本核实的回执编号 *", "Verified Target Ledger Receipt ID *")}
+                  </label>
+                  <input
+                    className="input mono"
+                    autoFocus
+                    placeholder="RCPT-2026..."
+                    value={drawerReceipt}
+                    onChange={(e) => setDrawerReceipt(e.target.value)}
+                  />
+                </div>
+              )}
+
+              {(drawerOp.op === "reject" || drawerOp.op === "manual" || drawerOp.op === "approve") && (
+                <div>
+                  <label className="form-label">
+                    {drawerOp.op === "reject"
+                      ? tr("拒绝原因", "Rejection Reason")
+                      : drawerOp.op === "manual"
+                      ? tr("对账依据说明", "Reconciliation Note")
+                      : tr("审批意见（选填）", "Approval Note (Optional)")}
+                  </label>
+                  <textarea
+                    className="textarea"
+                    rows={4}
+                    placeholder={tr("填写说明，将记入审计追踪…", "Recorded in audit trail…")}
+                    value={drawerNote}
+                    onChange={(e) => setDrawerNote(e.target.value)}
+                  />
+                </div>
+              )}
+            </div>
+            <div style={{ padding: "12px 18px", borderTop: "1px solid var(--border-subtle)", display: "flex", justifyContent: "flex-end", gap: 8 }}>
+              <button type="button" className="btn" onClick={() => setDrawerOp(null)}>
+                {tr("取消", "Cancel")}
+              </button>
+              <button
+                type="button"
+                className="btn btn-primary"
+                disabled={busy || (drawerOp.op === "manual" && !drawerReceipt.trim())}
+                onClick={() => void executeOp(drawerOp.ticket, drawerOp.op, drawerNote, drawerReceipt)}
+              >
+                {drawerOp.op === "approve"
+                  ? tr("确认批准", "Confirm Approve")
+                  : drawerOp.op === "reject"
+                  ? tr("确认驳回", "Confirm Reject")
+                  : drawerOp.op === "execute"
+                  ? tr("立即执行", "Execute Now")
+                  : tr("核销回执", "Reconcile Receipt")}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </main>
   );
 }

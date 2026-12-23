@@ -1,26 +1,31 @@
 import { ActionReview } from "./ActionDefinitions";
-import { Fragment, useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
   ArrowRight,
   BarChart3,
+  BookOpen,
   Boxes,
   Check,
   CheckCheck,
   CheckCircle2,
+  Code2,
   Database,
   FileText,
   GitFork,
   ListChecks,
   Network,
+  Pencil,
   Scale,
   ShieldAlert,
   SkipForward,
+  Terminal,
   XCircle,
 } from "lucide-react";
 import { useI18n } from "../i18n";
 import type { ChangesetDetail, ChangesetItem, ChangesetSummary, DataSource } from "../types";
 import { CopilotPanel } from "./CopilotPanel";
+import { MarkdownText } from "./MarkdownText";
 import { OntologyGraphCanvas } from "./OntologyGraphCanvas";
 
 interface Props {
@@ -32,17 +37,35 @@ interface Props {
   busy: boolean;
   onSelectChangeset: (csId: string) => Promise<void>;
   onSelectItem: (itemId: string) => void;
-  onItemDecision: (itemId: string, status: "approved" | "rejected") => Promise<void>;
+  onItemDecision: (
+    itemId: string,
+    status: "approved" | "rejected" | "amended",
+    choice?: string,
+    payloadPatch?: Record<string, unknown>,
+  ) => Promise<void>;
   onBatchApproveP2: () => Promise<void>;
   onPublish: () => Promise<void>;
   onSendChat: (message: string) => Promise<void>;
   onOpenMining?: () => void;
 }
 
-const KIND_META: Record<
-  ChangesetItem["entity_kind"],
-  { labelZh: string; labelEn: string; actionLabelZh: string; actionLabelEn: string; icon: typeof Boxes }
-> = {
+export interface KindMetaEntry {
+  labelZh: string;
+  labelEn: string;
+  actionLabelZh: string;
+  actionLabelEn: string;
+  icon: typeof Boxes;
+}
+
+const DEFAULT_KIND_META: KindMetaEntry = {
+  labelZh: "本体变更",
+  labelEn: "Ontology Change",
+  actionLabelZh: "复核变更内容",
+  actionLabelEn: "Review Proposed Change",
+  icon: Boxes,
+};
+
+export const KIND_META: Record<string, KindMetaEntry> = {
   action: {
     labelZh: "业务动作",
     labelEn: "Business Action",
@@ -106,7 +129,36 @@ const KIND_META: Record<
     actionLabelEn: "New Business Rule",
     icon: Scale,
   },
+  operator: {
+    labelZh: "查询算子",
+    labelEn: "Query Operator",
+    actionLabelZh: "新增查询算子",
+    actionLabelEn: "New Query Operator",
+    icon: Terminal,
+  },
+  playbook: {
+    labelZh: "场景手册",
+    labelEn: "Scenario Playbook",
+    actionLabelZh: "复核场景手册",
+    actionLabelEn: "Review Scenario Playbook",
+    icon: BookOpen,
+  },
+  wiki: {
+    labelZh: "概念 Wiki",
+    labelEn: "Concept Wiki",
+    actionLabelZh: "复核概念说明",
+    actionLabelEn: "Review Concept Wiki",
+    icon: FileText,
+  },
 };
+
+export function getKindMeta(entityKind: string): KindMetaEntry {
+  return KIND_META[entityKind] || {
+    ...DEFAULT_KIND_META,
+    labelZh: entityKind || DEFAULT_KIND_META.labelZh,
+    labelEn: entityKind || DEFAULT_KIND_META.labelEn,
+  };
+}
 
 const STATUS_LABEL: Record<
   ChangesetItem["decision_status"],
@@ -181,7 +233,26 @@ function getItemSubtitle(item: ChangesetItem, tr: (zh: string, en: string) => st
   if (item.entity_kind === "conflict") {
     return String(p.conflict_type || tr("跨源定义不一致", "Cross-source definition mismatch"));
   }
-  return String(p.rule_type || tr("业务约束", "Business Constraint"));
+  if (item.entity_kind === "playbook") {
+    const bindings = ((p.bindings as unknown[] | undefined) || []).length;
+    return String(p.when_to_use || (bindings > 0 ? tr(`绑定 ${bindings} 项资产`, `Bound to ${bindings} assets`) : tr("整篇场景手册", "Full-doc Playbook")));
+  }
+  if (item.entity_kind === "wiki") {
+    const bindings = ((p.bindings as Array<{ target_name?: string }> | undefined) || []);
+    return bindings[0]?.target_name
+      ? tr(`概念说明 · ${bindings[0].target_name}`, `Concept Wiki · ${bindings[0].target_name}`)
+      : tr("概念说明文档", "Concept Wiki Document");
+  }
+  if (item.entity_kind === "operator") {
+    const cls = String(p.bound_class_name || p.class_name || "");
+    const kind = String(p.binding_kind || "sql_template");
+    return cls ? `${cls} · ${kind}` : kind;
+  }
+  if (item.entity_kind === "recipe") {
+    const steps = ((p.steps as unknown[] | undefined) || []).length;
+    return tr(`${steps} 步联邦计算`, `${steps}-step federated recipe`);
+  }
+  return String(p.rule_type || p.summary || tr("业务约束", "Business Constraint"));
 }
 
 function defaultConfirmPrompt(item: ChangesetItem, tr: (zh: string, en: string) => string): string {
@@ -209,6 +280,24 @@ function defaultConfirmPrompt(item: ChangesetItem, tr: (zh: string, en: string) 
     return tr(
       "请确认两个实体之间的关联方向、基数与关联字段是否正确。",
       "Confirm that the relation direction, cardinality, and join keys between the two entities are correct.",
+    );
+  }
+  if (item.entity_kind === "playbook") {
+    return tr(
+      "请核对场景手册的适用条件、排查步骤与关联对象是否正确。发布后将整篇提供给业务人员与 Agent 消费。",
+      "Verify the playbook's applicability, steps, and bound objects. Published playbooks are served whole to users and agents.",
+    );
+  }
+  if (item.entity_kind === "wiki") {
+    return tr(
+      "请确认该概念说明的业务释义与挂载对象是否准确。",
+      "Confirm that this Concept Wiki explanation and target binding are accurate.",
+    );
+  }
+  if (item.entity_kind === "operator") {
+    return tr(
+      "请确认只读查询算子的必填入参、底层绑定与示例参数是否安全可用。",
+      "Verify that this read-only query operator's input contract, binding spec, and sample params are safe and valid.",
     );
   }
   if (item.entity_kind === "action")
@@ -245,6 +334,12 @@ export function ReviewWorkbench({
   const { tr } = useI18n();
   const [queueFilter, setQueueFilter] = useState<"pending" | "all">("all");
   const [stageMode, setStageMode] = useState<"card" | "graph">("card");
+  const [editingInline, setEditingInline] = useState(false);
+  const [editDisplayName, setEditDisplayName] = useState("");
+  const [editDescription, setEditDescription] = useState("");
+  const [editSql, setEditSql] = useState("");
+  const [editMarkdown, setEditMarkdown] = useState("");
+  const [editProps, setEditProps] = useState<Array<Record<string, unknown>>>([]);
 
   const items = useMemo(() => csDetail?.items ?? [], [csDetail]);
   const isPublished = csDetail?.changeset.status === "published";
@@ -282,6 +377,47 @@ export function ReviewWorkbench({
     [items, orderedItems, selectedItemId]
   );
 
+  useEffect(() => {
+    setEditingInline(false);
+  }, [selectedItem?.id]);
+
+  const startInlineEdit = (item: ChangesetItem) => {
+    const p = item.payload_json;
+    setEditDisplayName(String(p.display_name || p.title || p.name || ""));
+    setEditDescription(String(p.description || p.summary || ""));
+    setEditSql(String(p.sql_expression || p.expression || ""));
+    setEditMarkdown(String(p.content_markdown || ""));
+    setEditProps(
+      Array.isArray(p.properties)
+        ? (p.properties as Array<Record<string, unknown>>).map((pr) => ({ ...pr }))
+        : [],
+    );
+    setEditingInline(true);
+  };
+
+  const saveInlineEdit = async (item: ChangesetItem) => {
+    const patch: Record<string, unknown> = {};
+    if (item.entity_kind === "playbook" || item.entity_kind === "wiki") {
+      if (editDisplayName.trim()) patch.title = editDisplayName.trim();
+      patch.summary = editDescription.trim();
+      if (editMarkdown.trim()) patch.content_markdown = editMarkdown;
+    } else {
+      if (editDisplayName.trim()) patch.display_name = editDisplayName.trim();
+      patch.description = editDescription.trim();
+      if (item.entity_kind === "metric" && editSql.trim()) {
+        patch.sql_expression = editSql.trim();
+      }
+      if (item.entity_kind === "rule" && editSql.trim()) {
+        patch.expression = editSql.trim();
+      }
+      if (item.entity_kind === "class" && editProps.length > 0) {
+        patch.properties = editProps;
+      }
+    }
+    await onItemDecision(item.id, "amended", undefined, patch);
+    setEditingInline(false);
+  };
+
   const nextPendingItem = useMemo(() => {
     if (!selectedItem) return orderedItems.find((i) => i.decision_status === "pending") || null;
     const pendingList = orderedItems.filter((i) => i.decision_status === "pending");
@@ -291,11 +427,15 @@ export function ReviewWorkbench({
     return pendingList[(curIdx + 1) % pendingList.length] || null;
   }, [orderedItems, selectedItem]);
 
-  const handleDecisionAndAdvance = async (item: ChangesetItem, status: "approved" | "rejected") => {
+  const handleDecisionAndAdvance = async (
+    item: ChangesetItem,
+    status: "approved" | "rejected",
+    choice?: string,
+  ) => {
     const pendingAfter = orderedItems.filter(
       (i) => i.decision_status === "pending" && i.id !== item.id
     );
-    await onItemDecision(item.id, status);
+    await onItemDecision(item.id, status, choice);
     if (pendingAfter.length > 0) {
       onSelectItem(pendingAfter[0].id);
     }
@@ -509,8 +649,8 @@ export function ReviewWorkbench({
                   {bucketItems.map((it) => {
                     const title = getItemTitle(it);
                     const sub = getItemSubtitle(it, tr);
-                    const kindMeta = KIND_META[it.entity_kind];
-                    const stMeta = STATUS_LABEL[it.decision_status];
+                    const kindMeta = getKindMeta(it.entity_kind);
+                    const stMeta = STATUS_LABEL[it.decision_status] || STATUS_LABEL.pending;
                     const isDone = it.decision_status !== "pending";
                     const isRejected = it.decision_status === "rejected";
                     return (
@@ -587,20 +727,20 @@ export function ReviewWorkbench({
                       className={`tag ${
                         selectedItem.entity_kind === "conflict"
                           ? "tag-negative"
-                          : selectedItem.entity_kind === "metric"
+                          : selectedItem.entity_kind === "metric" || selectedItem.entity_kind === "operator"
                           ? "tag-accent"
                           : ""
                       }`}
                     >
                       {tr(
-                        KIND_META[selectedItem.entity_kind].actionLabelZh,
-                        KIND_META[selectedItem.entity_kind].actionLabelEn,
+                        getKindMeta(selectedItem.entity_kind).actionLabelZh,
+                        getKindMeta(selectedItem.entity_kind).actionLabelEn,
                       )}
                     </span>
-                    <span className={`tag ${STATUS_LABEL[selectedItem.decision_status].tagClass}`}>
+                    <span className={`tag ${(STATUS_LABEL[selectedItem.decision_status] || STATUS_LABEL.pending).tagClass}`}>
                       {tr(
-                        STATUS_LABEL[selectedItem.decision_status].textZh,
-                        STATUS_LABEL[selectedItem.decision_status].textEn,
+                        (STATUS_LABEL[selectedItem.decision_status] || STATUS_LABEL.pending).textZh,
+                        (STATUS_LABEL[selectedItem.decision_status] || STATUS_LABEL.pending).textEn,
                       )}
                     </span>
                     <span className="tag">
@@ -642,17 +782,53 @@ export function ReviewWorkbench({
 
                   {!isPublished ? (
                     <div className="decision-action-bar">
-                      <button
-                        type="button"
-                        className="btn btn-primary"
-                        disabled={busy}
-                        onClick={() => void handleDecisionAndAdvance(selectedItem, "approved")}
-                      >
-                        <Check size={15} strokeWidth={1.7} />
-                        {nextPendingItem && nextPendingItem.id !== selectedItem.id
-                          ? tr("确认通过并看下一项", "Approve & Next")
-                          : tr("确认通过", "Approve")}
-                      </button>
+                      {selectedItem.entity_kind === "conflict" ? (
+                        <>
+                          <button
+                            type="button"
+                            className="btn btn-primary"
+                            disabled={busy}
+                            onClick={() => void handleDecisionAndAdvance(selectedItem, "approved", "code")}
+                          >
+                            <Code2 size={15} strokeWidth={1.6} />
+                            {tr("按代码/库表口径确认", "Follow Code / DB")}
+                          </button>
+                          <button
+                            type="button"
+                            className="btn"
+                            disabled={busy}
+                            onClick={() => void handleDecisionAndAdvance(selectedItem, "approved", "doc")}
+                          >
+                            <FileText size={15} strokeWidth={1.6} />
+                            {tr("按业务文档口径确认", "Follow Business Doc")}
+                          </button>
+                        </>
+                      ) : (
+                        <button
+                          type="button"
+                          className="btn btn-primary"
+                          disabled={busy}
+                          onClick={() => void handleDecisionAndAdvance(selectedItem, "approved")}
+                        >
+                          <Check size={15} strokeWidth={1.7} />
+                          {nextPendingItem && nextPendingItem.id !== selectedItem.id
+                            ? tr("确认通过并看下一项", "Approve & Next")
+                            : tr("确认通过", "Approve")}
+                        </button>
+                      )}
+                      {["class", "metric", "relation", "rule", "playbook", "wiki", "operator"].includes(
+                        selectedItem.entity_kind,
+                      ) && (
+                        <button
+                          type="button"
+                          className="btn"
+                          disabled={busy}
+                          onClick={() => (editingInline ? setEditingInline(false) : startInlineEdit(selectedItem))}
+                        >
+                          <Pencil size={14} strokeWidth={1.6} />
+                          {editingInline ? tr("取消修订", "Cancel Edit") : tr("就地修订", "Edit Inline")}
+                        </button>
+                      )}
                       <button
                         type="button"
                         className="btn"
@@ -683,6 +859,123 @@ export function ReviewWorkbench({
                     </div>
                   )}
                 </div>
+
+                {/* Inline Revision Panel */}
+                {editingInline && !isPublished && (
+                  <div
+                    className="decision-section"
+                    style={{
+                      padding: 14,
+                      borderRadius: 10,
+                      border: "1px solid var(--border-strong)",
+                      background: "var(--bg-muted)",
+                    }}
+                  >
+                    <div className="decision-sec-title" style={{ marginBottom: 10 }}>
+                      {tr("就地修订提案内容（保存后自动标记为已修订）", "Inline Revision (Marks item as Amended on save)")}
+                    </div>
+                    <div style={{ display: "grid", gap: 10 }}>
+                      <div>
+                        <label style={{ fontSize: 12, color: "var(--ink-muted)", display: "block", marginBottom: 4 }}>
+                          {selectedItem.entity_kind === "playbook" || selectedItem.entity_kind === "wiki"
+                            ? tr("文档标题", "Document Title")
+                            : tr("显示名称", "Display Name")}
+                        </label>
+                        <input
+                          className="input"
+                          value={editDisplayName}
+                          onChange={(e) => setEditDisplayName(e.target.value)}
+                        />
+                      </div>
+                      <div>
+                        <label style={{ fontSize: 12, color: "var(--ink-muted)", display: "block", marginBottom: 4 }}>
+                          {selectedItem.entity_kind === "playbook" || selectedItem.entity_kind === "wiki"
+                            ? tr("一句话摘要", "Summary")
+                            : tr("业务说明", "Description")}
+                        </label>
+                        <textarea
+                          className="textarea"
+                          rows={3}
+                          value={editDescription}
+                          onChange={(e) => setEditDescription(e.target.value)}
+                        />
+                      </div>
+                      {(selectedItem.entity_kind === "metric" || selectedItem.entity_kind === "rule") && (
+                        <div>
+                          <label style={{ fontSize: 12, color: "var(--ink-muted)", display: "block", marginBottom: 4 }}>
+                            {selectedItem.entity_kind === "metric"
+                              ? tr("SQL 计算口径", "SQL Expression")
+                              : tr("规则表达式", "Rule Expression")}
+                          </label>
+                          <textarea
+                            className="textarea mono"
+                            rows={4}
+                            value={editSql}
+                            onChange={(e) => setEditSql(e.target.value)}
+                          />
+                        </div>
+                      )}
+                      {(selectedItem.entity_kind === "playbook" || selectedItem.entity_kind === "wiki") && (
+                        <div>
+                          <label style={{ fontSize: 12, color: "var(--ink-muted)", display: "block", marginBottom: 4 }}>
+                            {tr("完整正文 (Markdown)", "Full Content (Markdown)")}
+                          </label>
+                          <textarea
+                            className="textarea mono"
+                            rows={8}
+                            value={editMarkdown}
+                            onChange={(e) => setEditMarkdown(e.target.value)}
+                          />
+                        </div>
+                      )}
+                      {selectedItem.entity_kind === "class" && editProps.length > 0 && (
+                        <div>
+                          <label style={{ fontSize: 12, color: "var(--ink-muted)", display: "block", marginBottom: 6 }}>
+                            {tr("敏感字段 (PII) 快速开关", "Quick PII Field Toggles")}
+                          </label>
+                          <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+                            {editProps.map((prop, idx) => (
+                              <label
+                                key={String(prop.name || idx)}
+                                className="tag"
+                                style={{
+                                  cursor: "pointer",
+                                  background: prop.is_pii ? "rgba(220,38,38,0.12)" : "var(--bg-surface)",
+                                  borderColor: prop.is_pii ? "var(--sem-negative)" : "var(--border-subtle)",
+                                }}
+                              >
+                                <input
+                                  type="checkbox"
+                                  checked={Boolean(prop.is_pii)}
+                                  onChange={(e) => {
+                                    const next = [...editProps];
+                                    next[idx] = { ...next[idx], is_pii: e.target.checked };
+                                    setEditProps(next);
+                                  }}
+                                  style={{ marginRight: 4 }}
+                                />
+                                <span className="mono">{String(prop.name)}</span>
+                              </label>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                      <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
+                        <button type="button" className="btn" onClick={() => setEditingInline(false)}>
+                          {tr("取消", "Cancel")}
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-primary"
+                          disabled={busy}
+                          onClick={() => void saveInlineEdit(selectedItem)}
+                        >
+                          <Check size={14} /> {tr("保存修订", "Save Amendment")}
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                )}
 
                 {/* 3. Concrete Proposal Payload Preview (What You Are Actually Approving) */}
                 {selectedItem.entity_kind === "action" && (
@@ -846,6 +1139,149 @@ export function ReviewWorkbench({
                         {String(selectedItem.payload_json.expression)}
                       </pre>
                     )}
+                  </div>
+                )}
+
+                {(selectedItem.entity_kind === "playbook" || selectedItem.entity_kind === "wiki") && (
+                  <div className="decision-section">
+                    <div className="decision-sec-title">
+                      {selectedItem.entity_kind === "playbook"
+                        ? tr("变更内容 · 场景手册全文", "Change Details · Scenario Playbook")
+                        : tr("变更内容 · 概念 Wiki 说明", "Change Details · Concept Wiki")}
+                    </div>
+                    {Boolean(selectedItem.payload_json.when_to_use) && (
+                      <div
+                        style={{
+                          padding: "8px 12px",
+                          borderRadius: 8,
+                          background: "var(--bg-muted)",
+                          fontSize: 12.5,
+                          marginBottom: 8,
+                        }}
+                      >
+                        <strong>{tr("适用场景：", "When to use: ")}</strong>
+                        {String(selectedItem.payload_json.when_to_use)}
+                      </div>
+                    )}
+                    {Array.isArray(selectedItem.payload_json.bindings) &&
+                      (selectedItem.payload_json.bindings as Array<Record<string, unknown>>).length > 0 && (
+                        <div className="inspector-chips" style={{ marginBottom: 8 }}>
+                          {(selectedItem.payload_json.bindings as Array<Record<string, unknown>>).map((b, idx) => (
+                            <span key={idx} className="tag mono">
+                              {String(b.target_kind || "object")} · {String(b.target_name || "")}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                    {Boolean(selectedItem.payload_json.content_markdown) && (
+                      <div
+                        className="panel"
+                        style={{
+                          padding: "12px 16px",
+                          maxHeight: 360,
+                          overflowY: "auto",
+                          background: "var(--bg-surface)",
+                        }}
+                      >
+                        <MarkdownText content={String(selectedItem.payload_json.content_markdown)} />
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {selectedItem.entity_kind === "operator" && (
+                  <div className="decision-section">
+                    <div className="decision-sec-title">
+                      {tr("变更内容 · 只读查询算子契约", "Change Details · Query Operator Contract")}
+                    </div>
+                    <div className="decision-kv-grid">
+                      <div>
+                        <span className="decision-kv-k">{tr("挂载对象", "Bound Object")}</span>
+                        <div className="decision-kv-v mono">
+                          {String(selectedItem.payload_json.bound_class_name || selectedItem.payload_json.class_name || "—")}
+                        </div>
+                      </div>
+                      <div>
+                        <span className="decision-kv-k">{tr("底层绑定方式", "Binding Kind")}</span>
+                        <div className="decision-kv-v mono">
+                          {String(selectedItem.payload_json.binding_kind || "sql_template")}
+                        </div>
+                      </div>
+                    </div>
+                    {Boolean(selectedItem.payload_json.description) && (
+                      <p className="decision-body-text" style={{ marginTop: 8 }}>
+                        {renderInlineRichText(String(selectedItem.payload_json.description))}
+                      </p>
+                    )}
+                    {Boolean(selectedItem.payload_json.binding_spec_json || selectedItem.payload_json.binding_spec) && (
+                      <pre className="code-block" style={{ marginTop: 8, fontSize: 12, whiteSpace: "pre-wrap" }}>
+                        {JSON.stringify(
+                          selectedItem.payload_json.binding_spec_json || selectedItem.payload_json.binding_spec,
+                          null,
+                          2,
+                        )}
+                      </pre>
+                    )}
+                  </div>
+                )}
+
+                {selectedItem.entity_kind === "conflict" && (
+                  <div className="decision-section">
+                    <div className="decision-sec-title">
+                      {tr("变更内容 · 冲突详情与涉及来源", "Change Details · Conflict Details & Sources")}
+                    </div>
+                    {Boolean(selectedItem.payload_json.description) && (
+                      <p className="decision-body-text">
+                        {renderInlineRichText(String(selectedItem.payload_json.description))}
+                      </p>
+                    )}
+                    {Array.isArray(selectedItem.payload_json.involved_refs) &&
+                      (selectedItem.payload_json.involved_refs as Array<Record<string, unknown>>).length > 0 && (
+                        <div className="decision-evidence-grid" style={{ marginTop: 8 }}>
+                          {(selectedItem.payload_json.involved_refs as Array<Record<string, unknown>>).map((ref, idx) => (
+                            <div key={idx} className="decision-evidence-card">
+                              <div className="decision-evidence-head">
+                                <span className="tag">{String(ref.source || ref.type || `Source #${idx + 1}`)}</span>
+                                <span className="mono" style={{ fontSize: 11.5, color: "var(--ink-muted)" }}>
+                                  {String(ref.ref || ref.location || "")}
+                                </span>
+                              </div>
+                              <div className="decision-evidence-summary">
+                                {String(ref.value || ref.definition || ref.summary || JSON.stringify(ref))}
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                  </div>
+                )}
+
+                {selectedItem.entity_kind === "recipe" && (
+                  <div className="decision-section">
+                    <div className="decision-sec-title">
+                      {tr("变更内容 · 联邦计算方案步骤", "Change Details · Execution Recipe Steps")}
+                    </div>
+                    {Boolean(selectedItem.payload_json.summary) && (
+                      <p className="decision-body-text">{String(selectedItem.payload_json.summary)}</p>
+                    )}
+                    {Array.isArray(selectedItem.payload_json.steps) && (
+                      <pre className="code-block" style={{ marginTop: 8, fontSize: 12, whiteSpace: "pre-wrap" }}>
+                        {JSON.stringify(selectedItem.payload_json.steps, null, 2)}
+                      </pre>
+                    )}
+                  </div>
+                )}
+
+                {(selectedItem.entity_kind === "import" || selectedItem.entity_kind === "retire_action") && (
+                  <div className="decision-section">
+                    <div className="decision-sec-title">
+                      {selectedItem.entity_kind === "import"
+                        ? tr("变更内容 · 外部导入摘要", "Change Details · Import Summary")
+                        : tr("变更内容 · 动作停用摘要", "Change Details · Action Retirement Summary")}
+                    </div>
+                    <pre className="code-block" style={{ fontSize: 12, whiteSpace: "pre-wrap" }}>
+                      {JSON.stringify(selectedItem.payload_json, null, 2)}
+                    </pre>
                   </div>
                 )}
 

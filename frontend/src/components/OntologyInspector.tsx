@@ -95,7 +95,7 @@ interface Props {
   onSelectEdge: (edgeId: string) => void;
   onOpenFocusOnNode: (nodeId: string) => void;
   onPulse: () => void;
-  onJumpToPlayground: () => void;
+  onJumpToPlayground: (prefillQuestion?: string) => void;
 }
 
 export function OntologyInspector({
@@ -432,9 +432,16 @@ export function OntologyInspector({
             type="button"
             className="btn btn-primary btn-sm"
             style={{ flex: 1 }}
-            onClick={onJumpToPlayground}
+            onClick={() =>
+              onJumpToPlayground(
+                tr(
+                  `查询 ${selectedEdge.source_display_name || selectedEdge.source_class_name || ""} 通过「${relTitle}」关联的 ${selectedEdge.target_display_name || selectedEdge.target_class_name || ""}`,
+                  `Query ${selectedEdge.source_class_name || ""} linked via ${relTitle} to ${selectedEdge.target_class_name || ""}`,
+                ),
+              )
+            }
           >
-            <Search size={13} strokeWidth={1.6} /> {tr("在检索验证测试", "Test in Query Lab")}
+            <Search size={13} strokeWidth={1.6} /> {tr("在问答台试查", "Test in Query Desk")}
           </button>
         </div>
       </aside>
@@ -588,8 +595,20 @@ export function OntologyInspector({
           <button type="button" className="btn btn-sm" onClick={() => onOpenFocusOnNode(selectedMetric.id)}>
             <Compass size={13} strokeWidth={1.6} /> {tr("1 跳血缘", "1-Hop Focus")}
           </button>
-          <button type="button" className="btn btn-primary btn-sm" style={{ flex: 1 }} onClick={onJumpToPlayground}>
-            <Search size={13} strokeWidth={1.6} /> {tr("在检索验证测试", "Test in Query Lab")}
+          <button
+            type="button"
+            className="btn btn-primary btn-sm"
+            style={{ flex: 1 }}
+            onClick={() =>
+              onJumpToPlayground(
+                tr(
+                  `查询指标 ${selectedMetric.display_name || selectedMetric.name}`,
+                  `Query metric ${selectedMetric.display_name || selectedMetric.name}`,
+                ),
+              )
+            }
+          >
+            <Search size={13} strokeWidth={1.6} /> {tr("在问答台试查", "Test in Query Desk")}
           </button>
         </div>
       </aside>
@@ -1029,8 +1048,20 @@ export function OntologyInspector({
           <button type="button" className="btn btn-sm" onClick={() => onOpenFocusOnNode(selectedClass.id)}>
             <Compass size={13} strokeWidth={1.6} /> {tr("1 跳焦点子图", "Focus 1-Hop")}
           </button>
-          <button type="button" className="btn btn-primary btn-sm" style={{ flex: 1 }} onClick={onJumpToPlayground}>
-            <Search size={13} strokeWidth={1.6} /> {tr("在检索验证测试", "Test in Query Lab")}
+          <button
+            type="button"
+            className="btn btn-primary btn-sm"
+            style={{ flex: 1 }}
+            onClick={() =>
+              onJumpToPlayground(
+                tr(
+                  `查询 ${selectedClass.display_name || selectedClass.name} 的最新记录`,
+                  `Show latest ${selectedClass.display_name || selectedClass.name} records`,
+                ),
+              )
+            }
+          >
+            <Search size={13} strokeWidth={1.6} /> {tr("在问答台试查", "Test in Query Desk")}
           </button>
         </div>
       </aside>

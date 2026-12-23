@@ -191,6 +191,31 @@ async def api_patch_doc(
     return {"ok": True, "doc": serialize_doc_detail(doc)}
 
 
+@router.delete("/api/v1/namespaces/{slug}/playbooks/{doc_slug}")
+async def api_delete_doc(
+    slug: str,
+    doc_slug: str,
+    session: AsyncSession = Depends(get_db_session),
+) -> dict[str, Any]:
+    """Delete a Playbook or Concept Wiki and its object/relation bindings."""
+    from sqlalchemy import select
+
+    from ontopulse.models.orm import KnowledgeDoc
+
+    ns = await get_namespace_or_404(session, slug)
+    doc = await session.scalar(
+        select(KnowledgeDoc).where(
+            KnowledgeDoc.namespace_id == ns.id,
+            KnowledgeDoc.slug == doc_slug,
+        )
+    )
+    if doc is None:
+        raise HTTPException(status_code=404, detail=f"未找到文档：{doc_slug}")
+    await session.delete(doc)
+    await session.flush()
+    return {"deleted": True, "slug": doc_slug}
+
+
 @router.get("/api/v1/namespaces/{slug}/wikis")
 async def api_list_wikis(
     slug: str,

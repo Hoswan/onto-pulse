@@ -50,6 +50,10 @@ async def process_one_job(worker_id: str, *, job_id_filter: uuid.UUID | None = N
         if job is None or job.locked_by != worker_id or job.status != JobStatus.RUNNING:
             return True
         try:
+            # Refresh persisted LLM settings so worker replicas always reflect Studio UI changes
+            from ontopulse.core.llm import refresh_llm_config_from_db
+
+            await refresh_llm_config_from_db(session)
             # Serialize changes in a workspace while unrelated workspaces use separate worker slots.
             from ontopulse.models.orm import Namespace
 

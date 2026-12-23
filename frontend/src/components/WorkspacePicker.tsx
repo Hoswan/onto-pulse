@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Check, ChevronDown, Plus, Search } from "lucide-react";
+import { Check, ChevronDown, Plus, Search, Settings2 } from "lucide-react";
 import { useI18n } from "../i18n";
 import type { Namespace } from "../types";
 
@@ -10,6 +10,7 @@ interface Props {
   disabled?: boolean;
   onSelect: (slug: string) => void;
   onCreate: () => void;
+  onManage?: () => void;
 }
 
 export function WorkspacePicker({
@@ -19,6 +20,7 @@ export function WorkspacePicker({
   disabled = false,
   onSelect,
   onCreate,
+  onManage,
 }: Props) {
   const { tr } = useI18n();
   const [open, setOpen] = useState(false);
@@ -127,7 +129,7 @@ export function WorkspacePicker({
             )}
           </div>
           {canCreate && (
-            <div className="ws-popover-footer">
+            <div className="ws-popover-footer" style={{ display: "grid", gap: 4 }}>
               <button
                 type="button"
                 className="ws-popover-create"
@@ -139,6 +141,19 @@ export function WorkspacePicker({
                 <Plus size={14} strokeWidth={1.6} />
                 <span>{tr("新建工作空间", "New workspace")}</span>
               </button>
+              {onManage && active && (
+                <button
+                  type="button"
+                  className="ws-popover-create"
+                  onClick={() => {
+                    setOpen(false);
+                    onManage();
+                  }}
+                >
+                  <Settings2 size={14} strokeWidth={1.6} />
+                  <span>{tr("管理当前空间 / 导入导出", "Manage / Export & Import")}</span>
+                </button>
+              )}
             </div>
           )}
         </div>

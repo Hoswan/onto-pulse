@@ -8,6 +8,8 @@ import {
   Copy,
   Cpu,
   Database,
+  Download,
+  History,
   KeyRound,
   Play,
   PlugZap,
@@ -22,6 +24,7 @@ import {
 } from "lucide-react";
 import { api } from "../api";
 import { useI18n } from "../i18n";
+import { approve } from "./dialog";
 import type {
   AgentRuntimeInfo,
   AgentTaskInfo,
@@ -139,6 +142,7 @@ interface Props {
   onDesk: () => void;
   onOpenDatasets?: () => void;
   onOpenEvalResults?: () => void;
+  onOpenReview?: (changesetId: string) => void;
   namespaceSlug: string;
   ontologies: OntologyInfo[];
   evalRuns: EvalRun[];
@@ -154,6 +158,7 @@ export function GovernanceCenter({
   onDesk,
   onOpenDatasets,
   onOpenEvalResults,
+  onOpenReview,
   pendingCount,
   namespaceSlug,
   ontologies,
@@ -168,7 +173,11 @@ export function GovernanceCenter({
     map[key] ? tr(map[key][0], map[key][1]) : key;
   const [busy, setBusy] = useState(false);
 
-  // LLM Settings state (fallback / optional)
+  // Ontology version history & rollback state
+  const [versionsTarget, setVersionsTarget] = useState<OntologyInfo | null>(null);
+  const [versionsList, setVersionsList] = useState<Array<{ version: number; title: string }>>([]);
+
+  // LLM Settings state (persisted in PostgreSQL)
   const [llmBaseUrl, setLlmBaseUrl] = useState("https://api.openai.com/v1");
   const [llmModel, setLlmModel] = useState("gpt-4o");
   const [embModel, setEmbModel] = useState("text-embedding-3-small");
@@ -183,7 +192,7 @@ export function GovernanceCenter({
   const [mName, setMName] = useState("");
   const [mSynonyms, setMSynonyms] = useState("");
   const [mSql, setMSql] = useState("");
-  const [mUnit, setMUnit] = useState("USD");
+  const [mUnit, setMUnit] = useState("");
 
   const [grants, setGrants] = useState<Array<Record<string, unknown>>>([]);
   const [gName, setGName] = useState("");
@@ -316,6 +325,16 @@ export function GovernanceCenter({
     setSelectedTables([]);
     void loadGovernance().catch((e) => onBanner(String(e)));
   }, [loadGovernance, namespaceSlug, onBanner]);
+
+  useEffect(() => {
+    if (section !== "settings") return;
+    const hasActiveTask = agentTasks.some((t) => ["queued", "claimed", "running"].includes(t.status));
+    if (!hasActiveTask) return;
+    const timer = window.setInterval(() => {
+      void loadGovernance().catch(() => {});
+    }, 8000);
+    return () => window.clearInterval(timer);
+  }, [section, agentTasks, loadGovernance]);
 
   useEffect(() => {
     if (evalRuns.length === 0) {
@@ -469,26 +488,142 @@ export function GovernanceCenter({
                       </td>
                       <td className="mono tabular">v{o.version}</td>
                       <td style={{ textAlign: "right" }}>
-                        <button
-                          className="btn btn-sm"
-                          disabled={busy}
-                          onClick={async () => {
-                            setBusy(true);
-                            try {
-                              setW3CExport(await api.exportW3C(namespaceSlug, o.slug));
-                            } finally {
-                              setBusy(false);
-                            }
-                          }}
-                        >
-                          {tr("导出 Turtle / R2RML", "Export Turtle / R2RML")}
-                        </button>
+                        <div style={{ display: "inline-flex", gap: 6 }}>
+                          {o.status === "published" && o.kind !== "builtin" && (
+                            <button
+                              type="button"
+                              className="btn btn-sm"
+                              disabled={busy}
+                              onClick={async () => {
+                                setBusy(true);
+                                try {
+                                  const vers = await api.versions(namespaceSlug, o.slug);
+                                  setVersionsTarget(o);
+                                  setVersionsList(vers);
+                                } catch (e) {
+                                  onBanner((e as Error).message);
+                                } finally {
+                                  setBusy(false);
+                                }
+                              }}
+                            >
+                              <History size={13} strokeWidth={1.5} />
+                              {tr("版本与回滚", "Versions")}
+                            </button>
+                          )}
+                          <button
+                            className="btn btn-sm"
+                            disabled={busy}
+                            onClick={async () => {
+                              setBusy(true);
+                              try {
+                                setW3CExport(await api.exportW3C(namespaceSlug, o.slug));
+                              } finally {
+                                setBusy(false);
+                              }
+                            }}
+                          >
+                            {tr("导出 Turtle / R2RML", "Export Turtle / R2RML")}
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   ))}
                 </tbody>
               </table>
             </div>
+
+            {versionsTarget && (
+              <div className="card">
+                <div className="card-header">
+                  <div>
+                    <h2 className="card-title">
+                      {tr(
+                        `历史版本与回滚 · ${versionsTarget.name} (当前 v${versionsTarget.version})`,
+                        `Version History & Rollback · ${versionsTarget.name} (Current v${versionsTarget.version})`,
+                      )}
+                    </h2>
+                    <p className="card-desc">
+                      {tr("选择一个历史版本即可原子恢复为最新线上版本。", "Select a prior snapshot to atomically restore it as the active version.")}
+                    </p>
+                  </div>
+                  <button type="button" className="btn btn-sm" onClick={() => setVersionsTarget(null)}>
+                    {tr("收起", "Close")}
+                  </button>
+                </div>
+                {versionsList.length === 0 ? (
+                  <p style={{ fontSize: 13, color: "var(--ink-muted)", margin: 0 }}>
+                    {tr("暂无历史快照。", "No version history snapshots yet.")}
+                  </p>
+                ) : (
+                  <table className="table-clean">
+                    <thead>
+                      <tr>
+                        <th style={{ width: 90 }}>{tr("版本", "Version")}</th>
+                        <th>{tr("变更说明", "Title")}</th>
+                        <th style={{ width: 120, textAlign: "right" }}>{tr("操作", "Action")}</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {versionsList.map((v) => (
+                        <tr key={v.version}>
+                          <td className="mono">v{v.version}</td>
+                          <td>{v.title}</td>
+                          <td style={{ textAlign: "right" }}>
+                            {v.version === versionsTarget.version ? (
+                              <span className="tag tag-positive">{tr("当前版本", "Active")}</span>
+                            ) : (
+                              <button
+                                type="button"
+                                className="btn btn-sm"
+                                disabled={busy || !admin}
+                                onClick={async () => {
+                                  if (
+                                    !(await approve(
+                                      tr(`回滚到 v${v.version}`, `Restore v${v.version}`),
+                                      tr(
+                                        `确认将「${versionsTarget.name}」恢复到 v${v.version}？将生成新版本号并切换线上服务。`,
+                                        `Restore "${versionsTarget.name}" to v${v.version}? This creates a new active version.`,
+                                      ),
+                                      tr("确认回滚", "Restore"),
+                                    ))
+                                  ) {
+                                    return;
+                                  }
+                                  setBusy(true);
+                                  try {
+                                    const res = await api.restore(
+                                      namespaceSlug,
+                                      versionsTarget.slug,
+                                      v.version,
+                                      versionsTarget.version,
+                                    );
+                                    onBanner(
+                                      tr(
+                                        `已回滚并发布为 v${res.published_version}`,
+                                        `Restored and published as v${res.published_version}`,
+                                      ),
+                                    );
+                                    setVersionsTarget(null);
+                                    await onRefresh();
+                                  } catch (e) {
+                                    onBanner((e as Error).message);
+                                  } finally {
+                                    setBusy(false);
+                                  }
+                                }}
+                              >
+                                {tr("回滚此版", "Restore")}
+                              </button>
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                )}
+              </div>
+            )}
 
             {w3cExport && (
               <div className="card">
@@ -508,17 +643,33 @@ export function GovernanceCenter({
                       {w3cExport.validation.valid ? tr("通过", "Passed") : tr("发现问题", "Issues Found")}
                     </span>
                   </div>
-                  <button
-                    className="btn btn-sm"
-                    onClick={() => {
-                      void navigator.clipboard.writeText(w3cExport.owl_turtle);
-                      onBanner(
-                        tr("已复制 OWL 2 Turtle 源码到剪贴板。", "OWL 2 Turtle copied to clipboard."),
-                      );
-                    }}
-                  >
-                    <Copy size={14} strokeWidth={1.5} /> {tr("复制 OWL", "Copy OWL")}
-                  </button>
+                  <div style={{ display: "flex", gap: 6 }}>
+                    <button
+                      className="btn btn-sm"
+                      onClick={() => {
+                        const blob = new Blob([w3cExport.owl_turtle], { type: "text/turtle;charset=utf-8" });
+                        const url = URL.createObjectURL(blob);
+                        const a = document.createElement("a");
+                        a.href = url;
+                        a.download = `${w3cExport.ontology_slug}.ttl`;
+                        a.click();
+                        URL.revokeObjectURL(url);
+                      }}
+                    >
+                      <Download size={14} strokeWidth={1.5} /> {tr("下载 .ttl", "Download .ttl")}
+                    </button>
+                    <button
+                      className="btn btn-sm"
+                      onClick={() => {
+                        void navigator.clipboard.writeText(w3cExport.owl_turtle);
+                        onBanner(
+                          tr("已复制 OWL 2 Turtle 源码到剪贴板。", "OWL 2 Turtle copied to clipboard."),
+                        );
+                      }}
+                    >
+                      <Copy size={14} strokeWidth={1.5} /> {tr("复制 OWL", "Copy OWL")}
+                    </button>
+                  </div>
                 </div>
                 <pre className="code-block">{w3cExport.owl_turtle}</pre>
                 {w3cExport.r2rml_turtle.includes("TriplesMap") && (
@@ -624,6 +775,15 @@ export function GovernanceCenter({
                             className="btn btn-sm btn-ghost"
                             disabled={busy}
                             onClick={async () => {
+                              if (
+                                !(await approve(
+                                  tr(`删除语义视图「${v.name}」`, `Delete view "${v.name}"`),
+                                  tr("仅删除该视图分组，不影响底层已发布本体对象。", "Removes this view grouping without affecting published objects."),
+                                  tr("确认删除", "Delete"),
+                                ))
+                              ) {
+                                return;
+                              }
                               setBusy(true);
                               try {
                                 await api.deleteView(namespaceSlug, v.slug);
@@ -646,7 +806,7 @@ export function GovernanceCenter({
               <details className="action-v2-advanced">
                 <summary>{tr("自定义新建语义视图（勾选对象，无需手敲英文名）", "Create Custom Semantic View (Click Objects to Select)")}</summary>
                 <div style={{ display: "grid", gap: 12, marginTop: 12 }}>
-                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr auto", gap: 8, alignItems: "end" }}>
+                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1.2fr auto", gap: 8, alignItems: "end" }}>
                     <div className="field">
                       <label className="field-label">{tr("视图名称", "View Name")}</label>
                       <input
@@ -670,6 +830,15 @@ export function GovernanceCenter({
                         placeholder="alert-rca"
                         value={vSlug}
                         onChange={(e) => setVSlug(e.target.value)}
+                      />
+                    </div>
+                    <div className="field">
+                      <label className="field-label">{tr("视图描述（选填）", "Description (Optional)")}</label>
+                      <input
+                        className="input"
+                        placeholder={tr("适用场景或包含范围说明", "Scope or intended use")}
+                        value={vDesc}
+                        onChange={(e) => setVDesc(e.target.value)}
                       />
                     </div>
                     <button
@@ -1033,6 +1202,7 @@ export function GovernanceCenter({
                       <th>{tr("同义词", "Synonyms")}</th>
                       <th>{tr("只读 SQL", "Read-only SQL")}</th>
                       <th style={{ width: 72 }}>{tr("单位", "Unit")}</th>
+                      {builder && <th style={{ width: 64, textAlign: "right" }}>{tr("操作", "Actions")}</th>}
                     </tr>
                   </thead>
                   <tbody>
@@ -1060,6 +1230,39 @@ export function GovernanceCenter({
                             {String(m.sql_expression)}
                           </td>
                           <td className="mono">{String(m.unit || "-")}</td>
+                          {builder && (
+                            <td style={{ textAlign: "right" }}>
+                              <button
+                                type="button"
+                                className="btn btn-sm btn-ghost"
+                                title={tr("删除指标", "Delete metric")}
+                                disabled={busy}
+                                onClick={async () => {
+                                  if (
+                                    !(await approve(
+                                      tr(`删除治理指标「${String(m.name)}」`, `Delete metric "${String(m.name)}"`),
+                                      tr("删除后该指标将不再供问答台或 Agent 直算调用。", "This removes the metric from Query Desk and Agent consumption."),
+                                      tr("确认删除", "Delete"),
+                                    ))
+                                  ) {
+                                    return;
+                                  }
+                                  setBusy(true);
+                                  try {
+                                    await api.deleteMetric(namespaceSlug, String(m.id));
+                                    await loadGovernance();
+                                    onBanner(tr(`已删除指标「${String(m.name)}」`, `Deleted metric "${String(m.name)}"`));
+                                  } catch (e) {
+                                    onBanner((e as Error).message);
+                                  } finally {
+                                    setBusy(false);
+                                  }
+                                }}
+                              >
+                                <Trash2 size={13} strokeWidth={1.5} color="var(--sem-negative)" />
+                              </button>
+                            </td>
+                          )}
                         </tr>
                       );
                     })}
@@ -1187,6 +1390,15 @@ export function GovernanceCenter({
                                 title={tr("删除经验", "Delete recipe")}
                                 disabled={busy}
                                 onClick={async () => {
+                                  if (
+                                    !(await approve(
+                                      tr(`删除计算方案「${exp.name}」`, `Delete recipe "${exp.name}"`),
+                                      tr("删除后问答台将不再复用该跨源计算路径。", "This removes the saved cross-source execution path."),
+                                      tr("确认删除", "Delete"),
+                                    ))
+                                  ) {
+                                    return;
+                                  }
                                   setBusy(true);
                                   try {
                                     await api.deleteExperience(namespaceSlug, exp.id);
@@ -2336,6 +2548,15 @@ export function GovernanceCenter({
                                   title={tr("移除 Runtime", "Remove Runtime")}
                                   disabled={busy}
                                   onClick={async () => {
+                                    if (
+                                      !(await approve(
+                                        tr(`移除运行端「${rt.display_name}」`, `Remove runtime "${rt.display_name}"`),
+                                        tr("移除后需重新启动本地 daemon 才会再次注册上线。", "The local daemon must reconnect to re-register this runtime."),
+                                        tr("确认移除", "Remove"),
+                                      ))
+                                    ) {
+                                      return;
+                                    }
                                     setBusy(true);
                                     try {
                                       await api.deleteRuntime(namespaceSlug, rt.id);
@@ -2600,7 +2821,20 @@ export function GovernanceCenter({
                                 {pairLabel(TASK_TYPE_LABEL, t.task_type)}
                               </td>
                               <td style={{ color: "var(--ink-secondary)", fontSize: 12.5 }}>
-                                {t.result_summary || t.title || t.prompt || "-"}
+                                <div>{t.result_summary || t.title || t.prompt || "-"}</div>
+                                {t.result_changeset_id && onOpenReview && (
+                                  <button
+                                    type="button"
+                                    className="btn btn-sm btn-ghost"
+                                    style={{ marginTop: 4, padding: "0 6px", height: 24, color: "var(--accent)" }}
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      onOpenReview(t.result_changeset_id!);
+                                    }}
+                                  >
+                                    {tr("前往变更评审 →", "Open in Review →")}
+                                  </button>
+                                )}
                               </td>
                               <td>
                                 <span className={`tag ${st.cls}`}>{st.label}</span>

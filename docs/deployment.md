@@ -28,8 +28,8 @@ Copy `.env.example` to `.env` and harden every secret and network setting before
 ONTOPULSE_ENV=production
 ONTOPULSE_SECRET_KEY=<generate-high-entropy-64-byte-secret>
 ONTOPULSE_ADMIN_TOKEN=<generate-high-entropy-admin-token>
-DATABASE_URL=postgresql+asyncpg://ontopulse:<strong-password>@postgres:5432/ontopulse
-DATABASE_URL_SYNC=postgresql+psycopg://ontopulse:<strong-password>@postgres:5432/ontopulse
+ONTOPULSE_DATABASE_URL=postgresql+asyncpg://ontopulse:<strong-password>@postgres:5432/ontopulse
+ONTOPULSE_DATABASE_URL_SYNC=postgresql+psycopg://ontopulse:<strong-password>@postgres:5432/ontopulse
 ```
 
 ### Mandatory Security Controls
@@ -69,7 +69,7 @@ docker compose exec -T api uv run --no-sync alembic check
 1. **Check Pending Actions**: Inspect open or uncertain (`pending_verification` / `approved`) action requests before upgrading. See [Controlled Actions Guide](decision-actions.md).
 2. **Back Up Control DB & Secrets**:
    ```bash
-   pg_dump "$DATABASE_URL_SYNC" --format=custom --file="ontopulse-$(date +%F).dump"
+   pg_dump "$ONTOPULSE_DATABASE_URL_SYNC" --format=custom --file="ontopulse-$(date +%F).dump"
    ```
    Back up `ONTOPULSE_SECRET_KEY` and any local uploaded document directories simultaneously.
 3. **Upgrade Together**: Upgrade `api`, `worker`, `web`, CLI profiles, and MCP clients together to keep schema and action contracts aligned.

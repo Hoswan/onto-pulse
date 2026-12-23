@@ -502,7 +502,7 @@ def build_parser() -> argparse.ArgumentParser:
         "analytics", help="Inspect workspace ontology coverage, trace telemetry, and resilience limits"
     )
 
-    # --- 8. Builder: experience ---
+    # --- 8. Builder: experience & workspace GitOps ---
     p_exp = sub.add_parser(
         "experience", help="[Builder] Manage reusable multi-protocol execution experiences"
     )
@@ -510,6 +510,16 @@ def build_parser() -> argparse.ArgumentParser:
     sub_exp.add_parser("list", help="List experiences")
     p_ever = sub_exp.add_parser("verify", help="Mark an experience as verified")
     p_ever.add_argument("recipe_id")
+
+    p_ws = sub.add_parser(
+        "workspace", help="[Ops] Export or import portable workspace bundles for Dev->Staging->Prod promotion"
+    )
+    sub_ws = p_ws.add_subparsers(dest="ws_cmd", required=True)
+    p_wexp = sub_ws.add_parser("export", help="Export full workspace bundle to JSON")
+    p_wexp.add_argument("--out", default=None, help="Write JSON bundle to file path instead of stdout")
+    p_wimp = sub_ws.add_parser("import", help="Import a workspace bundle JSON into the active workspace")
+    p_wimp.add_argument("--file", required=True, help="Path to exported workspace bundle JSON")
+    p_wimp.add_argument("--overwrite", action="store_true", help="Overwrite existing views/eval scenarios")
 
     # --- 9. Ops: setup / skill / daemon ---
     p_setup = sub.add_parser(
@@ -1322,6 +1332,32 @@ def main(argv: list[str] | None = None) -> int:
             res = api_request(prof, "GET", f"/namespaces/{ws}/experiences")
         else:
             res = api_request(prof, "POST", f"/namespaces/{ws}/experiences/{args.recipe_id}/verify")
+        _emit(res, as_json=args.as_json, compact=args.compact, fields=args.fields)
+        return 0
+
+    if args.cmd == "workspace":
+        if args.ws_cmd == "export":
+            res = api_request(prof, "GET", f"/namespaces/{ws}/export")
+            if args.out:
+                Path(args.out).write_text(
+                    json.dumps(res, ensure_ascii=False, indent=2), encoding="utf-8"
+                )
+                _emit(
+                    {"exported": True, "workspace": ws, "out": args.out},
+                    as_json=args.as_json,
+                    compact=args.compact,
+                    fields=args.fields,
+                )
+            else:
+                _emit(res, as_json=True, compact=False, fields=None)
+            return 0
+        raw_bundle = json.loads(Path(args.file).read_text(encoding="utf-8"))
+        res = api_request(
+            prof,
+            "POST",
+            f"/namespaces/{ws}/import",
+            json_body={"bundle": raw_bundle, "overwrite_existing": bool(args.overwrite)},
+        )
         _emit(res, as_json=args.as_json, compact=args.compact, fields=args.fields)
         return 0
 

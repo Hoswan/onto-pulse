@@ -29,7 +29,7 @@ def record_object(name: str) -> None:
 
 
 READ = re.compile(
-    r"GET (schema/(views|discover|show/[^/]+|operator/.+|action/[^/]+|wiki/.+)|operators|playbooks(/[^/]+)?|wikis|semantic-review)"
+    r"GET (living-graph|ontologies(/.*)?|metrics|views|schema/(views|discover|show/[^/]+|operator/.+|action/[^/]+|wiki/.+)|operators|playbooks(/[^/]+)?|wikis|semantic-review)"
 )
 CONSUME = re.compile(
     r"POST (retrieve/(search|traverse|ask|sql)|resolve|query/(object|relation|operator|metric)|playbooks/search|mcp|traces)"

@@ -17,7 +17,7 @@ COPY migrations ./migrations
 COPY docker-entrypoint.sh ./
 RUN chmod +x /app/docker-entrypoint.sh
 
-RUN uv sync --no-dev --frozen
+RUN uv sync --no-dev --frozen --extra warehouses
 
 EXPOSE 8000
 

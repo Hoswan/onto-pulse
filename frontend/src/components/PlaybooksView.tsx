@@ -10,11 +10,14 @@ import {
   RefreshCw,
   Search,
   Sparkles,
+  Trash2,
   Unlock,
 } from "lucide-react";
 import { api, workspace } from "../api";
 import { useI18n } from "../i18n";
 import type { KnowledgeDocDetail } from "../types";
+import { MarkdownText } from "./MarkdownText";
+import { approve } from "./dialog";
 
 interface Props {
   namespaceSlug: string;
@@ -672,6 +675,43 @@ export function PlaybooksView({ namespaceSlug, onJumpToReview, onBanner }: Props
                     <button className="btn btn-primary" disabled={busy} onClick={() => startEdit(detail)}>
                       {tr("编辑内容", "Edit")}
                     </button>
+                    <button
+                      className="btn"
+                      style={{ color: "var(--sem-negative)" }}
+                      disabled={busy}
+                      title={tr("删除文档", "Delete document")}
+                      onClick={() =>
+                        void (async () => {
+                          if (
+                            !(await approve(
+                              tr(`删除「${detail.title}」`, `Delete "${detail.title}"`),
+                              tr(
+                                "删除后将解除该文档与所有本体资产的关联，且不可恢复。",
+                                "This removes the document and unbinds all linked ontology elements permanently.",
+                              ),
+                              tr("确认删除", "Delete"),
+                            ))
+                          ) {
+                            return;
+                          }
+                          setBusy(true);
+                          try {
+                            await api.deleteKnowledgeDoc(namespaceSlug, detail.slug);
+                            setSelectedSlug("");
+                            setDetail(null);
+                            onBanner(tr(`已删除「${detail.title}」`, `Deleted "${detail.title}"`));
+                            await loadData();
+                          } catch (e) {
+                            onBanner((e as Error).message);
+                          } finally {
+                            setBusy(false);
+                          }
+                        })()
+                      }
+                    >
+                      <Trash2 size={13} />
+                      {tr("删除", "Delete")}
+                    </button>
                   </div>
                 </div>
 
@@ -735,19 +775,17 @@ export function PlaybooksView({ namespaceSlug, onJumpToReview, onBanner }: Props
                   <div style={{ fontSize: 12, fontWeight: 600, color: "var(--ink-muted)", marginBottom: 6 }}>
                     {tr("完整正文（人机共读，消费侧绝不切块截断）", "Full Document (Human & Agent readable — never truncated on consumption)")}
                   </div>
-                  <pre
-                    className="code-block"
+                  <div
+                    className="panel"
                     style={{
-                      whiteSpace: "pre-wrap",
-                      fontSize: 12.5,
-                      lineHeight: 1.65,
-                      fontFamily: "var(--font-sans)",
-                      maxHeight: "48vh",
+                      padding: "16px 20px",
+                      maxHeight: "52vh",
                       overflowY: "auto",
+                      background: "var(--bg-surface)",
                     }}
                   >
-                    {detail.content_markdown}
-                  </pre>
+                    <MarkdownText content={detail.content_markdown} />
+                  </div>
                 </div>
 
                 {detail.source_anchors.length > 0 && (

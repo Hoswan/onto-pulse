@@ -92,15 +92,45 @@ async def logout(
 
 
 @router.get("/namespaces/{slug}/audit")
-async def audit(slug: str, db: AsyncSession = Depends(get_db_session)) -> list[dict[str, Any]]:
-    entries = await db.scalars(
-        select(AuditEntry)
-        .where(AuditEntry.workspace == slug)
-        .order_by(AuditEntry.created_at.desc())
-        .limit(250)
+async def audit(
+    slug: str,
+    q: str | None = None,
+    actor: str | None = None,
+    status_min: int | None = None,
+    status_max: int | None = None,
+    limit: int = 250,
+    offset: int = 0,
+    db: AsyncSession = Depends(get_db_session),
+) -> list[dict[str, Any]]:
+    stmt = select(AuditEntry).where(AuditEntry.workspace == slug)
+    if actor and actor.strip():
+        stmt = stmt.where(AuditEntry.actor.ilike(f"%{actor.strip()}%"))
+    if status_min is not None:
+        stmt = stmt.where(AuditEntry.status >= status_min)
+    if status_max is not None:
+        stmt = stmt.where(AuditEntry.status <= status_max)
+    safe_limit = max(1, min(limit, 1000))
+    safe_offset = max(0, offset)
+    entries = list(
+        (
+            await db.scalars(
+                stmt.order_by(AuditEntry.created_at.desc()).offset(safe_offset).limit(safe_limit)
+            )
+        ).all()
     )
+    if q and q.strip():
+        needle = q.strip().lower()
+        entries = [
+            e
+            for e in entries
+            if needle in (e.actor or "").lower()
+            or needle in (e.operation or "").lower()
+            or needle in str(e.detail or "").lower()
+            or needle in str(e.status)
+        ]
     return [
         {
+            "id": str(e.id),
             "at": e.created_at,
             "actor": e.actor,
             "operation": e.operation,
@@ -209,7 +239,50 @@ async def callback(
                 or claims.get("azp", cfg.oidc_client_id) != cfg.oidc_client_id
             ):
                 raise ValueError()
-            gid = uuid.UUID(cfg.oidc_grants[claims["sub"]])
+            gid: uuid.UUID | None = None
+            if claims["sub"] in cfg.oidc_grants:
+                gid = uuid.UUID(cfg.oidc_grants[claims["sub"]])
+            else:
+                from ontopulse.core.settings_store import KEY_OIDC_GROUP_MAPPINGS, load_setting
+                from ontopulse.models.orm import Namespace
+
+                stored_map = await load_setting(db, KEY_OIDC_GROUP_MAPPINGS) or {"mappings": []}
+                raw_groups = claims.get("groups") or claims.get("roles") or []
+                user_groups = {str(g) for g in raw_groups} if isinstance(raw_groups, list) else {str(raw_groups)}
+                matched_rule = next(
+                    (
+                        r
+                        for r in (stored_map.get("mappings") or [])
+                        if isinstance(r, dict) and str(r.get("group")) in user_groups
+                    ),
+                    None,
+                )
+                if matched_rule:
+                    ws_slug = str(matched_rule.get("workspace_slug") or "")
+                    mapped_role = str(matched_rule.get("role") or "consumer")
+                    ns = await db.scalar(select(Namespace).where(Namespace.slug == ws_slug))
+                    if ns is not None:
+                        existing_profile = await db.scalar(
+                            select(GrantProfile).where(
+                                GrantProfile.namespace_id == ns.id,
+                                GrantProfile.role == mapped_role,
+                                GrantProfile.is_active.is_(True),
+                            )
+                        )
+                        if existing_profile is None and mapped_role in ("consumer", "data_engineer", "steward"):
+                            existing_profile = GrantProfile(
+                                namespace_id=ns.id,
+                                name=f"oidc-{matched_rule.get('group')}-{mapped_role}",
+                                role=mapped_role,
+                                api_key_hash=sha256_text(secrets.token_urlsafe(32)),
+                                is_active=True,
+                            )
+                            db.add(existing_profile)
+                            await db.flush()
+                        if existing_profile is not None:
+                            gid = existing_profile.id
+            if gid is None:
+                raise KeyError("unmapped_oidc_subject")
     except (KeyError, ValueError, httpx.HTTPError, jwt.PyJWTError) as exc:
         raise HTTPException(403, "身份验证失败或未分配工作空间") from exc
     profile = await db.get(GrantProfile, gid)

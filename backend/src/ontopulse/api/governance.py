@@ -126,6 +126,22 @@ async def list_governed_metrics(
     ]
 
 
+@router.delete("/metrics/{metric_id}")
+async def delete_governed_metric(
+    slug: str,
+    metric_id: uuid.UUID,
+    session: AsyncSession = Depends(get_db_session),
+) -> dict[str, Any]:
+    """Delete a governed metric from the workspace."""
+    ns = await get_namespace_or_404(session, slug)
+    m = await session.get(GovernedMetric, metric_id)
+    if m is None or m.namespace_id != ns.id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Metric not found")
+    await session.delete(m)
+    await session.flush()
+    return {"deleted": True, "id": str(metric_id)}
+
+
 # --- Security Grant Profiles (RBAC + SQL Firewall Allowlist/Denylist) ---
 
 
@@ -1502,29 +1518,70 @@ async def approve_request(
     return result
 
 
+class AlertStatusPatch(BaseModel):
+    status: Literal["open", "acknowledged", "resolved"]
+
+
 @router.get("/alerts")
 async def alerts(
-    slug: str, session: AsyncSession = Depends(get_db_session)
+    slug: str,
+    status_filter: str | None = Query(default=None, alias="status"),
+    session: AsyncSession = Depends(get_db_session),
 ) -> list[dict[str, Any]]:
     from ontopulse.models.orm import Alert
 
     ns = await get_namespace_or_404(session, slug)
-    rows = await session.scalars(
-        select(Alert)
-        .where(Alert.namespace_id == ns.id)
-        .order_by(Alert.created_at.desc())
-        .limit(100)
-    )
+    stmt = select(Alert).where(Alert.namespace_id == ns.id)
+    if status_filter and status_filter in ("open", "acknowledged", "resolved"):
+        stmt = stmt.where(Alert.status == status_filter)
+    rows = await session.scalars(stmt.order_by(Alert.created_at.desc()).limit(200))
     return [
         dict(
+            id=str(r.id),
             subject=r.subject,
             topic=r.topic,
+            status=r.status or "open",
             created_at=r.created_at,
             attempts=r.attempts,
             delivered=r.delivered,
+            acknowledged_by=r.acknowledged_by,
+            acknowledged_at=r.acknowledged_at,
         )
         for r in rows
     ]
+
+
+@router.patch("/alerts/{alert_id}")
+async def update_alert_status(
+    slug: str,
+    alert_id: uuid.UUID,
+    body: AlertStatusPatch,
+    session: AsyncSession = Depends(get_db_session),
+) -> dict[str, Any]:
+    """Acknowledge, resolve, or reopen an operational alert."""
+    from datetime import UTC, datetime
+
+    from ontopulse.core.auth import actor as current_actor
+    from ontopulse.models.orm import Alert
+
+    ns = await get_namespace_or_404(session, slug)
+    row = await session.get(Alert, alert_id)
+    if row is None or row.namespace_id != ns.id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Alert not found")
+    row.status = body.status
+    if body.status in ("acknowledged", "resolved"):
+        row.acknowledged_by = current_actor.get() or "admin"
+        row.acknowledged_at = datetime.now(UTC)
+    else:
+        row.acknowledged_by = None
+        row.acknowledged_at = None
+    await session.flush()
+    return {
+        "id": str(row.id),
+        "status": row.status,
+        "acknowledged_by": row.acknowledged_by,
+        "acknowledged_at": row.acknowledged_at.isoformat() if row.acknowledged_at else None,
+    }
 
 
 # ---------------------------------------------------------------------------

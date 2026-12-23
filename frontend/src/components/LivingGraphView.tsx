@@ -322,7 +322,7 @@ interface Props {
   onJumpToReview: (changesetId?: string | null) => void;
   onJumpToSources: () => void;
   onJumpToMining: () => void;
-  onJumpToPlayground: () => void;
+  onJumpToPlayground: (prefillQuestion?: string) => void;
   onBanner: (msg: string) => void;
 }
 

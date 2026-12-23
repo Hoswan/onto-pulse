@@ -1,37 +1,41 @@
 import { useCallback, useEffect, useMemo, useState, useRef, Suspense, lazy } from "react";
 import {
   Activity,
-  ListChecks,
-  Database,
-  GitPullRequest,
-  Inbox,
-  Workflow,
+  AlertCircle,
   KeyRound,
+  ListChecks,
   Moon,
-  ScanSearch,
-  Search,
-  Sun,
   Network,
   PanelLeftClose,
   PanelLeftOpen,
+  Pencil,
   Plus,
+  Radar,
   RefreshCw,
+  ScanSearch,
+  Search,
   Settings,
-  X,
+  Sun,
+  Trash2,
+  Inbox,
 } from "lucide-react";
 import { DecisionDesk } from "./components/DecisionDesk";
 import { api, workspace, type Identity } from "./api";
 import { LanguageSwitcher, useI18n } from "./i18n";
-import { approve, askText } from "./components/dialog";
-import { Alerts, PlatformAccess } from "./components/Operations";
+import { approve } from "./components/dialog";
 import { ActionInbox } from "./components/ActionInbox";
 import { ActionDefinitions } from "./components/ActionDefinitions";
 import { AddSourceModal } from "./components/AddSourceModal";
+import { SourceEditModal } from "./components/SourceEditModal";
+import { WorkspaceManageModal } from "./components/WorkspaceManageModal";
+import { AlertsCenter } from "./components/AlertsCenter";
+import { AccessAndServingView } from "./components/AccessAndServingView";
+import { ToastHost, type ToastItem } from "./components/ToastHost";
 import { CommandPalette } from "./components/CommandPalette";
 import { WorkspacePicker } from "./components/WorkspacePicker";
 import type { GovernanceSection } from "./components/GovernanceCenter";
-
 import { PlaygroundPanel } from "./components/PlaygroundPanel";
+import { buildRoute, normalizeView, parseRoute, type ActiveView } from "./utils/routing";
 
 import type {
   ChangesetDetail,
@@ -55,60 +59,73 @@ const PlaybooksView = lazy(() =>
   import("./components/PlaybooksView").then((m) => ({ default: m.PlaybooksView })),
 );
 
-type ActiveView =
-  | "inbox"
-  | "actions"
-  | "access"
-  | "alerts"
-  | "audit"
-  | "desk"
-  | "mine"
-  | "scenarios"
-  | "live"
-  | "review"
-  | "ontologies"
-  | "metrics"
-  | "playbooks"
-  | "sources"
-  | "playground"
-  | "serving"
-  | "eval"
-  | "settings";
-
 const VIEW_META: Record<
   ActiveView,
   { group: string; groupEn: string; label: string; labelEn: string }
 > = {
-  inbox: { group: "业务", groupEn: "Business", label: "我的待办", labelEn: "My Inbox" },
-  actions: { group: "配置", groupEn: "Configure", label: "业务动作", labelEn: "Actions" },
-  access: { group: "平台设置", groupEn: "Settings", label: "用户与权限", labelEn: "Users & Access" },
-  alerts: { group: "平台设置", groupEn: "Settings", label: "告警通知", labelEn: "Alerts" },
-  audit: { group: "平台设置", groupEn: "Settings", label: "审计日志", labelEn: "Audit Log" },
-  desk: { group: "业务", groupEn: "Business", label: "决策台", labelEn: "Decision Desk" },
-  mine: { group: "本体", groupEn: "Ontology", label: "本体挖掘", labelEn: "Mining" },
-  scenarios: { group: "本体评测", groupEn: "Evaluation", label: "评测集", labelEn: "Eval Datasets" },
-  live: { group: "本体", groupEn: "Ontology", label: "本体图谱", labelEn: "Ontology Graph" },
-  review: { group: "本体挖掘", groupEn: "Mining", label: "变更评审", labelEn: "Review Workbench" },
-  ontologies: { group: "本体图谱", groupEn: "Ontology Graph", label: "本体版本", labelEn: "Ontologies" },
-  metrics: { group: "本体图谱", groupEn: "Ontology Graph", label: "指标口径", labelEn: "Metrics" },
-  playbooks: { group: "本体图谱", groupEn: "Ontology Graph", label: "场景手册", labelEn: "Playbooks" },
-  sources: { group: "配置", groupEn: "Configure", label: "数据源", labelEn: "Data Sources" },
-  playground: { group: "本体评测", groupEn: "Evaluation", label: "检索验证", labelEn: "Playground" },
-  serving: { group: "配置", groupEn: "Configure", label: "Agent 接入", labelEn: "Agent Serving" },
-  eval: { group: "本体", groupEn: "Ontology", label: "本体评测", labelEn: "Evaluation" },
-  settings: { group: "平台设置", groupEn: "Settings", label: "助手与运行端", labelEn: "Runtimes & LLM" },
+  desk: { group: "问答台", groupEn: "Query Desk", label: "问答台", labelEn: "Query Desk" },
+  playground: { group: "问答台", groupEn: "Query Desk", label: "联邦 SQL 调试", labelEn: "Federated SQL Lab" },
+  inbox: { group: "我的待办", groupEn: "My Inbox", label: "我的待办", labelEn: "My Inbox" },
+  live: { group: "本体资产", groupEn: "Ontology Assets", label: "本体资产", labelEn: "Ontology Assets" },
+  metrics: { group: "本体资产", groupEn: "Ontology Assets", label: "指标口径", labelEn: "Metrics" },
+  playbooks: { group: "本体资产", groupEn: "Ontology Assets", label: "场景手册", labelEn: "Playbooks" },
+  ontologies: { group: "本体资产", groupEn: "Ontology Assets", label: "版本与视图", labelEn: "Versions & Views" },
+  sources: { group: "构建与评审", groupEn: "Build & Review", label: "1. 数据源", labelEn: "1. Data Sources" },
+  mine: { group: "构建与评审", groupEn: "Build & Review", label: "2. 挖掘与发布", labelEn: "2. Mine & Publish" },
+  review: { group: "构建与评审", groupEn: "Build & Review", label: "3. 变更评审", labelEn: "3. Review Workbench" },
+  scenarios: { group: "质量与动作", groupEn: "Quality & Actions", label: "评测集", labelEn: "Eval Datasets" },
+  eval: { group: "质量与动作", groupEn: "Quality & Actions", label: "评测结果", labelEn: "Eval Results" },
+  actions: { group: "质量与动作", groupEn: "Quality & Actions", label: "业务动作", labelEn: "Business Actions" },
+  access: { group: "平台设置", groupEn: "Platform Settings", label: "访问凭证与接入", labelEn: "Access & Serving" },
+  serving: { group: "平台设置", groupEn: "Platform Settings", label: "访问凭证与接入", labelEn: "Access & Serving" },
+  settings: { group: "平台设置", groupEn: "Platform Settings", label: "助手与运行端", labelEn: "Runtimes & LLM" },
+  alerts: { group: "平台设置", groupEn: "Platform Settings", label: "告警通知", labelEn: "Alerts" },
+  audit: { group: "平台设置", groupEn: "Platform Settings", label: "审计日志", labelEn: "Audit Log" },
 };
+
+function inferToastTone(msg: string): "info" | "success" | "error" {
+  const lower = msg.toLowerCase();
+  if (
+    msg.includes("失败") ||
+    msg.includes("错误") ||
+    msg.includes("无效") ||
+    lower.includes("failed") ||
+    lower.includes("error") ||
+    lower.includes("invalid")
+  ) {
+    return "error";
+  }
+  if (
+    msg.includes("成功") ||
+    msg.includes("已发布") ||
+    msg.includes("已保存") ||
+    msg.includes("已创建") ||
+    msg.includes("已完成") ||
+    msg.includes("就绪") ||
+    lower.includes("saved") ||
+    lower.includes("published") ||
+    lower.includes("created") ||
+    lower.includes("success")
+  ) {
+    return "success";
+  }
+  return "info";
+}
 
 export function App() {
   const { lang, tr } = useI18n();
   const viewLabel = (v: ActiveView) => (lang === "en" ? VIEW_META[v].labelEn : VIEW_META[v].label);
   const viewGroup = (v: ActiveView) => (lang === "en" ? VIEW_META[v].groupEn : VIEW_META[v].group);
+
+  const initialRoute = useMemo(() => parseRoute(window.location.pathname), []);
   const [namespaces, setNamespaces] = useState<Namespace[]>([]);
-  const [activeNs, setActiveNs] = useState<string>("");
+  const [activeNs, setActiveNs] = useState<string>(initialRoute.slug || "");
   const currentSpace = useRef(activeNs);
   currentSpace.current = activeNs;
   const [loadedSpace, setLoadedSpace] = useState("");
-  const [view, setView] = useState<ActiveView>("desk");
+  const [view, setView] = useState<ActiveView>(initialRoute.view || "desk");
+  const [prefillQuestion, setPrefillQuestion] = useState<string>("");
+
   const [theme, setTheme] = useState<"light" | "dark">(() => {
     try {
       return localStorage.getItem("ontopulse-theme") === "dark" ? "dark" : "light";
@@ -122,12 +139,56 @@ export function App() {
     name: string;
   } | null>(null);
 
+  // Floating toast system
+  const toastSeq = useRef(1);
+  const [toasts, setToasts] = useState<ToastItem[]>([]);
+  const dismissToast = useCallback((id: number) => {
+    setToasts((prev) => prev.filter((t) => t.id !== id));
+  }, []);
+  const notify = useCallback((msg: string, tone?: "info" | "success" | "error") => {
+    const text = msg.trim();
+    if (!text) return;
+    const id = toastSeq.current++;
+    const resolvedTone = tone || inferToastTone(text);
+    setToasts((prev) => [...prev.slice(-3), { id, message: text, tone: resolvedTone }]);
+    window.setTimeout(() => {
+      setToasts((prev) => prev.filter((t) => t.id !== id));
+    }, 4500);
+  }, []);
+
+  // Sync browser URL on navigation / workspace changes
+  const syncUrl = useCallback((slug: string, nextView: ActiveView, replace = false) => {
+    if (!slug) return;
+    const target = buildRoute(slug, nextView);
+    if (window.location.pathname !== target) {
+      if (replace) {
+        window.history.replaceState({ slug, view: nextView }, "", target);
+      } else {
+        window.history.pushState({ slug, view: nextView }, "", target);
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    const onPopState = () => {
+      const parsed = parseRoute(window.location.pathname);
+      if (parsed.slug && parsed.slug !== currentSpace.current) {
+        setActiveNs(parsed.slug);
+      }
+      if (parsed.view) {
+        setView(parsed.view);
+      }
+    };
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, []);
+
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
     try {
       localStorage.setItem("ontopulse-theme", theme);
     } catch {
-      // ignore storage errors
+      /* ignore storage errors */
     }
   }, [theme]);
 
@@ -149,11 +210,13 @@ export function App() {
       .then((options) => setOidc(options.oidc))
       .catch(() => setOidc(false));
   }, []);
+
   const [identity, setIdentity] = useState<Identity>();
   const role = identity?.role;
   const admin = role === "admin";
   const builder = admin || role === "data_engineer";
   const reviewer = admin || role === "steward";
+
   const [todoCount, setTodoCount] = useState(0);
   useEffect(() => {
     setTodoCount(0);
@@ -176,6 +239,7 @@ export function App() {
       window.clearInterval(timer);
     };
   }, [activeNs, role, view]);
+
   const platformViews: ActiveView[] = admin
     ? ["access", "settings", "alerts", "audit"]
     : role === "steward"
@@ -183,14 +247,17 @@ export function App() {
       : ["alerts"];
   const platform = platformViews.includes(view);
   const showWorkbench = !!role && role !== "consumer";
+
   useEffect(() => {
     api
       .identity()
       .then(setIdentity)
       .catch(() => setLocked(true));
   }, []);
+
   const [locked, setLocked] = useState(false);
   const [attempt, setAttempt] = useState("");
+  const [loginErr, setLoginErr] = useState("");
   useEffect(() => {
     const lock = () => {
       setIdentity(undefined);
@@ -199,6 +266,7 @@ export function App() {
     window.addEventListener("need-admin", lock);
     return () => window.removeEventListener("need-admin", lock);
   }, []);
+
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => window.innerWidth <= 760);
   useEffect(() => {
     const media = window.matchMedia("(max-width: 760px)");
@@ -207,11 +275,17 @@ export function App() {
     return () => media.removeEventListener("change", update);
   }, []);
 
-  function navigate(next: ActiveView) {
-    setStatusBanner("");
-    setView(next);
-    if (window.innerWidth <= 760) setSidebarCollapsed(true);
-  }
+  const navigate = useCallback(
+    (next: ActiveView) => {
+      const normalized = normalizeView(next) || "desk";
+      setView(normalized);
+      if (currentSpace.current) {
+        syncUrl(currentSpace.current, normalized);
+      }
+      if (window.innerWidth <= 760) setSidebarCollapsed(true);
+    },
+    [syncUrl],
+  );
 
   const [sources, setSources] = useState<DataSource[]>([]);
   const [changesets, setChangesets] = useState<ChangesetSummary[]>([]);
@@ -224,17 +298,27 @@ export function App() {
   const [drift, setDrift] = useState<Record<string, unknown> | null>(null);
 
   const [showAddSource, setShowAddSource] = useState(false);
+  const [editingSource, setEditingSource] = useState<DataSource | null>(null);
+  const [wsModalMode, setWsModalMode] = useState<"create" | "manage" | null>(null);
+  const [probingSourceId, setProbingSourceId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [statusBanner, setStatusBanner] = useState<string>("");
 
   const loadNamespaces = useCallback(async () => {
     if (!identity) return;
     const list = await api.listNamespaces();
     setNamespaces(list);
-    if (list.length > 0 && !activeNs) {
-      setActiveNs(list[0].slug);
+    if (list.length > 0) {
+      const current = currentSpace.current;
+      const valid = list.some((n) => n.slug === current);
+      if (!current || !valid) {
+        const fallback = list[0].slug;
+        setActiveNs(fallback);
+        syncUrl(fallback, view, true);
+      } else {
+        syncUrl(current, view, true);
+      }
     }
-  }, [activeNs, identity]);
+  }, [identity, syncUrl, view]);
 
   const loadWorkspace = useCallback(
     async (slug: string) => {
@@ -259,7 +343,7 @@ export function App() {
       setDrift(driftRes);
 
       if (csList.length > 0) {
-        const targetId = csList[0].id;
+        const targetId = csList.some((c) => c.id === activeCsId) ? activeCsId : csList[0].id;
         setActiveCsId(targetId);
         const detail = await api.getChangesetDetail(slug, targetId);
         if (currentSpace.current !== slug) return;
@@ -275,20 +359,19 @@ export function App() {
         setSelectedItemId(null);
       }
     },
-    [role],
+    [role, activeCsId],
   );
 
   useEffect(() => {
-    void loadNamespaces().catch((e) => setStatusBanner(e.message));
-  }, [loadNamespaces]);
+    void loadNamespaces().catch((e) => notify(e.message, "error"));
+  }, [loadNamespaces, notify]);
 
   useEffect(() => {
     if (activeNs) {
-      void loadWorkspace(activeNs).catch((e) => setStatusBanner(e.message));
+      void loadWorkspace(activeNs).catch((e) => notify(e.message, "error"));
     }
-  }, [activeNs, loadWorkspace]);
+  }, [activeNs, loadWorkspace, notify]);
 
-  // Gently poll sources & changesets every 30s so background worker auto-drift drafts appear live
   useEffect(() => {
     if (!activeNs || !role || role === "consumer") return;
     const timer = window.setInterval(async () => {
@@ -304,7 +387,7 @@ export function App() {
         setChangesets(csList);
         setDrift(driftRes);
       } catch {
-        // silent background poll
+        /* silent background poll */
       }
     }, 30_000);
     return () => window.clearInterval(timer);
@@ -319,32 +402,17 @@ export function App() {
     setOntologies(catalog);
   };
 
-  const handleCreateNamespace = async () => {
-    const rawSlug = await askText("工作空间标识（小写字母、数字或短横线，如 erp-prod）");
-    if (!rawSlug || !rawSlug.trim()) return;
-    const slug = rawSlug
-      .trim()
-      .toLowerCase()
-      .replace(/[^a-z0-9_-]/g, "-");
-    const name = await askText("工作空间显示名称", slug);
-    if (!name) return;
-    setBusy(true);
-    try {
-      await api.createNamespace(slug, name);
-      await loadNamespaces();
-      setActiveNs(slug);
-      navigate("mine");
-      setStatusBanner(`已创建空间 ${name}（${slug}），并初始化内置系统本体。`);
-    } catch (e) {
-      setStatusBanner(`创建失败：${String(e)}`);
-    } finally {
-      setBusy(false);
+  const openReviewForChangeset = async (csId?: string | null) => {
+    if (csId && activeNs) {
+      setActiveCsId(csId);
+      await refreshChangeset(csId);
     }
+    navigate("review");
   };
 
   const handleBootstrapDemo = async () => {
     setBusy(true);
-    setStatusBanner("正在核对订单、履约记录和业务规范…");
+    notify(tr("正在加载订单示范数据与业务规范…", "Bootstrapping OMS demo sources & specs…"), "info");
     try {
       let targetSlug = activeNs;
       if (!targetSlug) {
@@ -352,18 +420,18 @@ export function App() {
         try {
           await api.createNamespace(targetSlug, "OMS 企业示范空间");
         } catch {
-          // namespace may already exist
+          /* namespace may already exist */
         }
         await loadNamespaces();
         setActiveNs(targetSlug);
       }
       const res = await api.bootstrapDemo(targetSlug);
-      if (!res.ok) throw new Error("未找到示例，请检查部署中的 examples 目录");
+      if (!res.ok) throw new Error(tr("未找到示例，请检查部署中的 examples 目录", "Demo files not found."));
       await loadWorkspace(targetSlug);
       navigate("mine");
-      setStatusBanner("订单示例已就绪。请先核对分歧，系统会按你的选择试算。");
+      notify(tr("订单示例已就绪，请先核对冲突分歧后试算发布。", "OMS demo ready! Resolve conflicts and simulate to publish."), "success");
     } catch (e) {
-      setStatusBanner(`初始化失败：${String(e)}`);
+      notify(tr(`初始化失败：${String(e)}`, `Bootstrap failed: ${String(e)}`), "error");
     } finally {
       setBusy(false);
     }
@@ -385,7 +453,7 @@ export function App() {
     setBusy(true);
     try {
       const r = await api.batchApproveP2(activeNs, activeCsId);
-      setStatusBanner(`已批量确认 ${r.approved_count} 项 P2 高置信度映射。`);
+      notify(tr(`已批量确认 ${r.approved_count} 项常规映射。`, `Batch approved ${r.approved_count} routine items.`), "success");
       await refreshChangeset(activeCsId);
     } finally {
       setBusy(false);
@@ -399,37 +467,64 @@ export function App() {
       const trial = await api.preview(activeNs, activeCsId);
       if (!trial.ready)
         throw new Error(
-          trial.unresolved ? "还有待裁决的口径分歧" : "有检查未通过，" + trial.failures.join("、"),
+          trial.unresolved
+            ? tr("还有待裁决的口径分歧", "Unresolved conflicts remain")
+            : tr("有检查未通过：", "Checks failed: ") + trial.failures.join("、"),
         );
       if (
         !(await approve(
-          `试算通过 ${trial.passed}/${trial.checks} 项检查，含 ${trial.business.length} 项业务样本。确认发布全部未拒绝的变更？`,
+          tr(
+            `试算通过 ${trial.passed}/${trial.checks} 项检查，含 ${trial.business.length} 项业务样本。确认发布全部未拒绝的变更？`,
+            `Simulation passed ${trial.passed}/${trial.checks} checks (${trial.business.length} business samples). Publish all non-rejected changes?`,
+          ),
         ))
       )
         return;
       const res = await api.publishChangeset(activeNs, activeCsId, true, trial.digest);
       const metricsPub = Number(res.metrics_published || 0);
-      setStatusBanner(
-        `本体 v${String(res.published_version)} 已发布：${String(res.classes_published)} 个类、${String(
-          res.relations_published,
-        )} 条关系` +
-          (metricsPub > 0 ? `、${metricsPub} 项治理指标` : "") +
-          `，W3C 校验${res.w3c_valid ? "通过" : "发现问题"}。`,
+      notify(
+        tr(
+          `本体 v${String(res.published_version)} 已发布：${String(res.classes_published)} 个对象、${String(
+            res.relations_published,
+          )} 条关系` + (metricsPub > 0 ? `、${metricsPub} 项指标` : ""),
+          `Published Ontology v${String(res.published_version)}: ${String(res.classes_published)} objects, ${String(
+            res.relations_published,
+          )} relations`,
+        ),
+        "success",
       );
       await loadWorkspace(activeNs);
     } catch (e) {
-      setStatusBanner(String(e));
+      notify(String(e), "error");
     } finally {
       setBusy(false);
     }
   };
 
-  const handleItemDecision = async (itemId: string, status: "approved" | "rejected") => {
+  const handleItemDecision = async (
+    itemId: string,
+    status: "approved" | "rejected" | "amended",
+    choice?: string,
+    payloadPatch?: Record<string, unknown>,
+  ) => {
     if (!activeNs || !activeCsId) return;
     setBusy(true);
     try {
-      await api.updateItemDecision(activeNs, activeCsId, itemId, status, `Studio 手动标记 ${status}`);
+      await api.updateItemDecision(
+        activeNs,
+        activeCsId,
+        itemId,
+        status,
+        choice ? `Studio 裁决选择 ${choice}` : `Studio 手动标记 ${status}`,
+        choice,
+        payloadPatch,
+      );
+      if (status === "amended") {
+        notify(tr("已保存就地修订", "Inline revision saved"), "success");
+      }
       await refreshChangeset(activeCsId);
+    } catch (e) {
+      notify((e as Error).message, "error");
     } finally {
       setBusy(false);
     }
@@ -453,52 +548,67 @@ export function App() {
   const pendingCount = pendingChanges.length;
   const lastRun = evalRuns.find((run) => !run.is_preview && run.total_scenarios > 0);
   const failures = lastRun ? lastRun.total_scenarios - lastRun.passed_scenarios : 0;
+
+  // Consolidated 6 Primary Workspaces (Clean To B Information Architecture)
   type NavItem = {
     key: ActiveView;
+    label: string;
     icon: typeof Activity;
     visible: boolean;
     badge?: string | number;
     tabs?: ActiveView[];
   };
-  const groups: { label: string; items: NavItem[] }[] = [
+
+  const buildTabs: ActiveView[] = [
+    ...(builder ? (["sources", "mine"] as ActiveView[]) : []),
+    ...(reviewer ? (["review"] as ActiveView[]) : []),
+  ];
+
+  const navItems: NavItem[] = [
     {
-      label: tr("业务", "Business"),
-      items: [
-        { key: "desk", icon: Activity, visible: true },
-        { key: "inbox", icon: Inbox, visible: !!activeNs, badge: todoCount },
-      ],
+      key: "desk",
+      label: tr("问答台", "Query Desk"),
+      icon: Activity,
+      visible: true,
+      tabs: builder ? ["desk", "playground"] : undefined,
     },
     {
-      label: tr("本体", "Ontology"),
-      items: [
-        {
-          key: "live",
-          icon: Network,
-          visible: admin,
-          tabs: ["live", "ontologies", "metrics", "playbooks"],
-          badge:
-            driftHasChanges && ontologies.some((o) => o.kind === "induced" && o.status === "published")
-              ? tr("漂移", "Drift")
-              : undefined,
-        },
-        { key: "mine", icon: ScanSearch, visible: builder, badge: pendingCount,
-          tabs: admin ? ["mine", "review"] : undefined },
-        { key: "review", icon: GitPullRequest, visible: role === "steward", badge: pendingCount },
-        { key: "eval", icon: ListChecks, visible: showWorkbench, badge: failures ? tr(`${failures} 未通过`, `${failures} failed`) : undefined,
-          tabs: (builder || reviewer) ? ["eval", "scenarios", "playground"] : ["eval", "playground"] },
-      ],
+      key: "inbox",
+      label: tr("我的待办", "My Inbox"),
+      icon: Inbox,
+      visible: !!activeNs,
+      badge: todoCount || undefined,
     },
     {
-      label: tr("配置", "Configure"),
-      items: [
-        { key: "sources", icon: Database, visible: builder },
-        { key: "actions", icon: Workflow, visible: showWorkbench },
-        { key: "serving", icon: KeyRound, visible: admin },
-      ],
+      key: "live",
+      label: tr("本体资产", "Ontology Assets"),
+      icon: Network,
+      visible: !!activeNs, // Visible to ALL roles (consumer / steward / data_engineer / admin)
+      tabs: ["live", "metrics", "playbooks", "ontologies"],
+      badge:
+        driftHasChanges && ontologies.some((o) => o.kind === "induced" && o.status === "published")
+          ? tr("漂移", "Drift")
+          : undefined,
+    },
+    {
+      key: builder ? "sources" : "review",
+      label: tr("构建与评审", "Build & Review"),
+      icon: ScanSearch,
+      visible: builder || reviewer,
+      tabs: buildTabs.length > 1 ? buildTabs : undefined,
+      badge: pendingCount || undefined,
+    },
+    {
+      key: "scenarios",
+      label: tr("质量与动作", "Quality & Actions"),
+      icon: ListChecks,
+      visible: showWorkbench,
+      tabs: ["scenarios", "eval", "actions"],
+      badge: failures ? tr(`${failures} 未通过`, `${failures} failed`) : undefined,
     },
   ];
+
   const switchWorkspace = (slug: string) => {
-    setStatusBanner("");
     setSources([]);
     setChangesets([]);
     setCsDetail(null);
@@ -508,33 +618,49 @@ export function App() {
     setEvalRuns([]);
     setLoadedSpace("");
     setActiveNs(slug);
+    syncUrl(slug, view);
   };
-  const parent = groups.flatMap((g) => g.items)
-    .find((item) => item.visible && (item.key === view || item.tabs?.includes(view)));
+
+  const parent = navItems.find((item) => item.visible && (item.key === view || item.tabs?.includes(view)));
   const tabs = platform ? platformViews : parent?.tabs;
   const isGovernanceView =
-    view === "ontologies" || view === "metrics" || view === "serving" ||
-    view === "eval" || view === "scenarios" || view === "settings";
+    view === "ontologies" || view === "metrics" || view === "eval" || view === "scenarios" || view === "settings";
   const needsSpace = !activeNs && view !== "desk" && view !== "mine";
+
   const tabLabels: Partial<Record<ActiveView, string>> = {
+    desk: tr("业务问答", "Business Q&A"),
+    playground: tr("联邦 SQL 调试", "Federated SQL Lab"),
     live: tr("探索器", "Explorer"),
-    mine: tr("挖掘与发布", "Mine & Publish"),
-    eval: tr("评测结果", "Eval Runs"),
+    metrics: tr("指标口径", "Metrics"),
+    playbooks: tr("场景手册", "Playbooks"),
+    ontologies: tr("版本与视图", "Versions & Views"),
+    sources: tr("1. 数据源", "1. Data Sources"),
+    mine: tr("2. 挖掘与发布", "2. Mine & Publish"),
+    review: tr("3. 变更评审", "3. Review Workbench"),
+    scenarios: tr("评测集", "Eval Datasets"),
+    eval: tr("评测结果", "Eval Results"),
+    actions: tr("业务动作", "Business Actions"),
+    access: tr("访问凭证与接入", "Access & Serving"),
+    settings: tr("助手与运行端", "Runtimes & LLM"),
+    alerts: tr("告警通知", "Alerts"),
+    audit: tr("审计日志", "Audit Log"),
   };
 
   return (
     <div className="app-shell">
+      <ToastHost toasts={toasts} onDismiss={dismissToast} />
+
       {locked && (
         <div className="desk-lock">
           <form
             onSubmit={async (e) => {
               e.preventDefault();
-
+              setLoginErr("");
               try {
                 await api.login(attempt.trim());
                 location.reload();
               } catch {
-                setStatusBanner(tr("凭据无效或服务不可达，请重试", "Invalid credentials or service unreachable."));
+                setLoginErr(tr("凭据无效或服务不可达，请重试", "Invalid credentials or service unreachable."));
               }
             }}
           >
@@ -550,14 +676,15 @@ export function App() {
               value={attempt}
               onChange={(e) => setAttempt(e.target.value)}
             />
-            <p role="alert">{statusBanner}</p>
+            {loginErr && <p role="alert">{loginErr}</p>}
             <button className="btn btn-primary">{tr("进入工作台", "Sign In")}</button>
             {oidc && <a href="/api/v1/session/oidc">{tr("企业登录", "Enterprise SSO")}</a>}
           </form>
         </div>
       )}
+
       {/* ================================================================
-          Enterprise Collapsible Left Navigation Sidebar
+          Enterprise Collapsible Left Navigation Sidebar (6 Workspaces)
           ================================================================ */}
       <aside className={`app-sidebar ${sidebarCollapsed ? "collapsed" : ""}`}>
         <div className="sidebar-brand-row">
@@ -573,15 +700,11 @@ export function App() {
             title={sidebarCollapsed ? tr("展开导航栏", "Expand sidebar") : tr("折叠导航栏", "Collapse sidebar")}
             aria-label={sidebarCollapsed ? tr("展开导航栏", "Expand sidebar") : tr("折叠导航栏", "Collapse sidebar")}
           >
-            {sidebarCollapsed ? (
-              <PanelLeftOpen size={16} strokeWidth={1.5} />
-            ) : (
-              <PanelLeftClose size={16} strokeWidth={1.5} />
-            )}
+            {sidebarCollapsed ? <PanelLeftOpen size={16} strokeWidth={1.5} /> : <PanelLeftClose size={16} strokeWidth={1.5} />}
           </button>
         </div>
 
-        {/* Searchable Workspace Switcher */}
+        {/* Searchable Workspace Switcher + Manage Modal Trigger */}
         <div className="sidebar-ns">
           {sidebarCollapsed ? (
             <button
@@ -607,50 +730,43 @@ export function App() {
               canCreate={admin}
               disabled={busy}
               onSelect={switchWorkspace}
-              onCreate={handleCreateNamespace}
+              onCreate={() => setWsModalMode("create")}
+              onManage={() => setWsModalMode("manage")}
             />
           )}
         </div>
 
         <nav className="sidebar-nav" aria-label={tr("主导航", "Main navigation")}>
-          {groups.map(({ label, items }, groupIndex) => {
-            const visible = items.filter((item) => item.visible);
-            if (!visible.length) return null;
-            return (
-              <div className="sidebar-group" key={label}>
-                {groupIndex > 0 && (sidebarCollapsed
-                  ? <div className="sidebar-divider" />
-                  : <div className="sidebar-group-label">{label}</div>)}
-                {visible.map(({ key, icon: Icon, badge }) => {
-                  const title = viewLabel(key);
-                  const active = parent?.key === key;
-                  const isAlertBadge = typeof badge === "string" && (badge.includes("漂移") || badge.includes("Drift") || badge.includes("未通过") || badge.includes("failed"));
-                  return (
-                    <button
-                      key={key}
-                      type="button"
-                      className={`sidebar-item${active ? " active" : ""}`}
-                      aria-label={title}
-                      aria-current={active ? "page" : undefined}
-                      title={sidebarCollapsed ? title : undefined}
-                      onClick={() => navigate(key)}
-                    >
-                      <Icon size={16} strokeWidth={1.6} />
-                      <span className="sidebar-item-label">{sidebarCollapsed && key === "serving" ? "Agent" : title}</span>
-                      {!sidebarCollapsed && !!badge && (
-                        <span className={`sidebar-item-count ${isAlertBadge ? "is-alert" : ""}`}>
-                          {badge}
-                        </span>
-                      )}
-                    </button>
-                  );
-                })}
-              </div>
-            );
-          })}
+          <div className="sidebar-group">
+            {navItems
+              .filter((item) => item.visible)
+              .map(({ key, label, icon: Icon, badge }) => {
+                const active = parent?.key === key;
+                const isAlertBadge =
+                  typeof badge === "string" &&
+                  (badge.includes("漂移") || badge.includes("Drift") || badge.includes("未通过") || badge.includes("failed"));
+                return (
+                  <button
+                    key={key}
+                    type="button"
+                    className={`sidebar-item${active ? " active" : ""}`}
+                    aria-label={label}
+                    aria-current={active ? "page" : undefined}
+                    title={sidebarCollapsed ? label : undefined}
+                    onClick={() => navigate(key)}
+                  >
+                    <Icon size={16} strokeWidth={1.6} />
+                    <span className="sidebar-item-label">{label}</span>
+                    {!sidebarCollapsed && !!badge && (
+                      <span className={`sidebar-item-count ${isAlertBadge ? "is-alert" : ""}`}>{badge}</span>
+                    )}
+                  </button>
+                );
+              })}
+          </div>
         </nav>
 
-        {/* Theme switcher, language switcher, account, and platform settings */}
+        {/* Theme, language, account, and 6th workspace: Platform Settings */}
         <div className="sidebar-footer">
           <div className="sidebar-footer-prefs">
             <LanguageSwitcher compact={sidebarCollapsed} />
@@ -658,16 +774,8 @@ export function App() {
               type="button"
               className="sidebar-theme-btn"
               onClick={() => setTheme((t) => (t === "dark" ? "light" : "dark"))}
-              title={
-                theme === "dark"
-                  ? tr("切换至浅色主题", "Switch to light theme")
-                  : tr("切换至深色主题", "Switch to dark theme")
-              }
-              aria-label={
-                theme === "dark"
-                  ? tr("切换至浅色主题", "Switch to light theme")
-                  : tr("切换至深色主题", "Switch to dark theme")
-              }
+              title={theme === "dark" ? tr("切换至浅色主题", "Switch to light theme") : tr("切换至深色主题", "Switch to dark theme")}
+              aria-label={theme === "dark" ? tr("切换至浅色主题", "Switch to light theme") : tr("切换至深色主题", "Switch to dark theme")}
             >
               {theme === "dark" ? <Sun size={15} strokeWidth={1.6} /> : <Moon size={15} strokeWidth={1.6} />}
             </button>
@@ -686,7 +794,7 @@ export function App() {
             <button
               type="button"
               className={`sidebar-item ${platform ? "active" : ""}`}
-              onClick={() => navigate(admin ? "settings" : role === "steward" ? "audit" : "alerts")}
+              onClick={() => navigate(admin ? "access" : role === "steward" ? "audit" : "alerts")}
               title={tr("平台设置", "Platform Settings")}
             >
               <Settings size={16} strokeWidth={1.6} />
@@ -697,7 +805,7 @@ export function App() {
       </aside>
 
       {/* ================================================================
-          Right Main Column: 48px Breadcrumb Bar + Active View
+          Right Main Column: Breadcrumb + Sub-Tabs + Active Workspace
           ================================================================ */}
       <div className="app-main">
         <header className="context-bar">
@@ -706,7 +814,7 @@ export function App() {
               {activeNsObj?.name || activeNs || tr("未选择空间", "No workspace")}
             </span>
             <span className="breadcrumb-sep">/</span>
-            {currentMeta.group !== "本体" && (
+            {currentMeta.group !== currentMeta.label && (
               <>
                 <span className="breadcrumb-muted">{viewGroup(view)}</span>
                 <span className="breadcrumb-sep">/</span>
@@ -751,57 +859,72 @@ export function App() {
           </div>
         </header>
 
-        {statusBanner && (
-          <div className="status-strip">
-            <div className="status-strip-text">
-              <span className="status-dot accent" />
-              <span>{statusBanner}</span>
-            </div>
-            <button
-              className="btn btn-ghost btn-icon"
-              onClick={() => setStatusBanner("")}
-              aria-label={tr("关闭通知", "Dismiss")}
-            >
-              <X size={14} strokeWidth={1.5} />
-            </button>
-          </div>
-        )}
-
         {tabs && !needsSpace && (
-          <nav className="platform-tabs" aria-label={platform ? tr("平台设置", "Platform Settings") : viewLabel(tabs[0])}>
-            {tabs.map((v) => (
-              <button key={v} aria-current={view === v ? "page" : undefined} onClick={() => navigate(v)}>
-                {tabLabels[v] || viewLabel(v)}
-              </button>
-            ))}
+          <nav className="ws-subbar" aria-label={platform ? tr("平台设置", "Platform Settings") : viewGroup(view)}>
+            <div className="ws-subtabs">
+              {tabs.map((v) => (
+                <button
+                  key={v}
+                  type="button"
+                  className={`ws-subtab ${view === v ? "is-active" : ""}`}
+                  aria-current={view === v ? "page" : undefined}
+                  onClick={() => navigate(v)}
+                >
+                  {tabLabels[v] || viewLabel(v)}
+                  {v === "review" && pendingCount > 0 && (
+                    <span className="tag tag-warning" style={{ fontSize: 10.5, padding: "0 5px" }}>
+                      {pendingCount}
+                    </span>
+                  )}
+                </button>
+              ))}
+            </div>
           </nav>
         )}
+
         {identity && activeNs && view === "inbox" && (
           <ActionInbox key={activeNs} ns={activeNs} onCount={setTodoCount} />
         )}
         {platform && activeNs && view === "audit" && (
           <ActionInbox key={"audit:" + activeNs} ns={activeNs} audit />
         )}
-        {platform && activeNs && view === "alerts" && <Alerts key={activeNs} ns={activeNs} />}
-        {admin && activeNs && view === "access" && <PlatformAccess key={activeNs} ns={activeNs} />}
+        {platform && activeNs && view === "alerts" && (
+          <AlertsCenter key={activeNs} namespaceSlug={activeNs} onNotify={notify} />
+        )}
+        {admin && activeNs && (view === "access" || view === "serving") && (
+          <AccessAndServingView key={activeNs} namespaceSlug={activeNs} onNotify={notify} />
+        )}
+
         {needsSpace && (
           <main className="empty-state">
             <h2>{tr("先创建工作空间", "Create a Workspace First")}</h2>
-            <p>{admin
-              ? tr("创建工作空间后，从「本体挖掘」接入数据、核对并发布本体。也可以先用订单示例体验。", "Create a workspace to connect sources, mine and publish an ontology, or try the built-in OMS demo.")
-              : tr("请联系管理员分配工作空间。", "Ask an administrator to assign you to a workspace.")}</p>
-            {admin && <div className="action-buttons">
-              <button className="btn btn-primary" disabled={busy} onClick={handleCreateNamespace}>{tr("创建工作空间", "Create Workspace")}</button>
-              <button className="btn" disabled={busy} onClick={handleBootstrapDemo}>{tr("用订单示例体验", "Try OMS Demo")}</button>
-            </div>}
+            <p>
+              {admin
+                ? tr(
+                    "创建工作空间后，接入数据、挖掘并发布本体；也可以直接一键体验内置订单示例。",
+                    "Create a workspace to connect sources, mine and publish an ontology, or try the built-in OMS demo.",
+                  )
+                : tr("请联系管理员分配工作空间。", "Ask an administrator to assign you to a workspace.")}
+            </p>
+            {admin && (
+              <div className="action-buttons">
+                <button className="btn btn-primary" disabled={busy} onClick={() => setWsModalMode("create")}>
+                  {tr("创建工作空间", "Create Workspace")}
+                </button>
+                <button className="btn" disabled={busy} onClick={handleBootstrapDemo}>
+                  {tr("用订单示例体验", "Try OMS Demo")}
+                </button>
+              </div>
+            )}
           </main>
         )}
+
         {showWorkbench && activeNs && view === "actions" && (
           <ActionDefinitions
             key={activeNs}
             ns={activeNs}
             admin={admin}
-            adminOrBuilder={admin || role === "data_engineer"}
+            adminOrBuilder={builder}
             sources={sources}
             ontologies={ontologies}
             refresh={() => loadWorkspace(activeNs)}
@@ -810,6 +933,7 @@ export function App() {
             openReview={() => navigate("review")}
           />
         )}
+
         {identity && (view === "desk" || view === "mine") && loadedSpace === activeNs && (
           <DecisionDesk
             role={identity.role}
@@ -817,7 +941,7 @@ export function App() {
             openMining={() => navigate("mine")}
             openSources={() => navigate("sources")}
             openEvaluation={() => navigate("eval")}
-            openGraph={admin ? () => navigate("live") : undefined}
+            openGraph={() => navigate("live")}
             key={activeNs}
             ns={activeNs}
             sources={sources}
@@ -825,62 +949,56 @@ export function App() {
             ontologies={ontologies}
             runs={evalRuns}
             busy={busy}
-            refresh={() => {
-              setStatusBanner("");
-              return loadWorkspace(activeNs);
-            }}
+            refresh={() => loadWorkspace(activeNs)}
             demo={handleBootstrapDemo}
-            add={() => (activeNs ? setShowAddSource(true) : void handleCreateNamespace())}
+            add={() => (activeNs ? setShowAddSource(true) : setWsModalMode("create"))}
             settings={() => navigate("settings")}
             inbox={() => navigate("inbox")}
+            prefillQuestion={prefillQuestion}
+            onConsumePrefill={() => setPrefillQuestion("")}
             review={async (id) => {
-              await refreshChangeset(id);
-              if (currentSpace.current === activeNs) {
-                setActiveCsId(id);
-                navigate("review");
-              }
+              await openReviewForChangeset(id);
             }}
           />
         )}
-        <Suspense fallback={<p role="status">正在打开工作区…</p>}>
-          {/* View 0: 本体图谱 */}
+
+        <Suspense
+          fallback={
+            <div style={{ padding: 28, display: "grid", gap: 12 }}>
+              <div className="skeleton" style={{ height: 32, width: "36%" }} />
+              <div className="skeleton" style={{ height: 180 }} />
+            </div>
+          }
+        >
+          {/* 本体资产 · 探索器 (All roles!) */}
           {view === "live" && activeNs && (
             <LivingGraphView
               key={activeNs}
               namespaceSlug={activeNs}
               initialFocusTarget={graphFocusTarget}
               onClearInitialFocus={() => setGraphFocusTarget(null)}
-              onJumpToReview={async (csId) => {
-                if (csId) {
-                  setActiveCsId(csId);
-                  await refreshChangeset(csId);
-                }
-                navigate("review");
-              }}
+              onJumpToReview={(csId) => void openReviewForChangeset(csId)}
               onJumpToMining={() => navigate("mine")}
               onJumpToSources={() => navigate("sources")}
-              onJumpToPlayground={() => navigate("playground")}
-              onBanner={setStatusBanner}
+              onJumpToPlayground={(q) => {
+                if (q) setPrefillQuestion(q);
+                navigate("desk");
+              }}
+              onBanner={(m) => notify(m)}
             />
           )}
 
-          {/* View 0b: 场景手册与概念 Wiki */}
+          {/* 本体资产 · 场景手册与概念 Wiki */}
           {view === "playbooks" && activeNs && (
             <PlaybooksView
               key={`pb-${activeNs}`}
               namespaceSlug={activeNs}
-              onJumpToReview={async (csId) => {
-                if (csId) {
-                  setActiveCsId(csId);
-                  await refreshChangeset(csId);
-                }
-                navigate("review");
-              }}
-              onBanner={setStatusBanner}
+              onJumpToReview={(csId) => void openReviewForChangeset(csId)}
+              onBanner={(m) => notify(m)}
             />
           )}
 
-          {/* View 1: 变更评审 (Guided Decision-First Review Workbench) */}
+          {/* 构建与评审 · 变更评审 */}
           {view === "review" && reviewer && activeNs && (
             <ReviewWorkbench
               sources={sources}
@@ -905,11 +1023,11 @@ export function App() {
               onBatchApproveP2={handleBatchApproveP2}
               onPublish={handlePublish}
               onSendChat={handleSendChat}
-              onOpenMining={admin ? () => navigate("mine") : undefined}
+              onOpenMining={builder ? () => navigate("mine") : undefined}
             />
           )}
 
-          {/* View 2: 数据源 (Keep Data In Place + Zero-Config Auto Sync) */}
+          {/* 构建与评审 · 数据源连接 (Edit / Probe / Delete / Inline Errors / Structured Drift) */}
           {view === "sources" && activeNs && (
             <div className="page-scroll">
               <div className="page-container">
@@ -918,8 +1036,8 @@ export function App() {
                     <h1 className="page-title">{tr("数据源连接", "Data Sources")}</h1>
                     <p className="page-subtitle">
                       {tr(
-                        "按需读取业务数据，定期巡检来源变化。支持关系型数据库、湖仓、代码库、文档、REST API 与外部 MCP",
-                        "Keep data in place and monitor upstream changes automatically. Supports RDBMS, lakehouse files, codebases, documents, REST APIs, and external MCP servers.",
+                        "按需零拷贝读取业务数据，支持凭据更新、能力探测、定时巡检与上游结构漂移追踪。",
+                        "Zero-copy access to databases, lakehouses, codebases, documents, REST APIs, and MCP servers with live capability probing.",
                       )}
                     </p>
                   </div>
@@ -930,8 +1048,8 @@ export function App() {
                       </button>
                     )}
                     {sources.length > 0 && (
-                      <button className="btn" disabled={busy} onClick={() => navigate("mine")}>
-                        <ScanSearch size={15} /> {tr("前往本体挖掘", "Go to Mining")}
+                      <button className="btn btn-primary" disabled={busy} onClick={() => navigate("mine")}>
+                        <ScanSearch size={15} /> {tr("下一步：本体挖掘", "Next: Ontology Mining")}
                       </button>
                     )}
                   </div>
@@ -971,8 +1089,24 @@ export function App() {
                               <td>
                                 <div style={{ fontWeight: 500 }}>{s.name}</div>
                                 {s.description && (
-                                  <div style={{ fontSize: 12, color: "var(--ink-muted)" }}>
-                                    {s.description}
+                                  <div style={{ fontSize: 12, color: "var(--ink-muted)" }}>{s.description}</div>
+                                )}
+                                {s.last_sync_error && (
+                                  <div
+                                    style={{
+                                      marginTop: 6,
+                                      padding: "6px 8px",
+                                      borderRadius: 6,
+                                      background: "rgba(220,38,38,0.08)",
+                                      color: "var(--sem-negative)",
+                                      fontSize: 12,
+                                      display: "flex",
+                                      alignItems: "flex-start",
+                                      gap: 6,
+                                    }}
+                                  >
+                                    <AlertCircle size={13} style={{ flexShrink: 0, marginTop: 2 }} />
+                                    <span style={{ wordBreak: "break-word" }}>{s.last_sync_error}</span>
                                   </div>
                                 )}
                               </td>
@@ -995,10 +1129,11 @@ export function App() {
                                         sync_interval_minutes: mins,
                                       });
                                       await loadWorkspace(activeNs);
-                                      setStatusBanner(
+                                      notify(
                                         mins > 0
-                                          ? `已将 ${s.name} 自动增量巡检调整为每 ${mins} 分钟。`
-                                          : `已将 ${s.name} 设为仅手动扫描。`,
+                                          ? tr(`已将 ${s.name} 自动巡检调整为每 ${mins} 分钟`, `Updated ${s.name} schedule to every ${mins}m`)
+                                          : tr(`已将 ${s.name} 设为仅手动扫描`, `Set ${s.name} to manual scan`),
+                                        "success",
                                       );
                                     } finally {
                                       setBusy(false);
@@ -1014,10 +1149,7 @@ export function App() {
                                   <option value="0">{tr("仅手动", "Manual")}</option>
                                 </select>
                               </td>
-                              <td
-                                className="tabular"
-                                style={{ fontSize: 12, color: "var(--ink-secondary)" }}
-                              >
+                              <td className="tabular" style={{ fontSize: 12, color: "var(--ink-secondary)" }}>
                                 {!s.last_synced_at ? (
                                   <span style={{ color: "var(--ink-muted)" }}>{tr("未扫描", "Never")}</span>
                                 ) : hasChg ? (
@@ -1052,32 +1184,100 @@ export function App() {
                                 </span>
                               </td>
                               <td style={{ textAlign: "right" }}>
-                                <button
-                                  className="btn btn-sm"
-                                  disabled={busy}
-                                  onClick={async () => {
-                                    setBusy(true);
-                                    try {
-                                      const res = await api.scanSource(activeNs, s.id);
-                                      await loadWorkspace(activeNs);
-                                      setStatusBanner(
-                                        res.has_meaningful_changes
-                                          ? tr(
-                                              `数据源 ${s.name} 检测到上游变化，已自动生成增量提案。`,
-                                              `Upstream drift detected in ${s.name}; incremental proposal created.`,
-                                            )
-                                          : tr(
-                                              `数据源 ${s.name} 扫描完成，结构无变化。`,
-                                              `Scan finished for ${s.name} with no schema drift.`,
-                                            ),
-                                      );
-                                    } finally {
-                                      setBusy(false);
-                                    }
-                                  }}
-                                >
-                                  <RefreshCw size={13} strokeWidth={1.5} /> {tr("立即扫描", "Scan Now")}
-                                </button>
+                                <div style={{ display: "inline-flex", gap: 6, flexWrap: "nowrap" }}>
+                                  <button
+                                    type="button"
+                                    className="btn btn-sm"
+                                    disabled={busy}
+                                    onClick={async () => {
+                                      setBusy(true);
+                                      try {
+                                        const res = await api.scanSource(activeNs, s.id);
+                                        await loadWorkspace(activeNs);
+                                        notify(
+                                          res.has_meaningful_changes
+                                            ? tr(`数据源 ${s.name} 检测到上游变化，已生成增量提案`, `Drift detected in ${s.name}; proposal created.`)
+                                            : tr(`数据源 ${s.name} 扫描完成，结构无变化`, `Scan finished for ${s.name} with no drift.`),
+                                          "success",
+                                        );
+                                      } catch (e) {
+                                        notify((e as Error).message, "error");
+                                      } finally {
+                                        setBusy(false);
+                                      }
+                                    }}
+                                  >
+                                    <RefreshCw size={12} strokeWidth={1.5} /> {tr("扫描", "Scan")}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="btn btn-sm"
+                                    title={tr("能力探测（检测过滤算子、关系与查询契约）", "Probe query capabilities")}
+                                    disabled={busy || probingSourceId === s.id}
+                                    onClick={async () => {
+                                      setProbingSourceId(s.id);
+                                      try {
+                                        const res = await api.probeSourceCapabilities(activeNs, s.id);
+                                        const summary = (res.summary || res) as Record<string, unknown>;
+                                        notify(
+                                          tr(
+                                            `能力探测完成 (${s.name})：健康 ${String(summary.healthy ?? 0)} / 总计 ${String(summary.total ?? 0)}`,
+                                            `Capability probe (${s.name}): ${String(summary.healthy ?? 0)} / ${String(summary.total ?? 0)} healthy`,
+                                          ),
+                                          "success",
+                                        );
+                                      } catch (e) {
+                                        notify((e as Error).message, "error");
+                                      } finally {
+                                        setProbingSourceId(null);
+                                      }
+                                    }}
+                                  >
+                                    <Radar size={12} className={probingSourceId === s.id ? "spin" : ""} />
+                                    {tr("探测", "Probe")}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="btn btn-sm"
+                                    title={tr("编辑连接与密码", "Edit connection & credentials")}
+                                    disabled={busy}
+                                    onClick={() => setEditingSource(s)}
+                                  >
+                                    <Pencil size={12} /> {tr("编辑", "Edit")}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="btn btn-sm btn-ghost"
+                                    title={tr("删除数据源", "Delete source")}
+                                    disabled={busy}
+                                    onClick={async () => {
+                                      if (
+                                        !(await approve(
+                                          tr(`删除数据源「${s.name}」`, `Delete data source "${s.name}"`),
+                                          tr(
+                                            "将删除该连接及其扫描缓存资产。已发布的本体映射不会自动移除，可后续重新挖掘更新。",
+                                            "Removes this connection and its cached assets. Published ontology classes remain until re-mined.",
+                                          ),
+                                          tr("确认删除", "Delete"),
+                                        ))
+                                      ) {
+                                        return;
+                                      }
+                                      setBusy(true);
+                                      try {
+                                        await api.deleteSource(activeNs, s.id);
+                                        await loadWorkspace(activeNs);
+                                        notify(tr(`已删除数据源「${s.name}」`, `Deleted source "${s.name}"`), "info");
+                                      } catch (e) {
+                                        notify((e as Error).message, "error");
+                                      } finally {
+                                        setBusy(false);
+                                      }
+                                    }}
+                                  >
+                                    <Trash2 size={13} color="var(--sem-negative)" />
+                                  </button>
+                                </div>
                               </td>
                             </tr>
                           );
@@ -1107,11 +1307,37 @@ export function App() {
                     </div>
 
                     {driftEvents.length > 0 && (
-                      <div className="card">
-                        <div className="card-header">
-                          <h2 className="card-title">{tr("漂移详情", "Drift Details")}</h2>
+                      <div className="card" style={{ padding: 0, overflow: "hidden" }}>
+                        <div style={{ padding: "12px 16px", borderBottom: "1px solid var(--border-subtle)", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                          <h2 className="card-title" style={{ margin: 0 }}>{tr("上游结构漂移清单", "Upstream Schema Drift")}</h2>
+                          <button type="button" className="btn btn-sm btn-primary" onClick={() => navigate("mine")}>
+                            {tr("前往挖掘对齐 →", "Align via Mining →")}
+                          </button>
                         </div>
-                        <pre className="code-block">{JSON.stringify(drift, null, 2)}</pre>
+                        <table className="table-clean">
+                          <thead>
+                            <tr>
+                              <th style={{ width: 150 }}>{tr("变更类型", "Change Kind")}</th>
+                              <th>{tr("涉及资产", "Affected Asset")}</th>
+                              <th>{tr("说明", "Details")}</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {driftEvents.map((ev, idx) => (
+                              <tr key={idx}>
+                                <td>
+                                  <span className="tag tag-warning mono">{String(ev.kind || ev.type || "drift")}</span>
+                                </td>
+                                <td className="mono" style={{ fontSize: 12.5 }}>
+                                  {String(ev.asset_name || ev.target || ev.source || "—")}
+                                </td>
+                                <td style={{ fontSize: 12.5, color: "var(--ink-secondary)" }}>
+                                  {String(ev.summary || ev.detail || ev.message || "—")}
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
                       </div>
                     )}
                   </>
@@ -1120,10 +1346,10 @@ export function App() {
             </div>
           )}
 
-          {/* View 3: 检索验证 */}
+          {/* 问答台 · 联邦 SQL 调试 */}
           {view === "playground" && activeNs && <PlaygroundPanel namespaceSlug={activeNs} />}
 
-          {/* 本体目录、指标口径、Agent 接入、评测和运行端 */}
+          {/* 本体资产 & 质量 & 平台设置子页 */}
           {isGovernanceView && activeNs && (
             <GovernanceCenter
               key={activeNs + ":" + view}
@@ -1133,13 +1359,14 @@ export function App() {
               onDesk={() => navigate("desk")}
               onOpenDatasets={builder || reviewer ? () => navigate("scenarios") : undefined}
               onOpenEvalResults={() => navigate("eval")}
+              onOpenReview={(csId) => void openReviewForChangeset(csId)}
               pendingCount={pendingCount}
               section={view as GovernanceSection}
               namespaceSlug={activeNs}
               ontologies={ontologies}
               evalRuns={evalRuns}
               onRefresh={() => loadWorkspace(activeNs)}
-              onBanner={setStatusBanner}
+              onBanner={(m) => notify(m)}
             />
           )}
         </Suspense>
@@ -1151,7 +1378,7 @@ export function App() {
           onClose={() => setShowAddSource(false)}
           onCreated={async (mine) => {
             navigate("mine");
-            setStatusBanner("扫描完成。");
+            notify(tr("数据源扫描完成。", "Source scan completed."), "success");
             if (mine) {
               const domain = ontologies.find((o) => o.kind === "induced" && o.slug !== "manual");
               const domainSlug = domain?.slug || "enterprise-domain";
@@ -1167,20 +1394,69 @@ export function App() {
                       `目标 ontology_slug 为 ${domainSlug}。请按 onto-mine Skill 先运行 \`ontopulse mine baseline --ontology-slug ${domainSlug} --out baseline.json\` 获取 L1 结构基线，再深度阅读源码/文档/样本补齐状态机规则、指标、算子、Wiki 与 Playbook，以 mining_mode="agent_l1_l2" 提交单一提案。`,
                     context: { ontology_slug: domainSlug, mining_pipeline: "l1_l2" },
                   });
-                  setStatusBanner(
-                    `扫描完成，已自动派发给本地 Agent (${onlineRt.display_name || onlineRt.provider}) 执行完整本体挖掘（L1+L2）。`,
+                  notify(
+                    tr(
+                      `已自动派发给本地 Agent (${onlineRt.display_name || onlineRt.provider}) 执行 L1+L2 挖掘`,
+                      `Dispatched L1+L2 mining task to local Agent (${onlineRt.display_name || onlineRt.provider})`,
+                    ),
+                    "success",
                   );
                 } else {
                   await api.runMining(activeNs, domainSlug, domain?.name);
-                  setStatusBanner(
-                    "扫描完成，已生成快速结构预扫草案（仅 L1 · 无 Agent）。连接本地 Agent Runtime 可继续深挖状态机、规则、指标与算子。",
+                  notify(
+                    tr(
+                      "已生成 L1 结构预扫草案。挂载本机 Coding Agent 可继续深挖状态机、指标与算子。",
+                      "Generated L1 structural baseline. Pair a local Coding Agent for deep L2 mining.",
+                    ),
+                    "info",
                   );
                 }
               } catch (e) {
-                setStatusBanner("扫描已完成，本体挖掘失败。" + String(e));
+                notify(tr(`扫描已完成，本体挖掘失败：${String(e)}`, `Mining failed: ${String(e)}`), "error");
               }
             }
             await loadWorkspace(activeNs);
+          }}
+        />
+      )}
+
+      {editingSource && activeNs && (
+        <SourceEditModal
+          namespaceSlug={activeNs}
+          source={editingSource}
+          onClose={() => setEditingSource(null)}
+          onSaved={async (updated) => {
+            notify(tr(`已更新数据源「${updated.name}」`, `Updated source "${updated.name}"`), "success");
+            await loadWorkspace(activeNs);
+          }}
+        />
+      )}
+
+      {wsModalMode && (
+        <WorkspaceManageModal
+          activeNamespace={activeNsObj}
+          mode={wsModalMode}
+          onClose={() => setWsModalMode(null)}
+          onNotify={notify}
+          onCreated={async (created) => {
+            await loadNamespaces();
+            setActiveNs(created.slug);
+            navigate("sources");
+          }}
+          onUpdated={async () => {
+            await loadNamespaces();
+            if (activeNs) await loadWorkspace(activeNs);
+          }}
+          onDeleted={async (deletedSlug) => {
+            const list = await api.listNamespaces();
+            setNamespaces(list);
+            const next = list.find((n) => n.slug !== deletedSlug)?.slug || "";
+            setActiveNs(next);
+            if (next) {
+              syncUrl(next, "desk", true);
+            } else {
+              window.history.replaceState({}, "", "/");
+            }
           }}
         />
       )}
@@ -1190,6 +1466,7 @@ export function App() {
         onClose={() => setCmdkOpen(false)}
         namespaceSlug={activeNs}
         namespaces={namespaces}
+        role={role}
         onNavigateView={(v) => navigate(v as ActiveView)}
         onSelectWorkspace={switchWorkspace}
         onJumpToOntologyItem={(kind, name) => {

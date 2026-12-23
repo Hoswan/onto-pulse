@@ -37,6 +37,8 @@ interface Props {
   review: (id: string) => Promise<void>;
   settings: () => void;
   inbox: () => void;
+  prefillQuestion?: string;
+  onConsumePrefill?: () => void;
 }
 type Answer = {
   actions?: Offer[];
@@ -184,6 +186,8 @@ export function DecisionDesk({
   review,
   settings,
   inbox,
+  prefillQuestion,
+  onConsumePrefill,
 }: Props) {
   const { tr, lang } = useI18n();
   const locale = lang === "en" ? "en-US" : "zh-CN";
@@ -194,6 +198,7 @@ export function DecisionDesk({
   const [agents, setAgents] = useState<AgentRuntimeInfo[]>([]);
   const online = agents.find((a) => a.status === "online");
   const [question, setQuestion] = useState("");
+  const [recentQueries, setRecentQueries] = useState<string[]>([]);
   const [answered, setAnswered] = useState("");
   const [answer, setAnswer] = useState<Answer>();
   const [labels, setLabels] = useState<Record<string, { title: string; unit: string }>>({});
@@ -202,6 +207,25 @@ export function DecisionDesk({
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
   const [working, setWorking] = useState(false);
+
+  useEffect(() => {
+    if (!ns) return;
+    try {
+      const raw = localStorage.getItem(`ontopulse.recent.${ns}`);
+      setRecentQueries(raw ? (JSON.parse(raw) as string[]).slice(0, 6) : []);
+    } catch {
+      setRecentQueries([]);
+    }
+  }, [ns]);
+
+  useEffect(() => {
+    if (prefillQuestion && !mining) {
+      setQuestion(prefillQuestion);
+      setAnswer(undefined);
+      onConsumePrefill?.();
+    }
+  }, [prefillQuestion, mining, onConsumePrefill]);
+
   useEffect(() => {
     setNotice("");
     setError("");
@@ -251,10 +275,11 @@ export function DecisionDesk({
   }
   useEffect(() => {
     let alive = true;
+    const metricPrefix = lang === "en" ? "Query metric " : "查询指标 ";
     if (ns && reader) {
       workspace<{ metrics: { name: string }[] }>(ns, "schema/discover")
         .then((data) => {
-          if (alive) setChoices(data.metrics.slice(0, 4).map((m) => "查询指标 " + m.name));
+          if (alive) setChoices(data.metrics.slice(0, 4).map((m) => metricPrefix + m.name));
         })
         .catch(() => {});
     }
@@ -288,7 +313,7 @@ export function DecisionDesk({
                 .filter((p) => p.trust_status === "verified" && (!live || p.ontology_id === live.id))
                 .map((p) => [...p.question_patterns].sort((a, b) => a.length - b.length)[0])
                 .filter(Boolean),
-              ...metrics.filter((m) => !live || m.ontology_id === live.id).map((m) => "查询指标 " + m.name),
+              ...metrics.filter((m) => !live || m.ontology_id === live.id).map((m) => metricPrefix + m.name),
             ].slice(0, 4),
           );
           setHistory(versions);
@@ -297,7 +322,7 @@ export function DecisionDesk({
     return () => {
       alive = false;
     };
-  }, [ns, live, domain, reader]);
+  }, [ns, live, domain, reader, lang]);
   useEffect(() => {
     let alive = true;
     setTrial(undefined);
@@ -356,6 +381,17 @@ export function DecisionDesk({
       setQuestion(q);
       setAnswer(undefined);
       setAnswered(q);
+      if (q.trim() && ns) {
+        setRecentQueries((prev) => {
+          const next = [q.trim(), ...prev.filter((x) => x !== q.trim())].slice(0, 6);
+          try {
+            localStorage.setItem(`ontopulse.recent.${ns}`, JSON.stringify(next));
+          } catch {
+            /* ignore storage quota errors */
+          }
+          return next;
+        });
+      }
       setAnswer((await api.askRetrieve(ns, q, live?.slug)) as unknown as Answer);
     });
   async function delegate(diagnose: boolean) {
@@ -509,27 +545,67 @@ ${goal}`,
           </h1>
         )}
         {!sources.length && !reader ? (
-          <section className="desk-start">
-            <p>
-              {builder
-                ? tr(
-                    "接入数据源后，系统会扫描结构、挖掘本体，并把有分歧的地方交给你确认。",
-                    "Connect a data source to scan its schema, mine the ontology, and surface any cross-source conflicts for confirmation.",
-                  )
-                : tr(
-                    "请联系数据工程师接入数据并生成候选方案。",
-                    "Ask a data engineer to connect data sources and generate a candidate ontology.",
-                  )}
-            </p>
+          <section style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: 12, marginTop: 12 }}>
+            {role === "admin" && (
+              <div className="panel" style={{ padding: 16, display: "flex", flexDirection: "column", justifyContent: "space-between", gap: 12 }}>
+                <div>
+                  <div style={{ fontWeight: 600, fontSize: 14, marginBottom: 4 }}>
+                    {tr("30 秒体验完整闭环", "30-Second Guided Demo")}
+                  </div>
+                  <p style={{ margin: 0, fontSize: 12.5, color: "var(--ink-secondary)", lineHeight: 1.5 }}>
+                    {tr(
+                      "一键加载内置订单示例（库表 + 代码 + PRD），立即体验挖掘、冲突裁决与问答。",
+                      "Load the built-in OMS sample (DB + Code + PRD) to experience mining, conflict review, and Q&A.",
+                    )}
+                  </p>
+                </div>
+                <button disabled={blocked} className="btn btn-primary" onClick={() => void demo()}>
+                  {tr("一键加载订单示例", "Launch Order Demo")} <ArrowRight size={14} />
+                </button>
+              </div>
+            )}
             {builder && (
-              <button className="btn btn-secondary" onClick={add} disabled={blocked}>
-                {ns ? tr("接入数据源", "Connect Data Source") : tr("创建工作空间", "Create Workspace")}
-              </button>
+              <div className="panel" style={{ padding: 16, display: "flex", flexDirection: "column", justifyContent: "space-between", gap: 12 }}>
+                <div>
+                  <div style={{ fontWeight: 600, fontSize: 14, marginBottom: 4 }}>
+                    {tr("接入自己的数据或文档", "Connect Your Own Data")}
+                  </div>
+                  <p style={{ margin: 0, fontSize: 12.5, color: "var(--ink-secondary)", lineHeight: 1.5 }}>
+                    {tr(
+                      "连接只读 PostgreSQL / MySQL / DuckDB / REST API，或直接拖入业务 Markdown/PDF 文档。",
+                      "Connect read-only Postgres / MySQL / DuckDB / REST APIs, or upload Markdown/PDF docs.",
+                    )}
+                  </p>
+                </div>
+                <button className="btn" onClick={add} disabled={blocked}>
+                  {ns ? tr("接入数据源", "Connect Data Source") : tr("创建工作空间", "Create Workspace")}
+                </button>
+              </div>
             )}
             {role === "admin" && (
-              <button disabled={blocked} className="btn btn-primary" onClick={() => void demo()}>
-                {tr("用订单示例体验", "Try Order Demo")} <ArrowRight size={15} />
-              </button>
+              <div className="panel" style={{ padding: 16, display: "flex", flexDirection: "column", justifyContent: "space-between", gap: 12 }}>
+                <div>
+                  <div style={{ fontWeight: 600, fontSize: 14, marginBottom: 4 }}>
+                    {tr("连接本机 Coding Agent", "Connect Local Coding Agent")}
+                  </div>
+                  <p style={{ margin: 0, fontSize: 12.5, color: "var(--ink-secondary)", lineHeight: 1.5 }}>
+                    {tr(
+                      "挂载 Claude Code / Codex / Antigravity，深度挖掘状态机、业务规则、算子与场景手册。",
+                      "Pair Claude Code / Codex / Antigravity to deep-mine state machines, rules, operators, and playbooks.",
+                    )}
+                  </p>
+                </div>
+                <button className="btn" onClick={settings} disabled={blocked}>
+                  {tr("查看接入与配置", "Configure Runtime")}
+                </button>
+              </div>
+            )}
+            {!builder && role !== "admin" && (
+              <div className="panel" style={{ padding: 16 }}>
+                <p style={{ margin: 0, fontSize: 13, color: "var(--ink-secondary)" }}>
+                  {tr("请联系数据工程师接入数据并发布本体。", "Ask a data engineer to connect sources and publish the ontology.")}
+                </p>
+              </div>
             )}
           </section>
         ) : mining ? (
@@ -574,16 +650,62 @@ ${goal}`,
               </button>
             </form>
             {!answer && (
-              <div className="desk-choices">
-                {choices.map((q) => (
-                  <button key={q} title={q} disabled={blocked} onClick={() => void ask(q)}>
-                    {q.startsWith("查询指标 ")
-                      ? labels[q.slice(5)]
-                        ? tr(labels[q.slice(5)].title + "是多少？", `What is ${labels[q.slice(5)].title}?`)
-                        : tr(q, `Query metric ${q.slice(5)}`)
-                      : q}
-                  </button>
-                ))}
+              <div style={{ display: "grid", gap: 10 }}>
+                {choices.length > 0 && (
+                  <div className="desk-choices">
+                    {choices.map((q) => {
+                      const metricKey = q.startsWith("查询指标 ")
+                        ? q.slice(5)
+                        : q.startsWith("Query metric ")
+                        ? q.slice(13)
+                        : null;
+                      return (
+                        <button key={q} title={q} disabled={blocked} onClick={() => void ask(q)}>
+                          {metricKey
+                            ? labels[metricKey]
+                              ? tr(labels[metricKey].title + "是多少？", `What is ${labels[metricKey].title}?`)
+                              : tr(`查询指标 ${metricKey}`, `Query metric ${metricKey}`)
+                            : q}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+                {recentQueries.length > 0 && (
+                  <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap", marginTop: 4 }}>
+                    <span style={{ fontSize: 12, color: "var(--ink-muted)", display: "inline-flex", alignItems: "center", gap: 4 }}>
+                      <History size={12} /> {tr("最近提问：", "Recent:")}
+                    </span>
+                    {recentQueries.map((rq) => (
+                      <button
+                        key={rq}
+                        type="button"
+                        className="chip-btn"
+                        disabled={blocked}
+                        onClick={() => void ask(rq)}
+                      >
+                        {rq.length > 32 ? `${rq.slice(0, 32)}…` : rq}
+                      </button>
+                    ))}
+                  </div>
+                )}
+                {!reader && pending.length > 0 && (
+                  <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 4, fontSize: 12.5, color: "var(--ink-muted)" }}>
+                    <span>
+                      {tr(
+                        `当前空间有 ${pending.length} 个待评审本体变更提案`,
+                        `${pending.length} pending ontology changeset(s) awaiting review`,
+                      )}
+                    </span>
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      onClick={() => (id && canApprove ? void review(id) : openMining())}
+                    >
+                      {tr("前往构建与评审 →", "Go to Build & Review →")}
+                    </button>
+                  </div>
+                )}
               </div>
             )}
             {answer && (
@@ -820,7 +942,7 @@ ${goal}`,
           </div>
         )}
         {notice && <p role="status">{notice}</p>}
-        {!reader && (!!id || (mining && !!live) || (!builder && !!sources.length)) && (
+        {mining && !reader && (!!id || !!live || (!builder && !!sources.length)) && (
           <div className="desk-columns">
             <section>
               <div className="desk-line">

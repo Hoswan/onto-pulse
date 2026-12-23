@@ -28,8 +28,8 @@
 ONTOPULSE_ENV=production
 ONTOPULSE_SECRET_KEY=<高熵64字节随机密钥>
 ONTOPULSE_ADMIN_TOKEN=<高熵管理员令牌>
-DATABASE_URL=postgresql+asyncpg://ontopulse:<强密码>@postgres:5432/ontopulse
-DATABASE_URL_SYNC=postgresql+psycopg://ontopulse:<强密码>@postgres:5432/ontopulse
+ONTOPULSE_DATABASE_URL=postgresql+asyncpg://ontopulse:<强密码>@postgres:5432/ontopulse
+ONTOPULSE_DATABASE_URL_SYNC=postgresql+psycopg://ontopulse:<强密码>@postgres:5432/ontopulse
 ```
 
 ### 必备安全控制项
@@ -69,7 +69,7 @@ docker compose exec -T api uv run --no-sync alembic check
 1. **核对在途动作申请**：升级前检查所有待审批或待核实（`pending_verification`）的动作请求，详见 [受控业务动作指南](../decision-actions.md)。
 2. **备份控制库与密钥**：
    ```bash
-   pg_dump "$DATABASE_URL_SYNC" --format=custom --file="ontopulse-$(date +%F).dump"
+   pg_dump "$ONTOPULSE_DATABASE_URL_SYNC" --format=custom --file="ontopulse-$(date +%F).dump"
    ```
    同时备份 `ONTOPULSE_SECRET_KEY` 以及本地上传文档目录。
 3. **协同升级**：请同步升级 `api`、`worker`、`web`、CLI 与 MCP 客户端，确保接口与动作契约版本一致。

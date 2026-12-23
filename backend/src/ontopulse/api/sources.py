@@ -282,6 +282,101 @@ async def list_data_sources(
     return [_to_source_read(r) for r in rows]
 
 
+class DataSourceUpdate(BaseModel):
+    name: str | None = None
+    description: str | None = None
+    config: dict[str, Any] | None = None
+    scope_filter: dict[str, Any] | None = None
+    auto_sync_enabled: bool | None = None
+    sync_interval_minutes: int | None = None
+    auto_mine_on_drift: bool | None = None
+
+
+def _merge_source_config(existing: dict[str, Any], patch: dict[str, Any]) -> dict[str, Any]:
+    """Merge connector config while keeping existing secret fields when caller sends blank/masked values."""
+    merged = dict(existing)
+    secret_hints = ("password", "token", "secret", "api_key", "key", "dsn")
+    for k, v in patch.items():
+        if v is None:
+            continue
+        if isinstance(v, str):
+            stripped = v.strip()
+            is_secret_key = any(h in k.lower() for h in secret_hints)
+            if is_secret_key and (not stripped or set(stripped) <= {"*"} or "***" in stripped):
+                # Keep existing secret untouched
+                continue
+        merged[k] = v
+    return merged
+
+
+@router.patch("/{source_id}", response_model=DataSourceRead)
+async def update_data_source(
+    slug: str,
+    source_id: uuid.UUID,
+    body: DataSourceUpdate,
+    session: AsyncSession = Depends(get_db_session),
+) -> DataSourceRead:
+    """Update a data source's name, description, credentials/config (preserving untouched secrets), or schedule."""
+    ns = await get_namespace_or_404(session, slug)
+    src = await _get_source_or_404(session, ns.id, source_id)
+
+    if body.name is not None:
+        new_name = body.name.strip()
+        if not new_name:
+            raise HTTPException(status_code=422, detail="Data source name cannot be empty")
+        if new_name != src.name:
+            dup = await session.scalar(
+                select(DataSource.id).where(
+                    DataSource.namespace_id == ns.id, DataSource.name == new_name
+                )
+            )
+            if dup is not None:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail=f"Data source '{new_name}' already exists in namespace '{slug}'",
+                )
+            src.name = new_name[:128]
+
+    if body.description is not None:
+        src.description = body.description
+    if body.config is not None:
+        existing_cfg = decrypt_config(src.encrypted_config)
+        merged_cfg = _merge_source_config(existing_cfg, body.config)
+        src.encrypted_config = encrypt_config(merged_cfg)
+        src.last_sync_error = None
+        if src.sync_status == SyncStatus.ERROR:
+            src.sync_status = SyncStatus.IDLE
+    if body.scope_filter is not None:
+        src.scope_filter_json = body.scope_filter
+    if body.sync_interval_minutes is not None:
+        src.sync_interval_minutes = body.sync_interval_minutes
+        if body.auto_sync_enabled is None:
+            src.auto_sync_enabled = body.sync_interval_minutes > 0
+    if body.auto_sync_enabled is not None:
+        src.auto_sync_enabled = body.auto_sync_enabled
+    if body.auto_mine_on_drift is not None:
+        src.auto_mine_on_drift = body.auto_mine_on_drift
+
+    src.next_sync_at = compute_next_sync_at(src.auto_sync_enabled, src.sync_interval_minutes)
+    await session.flush()
+    return _to_source_read(src)
+
+
+@router.delete("/{source_id}")
+async def delete_data_source(
+    slug: str,
+    source_id: uuid.UUID,
+    session: AsyncSession = Depends(get_db_session),
+) -> dict[str, Any]:
+    """Delete a data source and its scanned physical assets from the workspace."""
+    ns = await get_namespace_or_404(session, slug)
+    src = await _get_source_or_404(session, ns.id, source_id)
+    name = src.name
+    await session.delete(src)
+    await session.flush()
+    return {"deleted": True, "id": str(source_id), "name": name}
+
+
 @router.patch("/{source_id}/schedule", response_model=DataSourceRead)
 async def update_data_source_schedule(
     slug: str,

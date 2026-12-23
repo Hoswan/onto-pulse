@@ -62,7 +62,20 @@ export interface ChangesetSummary {
 export interface ChangesetItem {
   id: string;
   operation: string;
-  entity_kind: "class" | "relation" | "rule" | "metric" | "conflict" | "recipe" | "action" | "retire_action" | "import";
+  entity_kind:
+    | "class"
+    | "relation"
+    | "rule"
+    | "metric"
+    | "conflict"
+    | "recipe"
+    | "action"
+    | "retire_action"
+    | "import"
+    | "playbook"
+    | "wiki"
+    | "operator"
+    | string;
   domain_tag: string;
   triage_bucket: "p0_conflict" | "p1_core" | "p2_batch";
   decision_status: "pending" | "approved" | "amended" | "rejected";
@@ -506,6 +519,46 @@ export interface TargetWikiResponse {
   primary_wiki: KnowledgeDocDetail | null;
   reference_wikis: KnowledgeDocDetail[];
   error?: string;
+}
+
+export interface AlertRecord {
+  id: string;
+  created_at?: string;
+  at?: string;
+  topic: string;
+  subject?: string;
+  message?: string;
+  attempts?: number;
+  delivered: boolean;
+  status: "open" | "acknowledged" | "resolved";
+  acknowledged_by?: string | null;
+  acknowledged_at?: string | null;
+}
+
+export interface AlertChannelConfig {
+  id: string;
+  name: string;
+  kind: "dingtalk" | "feishu" | "slack" | "webhook";
+  webhook_url: string;
+  secret: string;
+  has_secret?: boolean;
+  enabled: boolean;
+  topics: string[];
+}
+
+export interface OidcGroupMappingRule {
+  group: string;
+  workspace_slug: string;
+  role: "consumer" | "steward" | "data_engineer" | "admin";
+}
+
+export interface AuditEntryRecord {
+  id: string;
+  at: string;
+  actor: string;
+  operation: string;
+  detail: string;
+  status: number;
 }
 
 

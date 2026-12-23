@@ -33,6 +33,7 @@ interface Props {
   onClose: () => void;
   namespaceSlug: string;
   namespaces: Namespace[];
+  role?: string;
   onNavigateView: (view: string) => void;
   onSelectWorkspace: (slug: string) => void;
   onJumpToOntologyItem: (kind: "object" | "metric" | "operator", name: string) => void;
@@ -51,6 +52,7 @@ export function CommandPalette({
   onClose,
   namespaceSlug,
   namespaces,
+  role = "admin",
   onNavigateView,
   onSelectWorkspace,
   onJumpToOntologyItem,
@@ -116,19 +118,40 @@ export function CommandPalette({
   const items = useMemo<PaletteTarget[]>(() => {
     const q = query.trim().toLowerCase();
     const out: PaletteTarget[] = [];
+    const isAdmin = role === "admin";
+    const isBuilder = isAdmin || role === "data_engineer";
+    const isReviewer = isBuilder || role === "steward";
 
     const views: PaletteTarget[] = [
-      { kind: "view", id: "desk", label: tr("决策台", "Decision Desk"), meta: tr("页面", "View") },
-      { kind: "view", id: "live", label: tr("本体图谱与探索器", "Ontology Explorer"), meta: tr("页面", "View") },
-      { kind: "view", id: "mine", label: tr("本体挖掘", "Ontology Mining"), meta: tr("页面", "View") },
-      { kind: "view", id: "review", label: tr("变更评审", "Review Workbench"), meta: tr("页面", "View") },
-      { kind: "view", id: "playbooks", label: tr("场景手册 (Playbooks)", "Scenario Playbooks"), meta: tr("页面", "View") },
-      { kind: "view", id: "sources", label: tr("数据源连接", "Data Sources"), meta: tr("页面", "View") },
-      { kind: "view", id: "eval", label: tr("本体评测", "Evaluation"), meta: tr("页面", "View") },
-      { kind: "view", id: "actions", label: tr("业务动作", "Actions"), meta: tr("页面", "View") },
+      { kind: "view", id: "desk", label: tr("问答台", "Query Desk"), meta: tr("页面", "View") },
       { kind: "view", id: "inbox", label: tr("我的待办", "My Inbox"), meta: tr("页面", "View") },
-      { kind: "view", id: "serving", label: tr("Agent 接入 (CLI & MCP)", "Agent Serving"), meta: tr("页面", "View") },
-      { kind: "view", id: "settings", label: tr("平台设置与 Agent Runtime", "Platform Settings & Runtimes"), meta: tr("页面", "View") },
+      { kind: "view", id: "live", label: tr("本体资产 · 探索器", "Ontology Assets · Explorer"), meta: tr("页面", "View") },
+      { kind: "view", id: "metrics", label: tr("本体资产 · 指标口径", "Ontology Assets · Metrics"), meta: tr("页面", "View") },
+      { kind: "view", id: "playbooks", label: tr("本体资产 · 场景手册", "Ontology Assets · Playbooks"), meta: tr("页面", "View") },
+      { kind: "view", id: "ontologies", label: tr("本体资产 · 版本与视图", "Ontology Assets · Versions & Views"), meta: tr("页面", "View") },
+      ...(isBuilder
+        ? [
+            { kind: "view" as const, id: "sources", label: tr("构建与评审 · 数据源", "Build & Review · Data Sources"), meta: tr("页面", "View") },
+            { kind: "view" as const, id: "mine", label: tr("构建与评审 · 本体挖掘", "Build & Review · Mining"), meta: tr("页面", "View") },
+            { kind: "view" as const, id: "playground", label: tr("问答台 · 联邦 SQL 调试", "Query Desk · Federated SQL"), meta: tr("页面", "View") },
+          ]
+        : []),
+      ...(isReviewer
+        ? [
+            { kind: "view" as const, id: "review", label: tr("构建与评审 · 变更评审", "Build & Review · Review Workbench"), meta: tr("页面", "View") },
+            { kind: "view" as const, id: "scenarios", label: tr("质量与动作 · 评测集", "Quality & Actions · Eval Datasets"), meta: tr("页面", "View") },
+            { kind: "view" as const, id: "eval", label: tr("质量与动作 · 评测结果", "Quality & Actions · Eval Results"), meta: tr("页面", "View") },
+            { kind: "view" as const, id: "actions", label: tr("质量与动作 · 业务动作", "Quality & Actions · Business Actions"), meta: tr("页面", "View") },
+          ]
+        : []),
+      ...(isAdmin
+        ? [
+            { kind: "view" as const, id: "access", label: tr("平台设置 · 访问凭证与接入", "Platform Settings · Access & Serving"), meta: tr("页面", "View") },
+            { kind: "view" as const, id: "settings", label: tr("平台设置 · 助手与运行端", "Platform Settings · LLM & Runtimes"), meta: tr("页面", "View") },
+            { kind: "view" as const, id: "alerts", label: tr("平台设置 · 告警通知", "Platform Settings · Alerts"), meta: tr("页面", "View") },
+            { kind: "view" as const, id: "audit", label: tr("平台设置 · 审计日志", "Platform Settings · Audit Log"), meta: tr("页面", "View") },
+          ]
+        : []),
     ];
 
     const match = (label: string, sub?: string) =>

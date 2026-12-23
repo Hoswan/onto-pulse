@@ -35,6 +35,7 @@ dependencies = [
     "pyjwt[crypto]>=2.10",
     "jsonschema>=4.23",
     "httpx2>=2.18.1",
+    "redis>=5.2.0",
 ]
 
 [project.optional-dependencies]

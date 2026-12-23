@@ -1107,6 +1107,15 @@ export function EvalDatasetsView({
                               title={tr("删除用例", "Delete case")}
                               disabled={busy}
                               onClick={async () => {
+                                if (
+                                  !(await approve(
+                                    tr(`删除评测用例「${sc.name}」`, `Delete eval scenario "${sc.name}"`),
+                                    tr("删除后无法恢复，后续回归评测将不再执行该用例。", "This cannot be undone and excludes the case from future regression runs."),
+                                    tr("确认删除", "Delete"),
+                                  ))
+                                ) {
+                                  return;
+                                }
                                 setBusy(true);
                                 try {
                                   await api.deleteEvalScenario(namespaceSlug, sc.id);

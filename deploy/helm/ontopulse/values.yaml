@@ -1,0 +1,38 @@
+replicaCount:
+  api: 2
+  worker: 1
+  web: 2
+
+image:
+  api:
+    repository: ghcr.io/hoswan/onto-pulse-api
+    tag: latest
+    pullPolicy: IfNotPresent
+  web:
+    repository: ghcr.io/hoswan/onto-pulse-web
+    tag: latest
+    pullPolicy: IfNotPresent
+
+service:
+  apiPort: 8000
+  webPort: 80
+
+env:
+  ONTOPULSE_ENV: production
+  ONTOPULSE_DATABASE_URL: ""
+  ONTOPULSE_DATABASE_URL_SYNC: ""
+  ONTOPULSE_REDIS_URL: ""
+  ONTOPULSE_SECRET_KEY: ""
+  ONTOPULSE_ADMIN_TOKEN: ""
+
+ingress:
+  enabled: false
+  className: nginx
+  host: ontopulse.example.com
+  tls: []
+
+metrics:
+  serviceMonitor:
+    enabled: false
+    path: /metrics
+    interval: 30s

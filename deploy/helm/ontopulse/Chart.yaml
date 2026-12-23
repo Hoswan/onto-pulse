@@ -1,0 +1,6 @@
+apiVersion: v2
+name: ontopulse
+description: Enterprise Ontology Platform with BYO Coding Agent Runtime, Evidence-Backed Curation, and AST SQL Firewall
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
