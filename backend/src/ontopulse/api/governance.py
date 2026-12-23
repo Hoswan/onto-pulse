@@ -1,11 +1,14 @@
 """Governance, Governed Metrics, Grant Profiles (RBAC/Firewall), Trace Feedback, Eval Suite, and BYOO Import."""
 
+import csv
+import io
+import json
 import re
 import secrets
 import uuid
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -16,7 +19,11 @@ from ontopulse.core.security import sha256_text
 from ontopulse.curation.action_policy import ActionPolicy
 from ontopulse.curation.manual import propose
 from ontopulse.curation.tickets import Settlement, reconcile, requests, ticket
-from ontopulse.evaluation.evaluator import auto_generate_eval_scenarios, run_evaluation_suite
+from ontopulse.evaluation.evaluator import (
+    auto_generate_eval_scenarios,
+    evaluate_single_scenario,
+    run_evaluation_suite,
+)
 from ontopulse.evaluation.trace_miner import mine_traces_to_changeset, record_agent_trace
 from ontopulse.models.enums import AssetKind, LifecycleStatus, PersonaRole, RecipeTrustStatus
 from ontopulse.models.orm import (
@@ -307,15 +314,245 @@ async def trigger_trace_mining(
     return await mine_traces_to_changeset(session, ns.id, ontology_slug=ontology_slug)
 
 
-# --- Assertion-Based Evaluation Suite ---
+# --- Evaluation Datasets & Assertion/Rubric Scenarios ---
+
+_ALLOWED_EVAL_KINDS = ("qa_assertion", "release_gate", "trace_rubric")
+
+
+def _serialize_eval_scenario(s: EvalScenario) -> dict[str, Any]:
+    return {
+        "id": str(s.id),
+        "name": s.name,
+        "suite": s.suite or "default",
+        "eval_kind": s.eval_kind or "qa_assertion",
+        "tags": list(s.tags_json or []),
+        "question": s.question,
+        "expected_tier": s.expected_tier,
+        "assertions": list(s.assertions_json or []),
+        "rubric": dict(s.rubric_json or {}),
+        "scope": dict(s.scope_json or {}),
+        "is_active": bool(s.is_active),
+        "created_at": s.created_at.isoformat() if s.created_at else None,
+    }
+
+
+def _validate_eval_scope(scope: dict[str, Any]) -> None:
+    if (
+        scope.get("mode", "fixed") not in ("fixed", "historical", "live")
+        or not isinstance(scope.get("params", {}), dict)
+        or (not isinstance(scope.get("domain", ""), str) and scope.get("domain") is not None)
+    ):
+        raise HTTPException(422, "请检查评测范围")
+    if scope.get("mode") == "historical" and not scope.get("params"):
+        raise HTTPException(422, "历史对账需要固定的时间条件")
+
+
+def _clean_tags(raw: Any) -> list[str]:
+    if not raw:
+        return []
+    if isinstance(raw, str):
+        parts = re.split(r"[,，;；|]+", raw)
+    elif isinstance(raw, list):
+        parts = [str(x) for x in raw]
+    else:
+        return []
+    seen: list[str] = []
+    for p in parts:
+        cleaned = p.strip()
+        if cleaned and cleaned not in seen:
+            seen.append(cleaned[:48])
+    return seen[:20]
+
+
+def _make_auto_scenario_name(question: str, existing: set[str], prefix: str = "case") -> str:
+    ascii_slug = re.sub(r"[^a-z0-9]+", "_", question.lower()).strip("_")[:28]
+    base = f"{prefix}_{ascii_slug}" if ascii_slug else f"{prefix}_{secrets.token_hex(3)}"
+    candidate = base[:120]
+    idx = 2
+    while candidate in existing:
+        candidate = f"{base[:110]}_{idx}"
+        idx += 1
+    existing.add(candidate)
+    return candidate
+
+
+def _coerce_assertion_value(assert_type: str, raw_val: Any) -> Any:
+    if assert_type == "has_data":
+        return "true"
+    if isinstance(raw_val, (int, float, list)):
+        return raw_val
+    text = str(raw_val or "").strip()
+    if assert_type == "ids_equal":
+        items = [x.strip() for x in re.split(r"[,，]+", text) if x.strip()]
+        return [int(x) if re.fullmatch(r"0|[1-9][0-9]*", x) else x for x in items]
+    if assert_type in ("value_equals", "row_count"):
+        try:
+            num = float(text)
+            return int(num) if num.is_integer() else num
+        except ValueError:
+            return text
+    return text
+
+
+def _row_dict_to_scenario_create(
+    row: dict[str, Any],
+    *,
+    default_suite: str,
+    existing_names: set[str],
+) -> "EvalScenarioCreate":
+    # Support both English and Chinese column aliases in CSV/JSONL/JSON imports
+    def _pick(*keys: str) -> Any:
+        for k in keys:
+            if k in row and row[k] not in (None, ""):
+                return row[k]
+        return None
+
+    question = str(_pick("question", "问题", "评测问题", "prompt", "query") or "").strip()
+    if not question:
+        raise ValueError("缺少评测问题（question）")
+
+    raw_suite = str(_pick("suite", "dataset", "评测集", "分组") or default_suite or "default").strip()
+    suite = raw_suite[:96] or "default"
+
+    raw_kind = str(_pick("eval_kind", "kind", "类型", "题型") or "").strip().lower()
+    kind_alias = {
+        "qa": "qa_assertion",
+        "qa_assertion": "qa_assertion",
+        "问答": "qa_assertion",
+        "问答断言": "qa_assertion",
+        "gate": "release_gate",
+        "release_gate": "release_gate",
+        "发布检查": "release_gate",
+        "发布门禁": "release_gate",
+        "rubric": "trace_rubric",
+        "trace_rubric": "trace_rubric",
+        "多跳": "trace_rubric",
+        "多跳排障": "trace_rubric",
+    }
+    eval_kind = kind_alias.get(raw_kind, "qa_assertion")
+    if eval_kind not in _ALLOWED_EVAL_KINDS:
+        eval_kind = "qa_assertion"
+
+    raw_name = str(_pick("name", "id", "scenario_id", "标识", "场景标识") or "").strip()
+    name = raw_name[:128] if raw_name else _make_auto_scenario_name(question, existing_names)
+    existing_names.add(name)
+
+    expected_tier_raw = _pick("expected_tier", "tier", "期望路径", "执行路径")
+    expected_tier = str(expected_tier_raw).strip() if expected_tier_raw else None
+
+    tags = _clean_tags(_pick("tags", "标签"))
+
+    raw_scope = _pick("scope")
+    if isinstance(raw_scope, str):
+        scope = json.loads(raw_scope) if raw_scope.strip() else {}
+    elif isinstance(raw_scope, dict):
+        scope = raw_scope
+    else:
+        scope = {}
+
+    raw_rubric = _pick("rubric", "rubric_json")
+    if isinstance(raw_rubric, str):
+        rubric = json.loads(raw_rubric) if raw_rubric.strip() else {}
+    elif isinstance(raw_rubric, dict):
+        rubric = dict(raw_rubric)
+    else:
+        rubric = {}
+
+    # Convenience flat columns for trace_rubric CSV imports
+    rc_raw = _pick("expected_root_causes", "根因关键词")
+    sc_raw = _pick("expected_scope", "影响面关键词")
+    fl_raw = _pick("forbidden_leaks", "禁泄露词")
+    if rc_raw or sc_raw or fl_raw:
+        eval_kind = "trace_rubric"
+        if rc_raw and "expected_root_causes" not in rubric:
+            rubric["expected_root_causes"] = _clean_tags(rc_raw)
+        if sc_raw and "expected_scope" not in rubric:
+            rubric["expected_scope"] = _clean_tags(sc_raw)
+        if fl_raw and "forbidden_leaks" not in rubric:
+            rubric["forbidden_leaks"] = _clean_tags(fl_raw)
+
+    raw_assertions = _pick("assertions", "assertions_json")
+    assertions: list[dict[str, Any]] = []
+    if isinstance(raw_assertions, str) and raw_assertions.strip():
+        parsed_a = json.loads(raw_assertions)
+        if isinstance(parsed_a, list):
+            assertions = parsed_a
+    elif isinstance(raw_assertions, list):
+        assertions = raw_assertions
+    elif eval_kind != "trace_rubric":
+        assert_type = str(_pick("assert_type", "assertion_type", "断言类型", "规则") or "").strip()
+        expected_val = _pick("expected", "expected_value", "expected_answer", "期望结果", "目标值", "关键词")
+        field_name = str(_pick("field", "结果字段", "字段") or "").strip()
+        if not assert_type:
+            assert_type = "contains" if expected_val not in (None, "") else "has_data"
+        a_obj: dict[str, Any] = {
+            "type": assert_type,
+            "value": _coerce_assertion_value(assert_type, expected_val),
+        }
+        if field_name:
+            a_obj["field"] = field_name
+        assertions = [a_obj]
+
+    raw_active = _pick("is_active", "active", "启用")
+    is_active = True
+    if raw_active is not None:
+        if isinstance(raw_active, bool):
+            is_active = raw_active
+        else:
+            is_active = str(raw_active).strip().lower() not in ("0", "false", "no", "off", "否")
+
+    return EvalScenarioCreate(
+        name=name,
+        suite=suite,
+        eval_kind=eval_kind,
+        tags=tags,
+        question=question,
+        expected_tier=expected_tier or None,
+        assertions=assertions,
+        rubric=rubric,
+        scope=scope,
+        is_active=is_active,
+    )
 
 
 class EvalScenarioCreate(BaseModel):
     scope: dict[str, Any] = Field(default_factory=dict)
-    name: str
+    name: str = ""
+    suite: str = Field(default="default", max_length=96)
+    eval_kind: Literal["qa_assertion", "release_gate", "trace_rubric"] = "qa_assertion"
+    tags: list[str] = Field(default_factory=list)
     question: str
     expected_tier: str | None = None
     assertions: list[dict[str, Any]] = Field(default_factory=list)
+    rubric: dict[str, Any] = Field(default_factory=dict)
+    is_active: bool = True
+
+
+class EvalScenarioPatch(BaseModel):
+    name: str | None = None
+    suite: str | None = None
+    eval_kind: Literal["qa_assertion", "release_gate", "trace_rubric"] | None = None
+    tags: list[str] | None = None
+    question: str | None = None
+    expected_tier: str | None = None
+    assertions: list[dict[str, Any]] | None = None
+    rubric: dict[str, Any] | None = None
+    scope: dict[str, Any] | None = None
+    is_active: bool | None = None
+
+
+class EvalScenarioBatchImport(BaseModel):
+    items: list[dict[str, Any]] | None = None
+    format: Literal["json", "jsonl", "csv"] | None = None
+    content: str | None = None
+    default_suite: str = "default"
+    on_conflict: Literal["skip", "overwrite"] = "skip"
+
+
+class EvalScenarioBatchAction(BaseModel):
+    scenario_ids: list[uuid.UUID] = Field(default_factory=list)
+    action: Literal["enable", "disable", "delete", "move_suite"]
+    suite: str | None = None
 
 
 @router.post("/evaluations/scenarios", status_code=status.HTTP_201_CREATED)
@@ -325,58 +562,305 @@ async def create_eval_scenario(
     session: AsyncSession = Depends(get_db_session),
 ) -> dict[str, Any]:
     ns = await get_namespace_or_404(session, slug)
-    if await session.scalar(
-        select(EvalScenario.id).where(
-            EvalScenario.namespace_id == ns.id, EvalScenario.name == body.name
-        )
-    ):
-        raise HTTPException(409, "已有同名检查，请先在质量评测中核对")
-    if (
-        body.scope.get("mode", "fixed") not in ("fixed", "historical", "live")
-        or not isinstance(body.scope.get("params", {}), dict)
-        or not isinstance(body.scope.get("domain", ""), str)
-        and body.scope.get("domain") is not None
-    ):
-        raise HTTPException(422, "请检查评测范围")
-    if body.scope.get("mode") == "historical" and not body.scope.get("params"):
-        raise HTTPException(422, "历史对账需要固定的时间条件")
+    question = body.question.strip()
+    if not question:
+        raise HTTPException(422, "评测问题不能为空")
+    _validate_eval_scope(body.scope)
+
+    existing_names = set(
+        (
+            await session.scalars(
+                select(EvalScenario.name).where(EvalScenario.namespace_id == ns.id)
+            )
+        ).all()
+    )
+    raw_name = body.name.strip()
+    if raw_name:
+        if raw_name in existing_names:
+            raise HTTPException(409, "已有同名检查，请先在质量评测中核对")
+        name = raw_name
+    else:
+        name = _make_auto_scenario_name(question, existing_names)
+
+    assertions = list(body.assertions)
+    if not assertions and body.eval_kind != "trace_rubric":
+        assertions = [{"type": "has_data", "value": "true"}]
+
     sc = EvalScenario(
         namespace_id=ns.id,
-        name=body.name,
-        question=body.question,
-        expected_tier=body.expected_tier,
-        assertions_json=body.assertions,
+        name=name[:128],
+        suite=(body.suite or "default").strip()[:96] or "default",
+        eval_kind=body.eval_kind,
+        tags_json=_clean_tags(body.tags),
+        question=question,
+        expected_tier=body.expected_tier or None,
+        assertions_json=assertions,
+        rubric_json=dict(body.rubric or {}),
         scope_json=body.scope,
+        is_active=body.is_active,
     )
     session.add(sc)
     await session.flush()
-    return {"id": str(sc.id), "name": sc.name, "question": sc.question}
+    return _serialize_eval_scenario(sc)
 
 
 @router.get("/evaluations/scenarios")
 async def list_eval_scenarios(
     slug: str,
+    include_inactive: bool = Query(default=False),
+    suite: str | None = Query(default=None),
+    eval_kind: str | None = Query(default=None),
+    q: str | None = Query(default=None),
     session: AsyncSession = Depends(get_db_session),
 ) -> list[dict[str, Any]]:
     ns = await get_namespace_or_404(session, slug)
+    stmt = select(EvalScenario).where(EvalScenario.namespace_id == ns.id)
+    if not include_inactive:
+        stmt = stmt.where(EvalScenario.is_active.is_(True))
+    if suite:
+        stmt = stmt.where(EvalScenario.suite == suite)
+    if eval_kind:
+        stmt = stmt.where(EvalScenario.eval_kind == eval_kind)
     rows = (
         await session.scalars(
-            select(EvalScenario)
-            .where(EvalScenario.namespace_id == ns.id, EvalScenario.is_active.is_(True))
-            .order_by(EvalScenario.name.asc())
+            stmt.order_by(EvalScenario.suite.asc(), EvalScenario.name.asc())
         )
     ).all()
-    return [
-        {
-            "id": str(s.id),
-            "name": s.name,
-            "question": s.question,
-            "expected_tier": s.expected_tier,
-            "assertions": s.assertions_json,
-            "scope": s.scope_json,
-        }
-        for s in rows
-    ]
+    if q and q.strip():
+        needle = q.strip().lower()
+        rows = [
+            s
+            for s in rows
+            if needle in s.name.lower()
+            or needle in s.question.lower()
+            or needle in (s.suite or "").lower()
+            or any(needle in t.lower() for t in (s.tags_json or []))
+        ]
+    return [_serialize_eval_scenario(s) for s in rows]
+
+
+@router.patch("/evaluations/scenarios/{scenario_id}")
+async def update_eval_scenario(
+    slug: str,
+    scenario_id: uuid.UUID,
+    body: EvalScenarioPatch,
+    session: AsyncSession = Depends(get_db_session),
+) -> dict[str, Any]:
+    ns = await get_namespace_or_404(session, slug)
+    sc = await session.get(EvalScenario, scenario_id)
+    if sc is None or sc.namespace_id != ns.id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Eval scenario not found")
+
+    if body.name is not None:
+        new_name = body.name.strip()
+        if not new_name:
+            raise HTTPException(422, "场景标识不能为空")
+        if new_name != sc.name:
+            dup = await session.scalar(
+                select(EvalScenario.id).where(
+                    EvalScenario.namespace_id == ns.id, EvalScenario.name == new_name
+                )
+            )
+            if dup:
+                raise HTTPException(409, "已有同名评测用例，请更换场景标识")
+            sc.name = new_name[:128]
+    if body.suite is not None:
+        sc.suite = body.suite.strip()[:96] or "default"
+    if body.eval_kind is not None:
+        sc.eval_kind = body.eval_kind
+    if body.tags is not None:
+        sc.tags_json = _clean_tags(body.tags)
+    if body.question is not None:
+        q_text = body.question.strip()
+        if not q_text:
+            raise HTTPException(422, "评测问题不能为空")
+        sc.question = q_text
+    if "expected_tier" in body.model_fields_set:
+        sc.expected_tier = body.expected_tier or None
+    if body.assertions is not None:
+        sc.assertions_json = body.assertions
+    if body.rubric is not None:
+        sc.rubric_json = body.rubric
+    if body.scope is not None:
+        _validate_eval_scope(body.scope)
+        sc.scope_json = body.scope
+    if body.is_active is not None:
+        sc.is_active = body.is_active
+
+    await session.flush()
+    return _serialize_eval_scenario(sc)
+
+
+@router.post("/evaluations/scenarios/batch-import", status_code=status.HTTP_201_CREATED)
+async def batch_import_eval_scenarios(
+    slug: str,
+    body: EvalScenarioBatchImport,
+    session: AsyncSession = Depends(get_db_session),
+) -> dict[str, Any]:
+    ns = await get_namespace_or_404(session, slug)
+    raw_rows: list[dict[str, Any]] = []
+    if body.items is not None:
+        raw_rows = [r for r in body.items if isinstance(r, dict)]
+    elif body.content is not None:
+        text = body.content.lstrip("\ufeff").strip()
+        if not text:
+            raise HTTPException(422, "导入内容不能为空")
+        fmt = body.format
+        if not fmt:
+            if text.startswith("[") or text.startswith("{"):
+                fmt = "jsonl" if ("\n" in text and text.startswith("{")) else "json"
+            else:
+                fmt = "csv"
+        try:
+            if fmt == "json":
+                parsed = json.loads(text)
+                if isinstance(parsed, dict):
+                    parsed = parsed.get("scenarios") or parsed.get("items") or [parsed]
+                if not isinstance(parsed, list):
+                    raise ValueError("JSON 需为对象数组")
+                raw_rows = [r for r in parsed if isinstance(r, dict)]
+            elif fmt == "jsonl":
+                for line in text.splitlines():
+                    line = line.strip()
+                    if not line:
+                        continue
+                    obj = json.loads(line)
+                    if isinstance(obj, dict):
+                        raw_rows.append(obj)
+            else:
+                reader = csv.DictReader(io.StringIO(text))
+                raw_rows = [dict(r) for r in reader if any((v or "").strip() for v in r.values())]
+        except Exception as exc:
+            raise HTTPException(422, f"导入文件解析失败：{exc}") from exc
+    else:
+        raise HTTPException(422, "请提供 items 列表或 content 文件内容")
+
+    if not raw_rows:
+        raise HTTPException(422, "未解析到任何有效评测用例行")
+
+    existing_rows = list(
+        (
+            await session.scalars(select(EvalScenario).where(EvalScenario.namespace_id == ns.id))
+        ).all()
+    )
+    by_name = {s.name: s for s in existing_rows}
+    existing_names = set(by_name.keys())
+
+    created_count = 0
+    updated_count = 0
+    skipped_count = 0
+    errors: list[dict[str, Any]] = []
+    touched: list[EvalScenario] = []
+
+    for idx, row in enumerate(raw_rows, start=1):
+        try:
+            item = _row_dict_to_scenario_create(
+                row,
+                default_suite=body.default_suite or "default",
+                existing_names=existing_names,
+            )
+            _validate_eval_scope(item.scope)
+        except Exception as exc:
+            errors.append({"row": idx, "error": str(exc)})
+            continue
+
+        existing = by_name.get(item.name)
+        if existing is not None:
+            if body.on_conflict == "overwrite":
+                existing.suite = item.suite
+                existing.eval_kind = item.eval_kind
+                existing.tags_json = item.tags
+                existing.question = item.question
+                existing.expected_tier = item.expected_tier
+                existing.assertions_json = item.assertions
+                existing.rubric_json = item.rubric
+                existing.scope_json = item.scope
+                existing.is_active = item.is_active
+                updated_count += 1
+                touched.append(existing)
+            else:
+                skipped_count += 1
+            continue
+
+        sc = EvalScenario(
+            namespace_id=ns.id,
+            name=item.name,
+            suite=item.suite,
+            eval_kind=item.eval_kind,
+            tags_json=item.tags,
+            question=item.question,
+            expected_tier=item.expected_tier,
+            assertions_json=item.assertions,
+            rubric_json=item.rubric,
+            scope_json=item.scope,
+            is_active=item.is_active,
+        )
+        session.add(sc)
+        by_name[sc.name] = sc
+        created_count += 1
+        touched.append(sc)
+
+    await session.flush()
+    return {
+        "created_count": created_count,
+        "updated_count": updated_count,
+        "skipped_count": skipped_count,
+        "error_count": len(errors),
+        "errors": errors[:50],
+        "scenarios": [_serialize_eval_scenario(s) for s in touched],
+    }
+
+
+@router.post("/evaluations/scenarios/batch-action")
+async def batch_action_eval_scenarios(
+    slug: str,
+    body: EvalScenarioBatchAction,
+    session: AsyncSession = Depends(get_db_session),
+) -> dict[str, Any]:
+    ns = await get_namespace_or_404(session, slug)
+    if not body.scenario_ids:
+        return {"affected": 0, "action": body.action}
+    rows = list(
+        (
+            await session.scalars(
+                select(EvalScenario).where(
+                    EvalScenario.namespace_id == ns.id,
+                    EvalScenario.id.in_(body.scenario_ids),
+                )
+            )
+        ).all()
+    )
+    if body.action == "move_suite":
+        target_suite = (body.suite or "").strip()[:96]
+        if not target_suite:
+            raise HTTPException(422, "请指定目标评测集名称")
+        for s in rows:
+            s.suite = target_suite
+    elif body.action == "enable":
+        for s in rows:
+            s.is_active = True
+    elif body.action == "disable":
+        for s in rows:
+            s.is_active = False
+    elif body.action == "delete":
+        for s in rows:
+            await session.delete(s)
+    await session.flush()
+    return {"affected": len(rows), "action": body.action}
+
+
+@router.post("/evaluations/scenarios/{scenario_id}/run")
+async def run_single_eval_scenario(
+    slug: str,
+    scenario_id: uuid.UUID,
+    session: AsyncSession = Depends(get_db_session),
+) -> dict[str, Any]:
+    """Execute one evaluation case live without mutating full-suite baseline history."""
+    ns = await get_namespace_or_404(session, slug)
+    sc = await session.get(EvalScenario, scenario_id)
+    if sc is None or sc.namespace_id != ns.id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Eval scenario not found")
+    return await evaluate_single_scenario(session, ns.id, sc)
 
 
 @router.post("/evaluations/scenarios/auto-generate", status_code=status.HTTP_201_CREATED)
@@ -388,17 +872,7 @@ async def api_auto_generate_eval_scenarios(
     created = await auto_generate_eval_scenarios(session, ns.id)
     return {
         "created_count": len(created),
-        "scenarios": [
-            {
-                "id": str(s.id),
-                "name": s.name,
-                "question": s.question,
-                "expected_tier": s.expected_tier,
-                "assertions": s.assertions_json,
-                "scope": s.scope_json,
-            }
-            for s in created
-        ],
+        "scenarios": [_serialize_eval_scenario(s) for s in created],
     }
 
 
@@ -419,6 +893,7 @@ async def delete_eval_scenario(
 
 class EvalRunRequest(BaseModel):
     changeset_id: uuid.UUID | None = None
+    suite: str | None = None
 
 
 @router.post("/evaluations/runs", status_code=status.HTTP_201_CREATED)
@@ -429,10 +904,13 @@ async def start_eval_run(
     session: AsyncSession = Depends(get_db_session),
 ) -> dict[str, Any]:
     ns = await get_namespace_or_404(session, slug)
-    run = await run_evaluation_suite(session, ns.id, changeset_id=body.changeset_id)
+    run = await run_evaluation_suite(
+        session, ns.id, changeset_id=body.changeset_id, suite=body.suite
+    )
     run.task_id = getattr(request.state, "task_id", None)
     return {
         "suite_hash": run.suite_hash,
+        "suite": body.suite,
         "is_preview": run.is_preview,
         "id": str(run.id),
         "total_scenarios": run.total_scenarios,

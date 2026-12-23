@@ -86,7 +86,7 @@ const VIEW_META: Record<
   audit: { group: "平台设置", groupEn: "Settings", label: "审计日志", labelEn: "Audit Log" },
   desk: { group: "业务", groupEn: "Business", label: "决策台", labelEn: "Decision Desk" },
   mine: { group: "本体", groupEn: "Ontology", label: "本体挖掘", labelEn: "Mining" },
-  scenarios: { group: "本体评测", groupEn: "Evaluation", label: "评测场景", labelEn: "Scenarios" },
+  scenarios: { group: "本体评测", groupEn: "Evaluation", label: "评测集", labelEn: "Eval Datasets" },
   live: { group: "本体", groupEn: "Ontology", label: "本体图谱", labelEn: "Ontology Graph" },
   review: { group: "本体挖掘", groupEn: "Mining", label: "变更评审", labelEn: "Review Workbench" },
   ontologies: { group: "本体图谱", groupEn: "Ontology Graph", label: "本体版本", labelEn: "Ontologies" },
@@ -485,7 +485,7 @@ export function App() {
           tabs: admin ? ["mine", "review"] : undefined },
         { key: "review", icon: GitPullRequest, visible: role === "steward", badge: pendingCount },
         { key: "eval", icon: ListChecks, visible: showWorkbench, badge: failures ? tr(`${failures} 未通过`, `${failures} failed`) : undefined,
-          tabs: reviewer ? ["eval", "scenarios", "playground"] : ["eval", "playground"] },
+          tabs: (builder || reviewer) ? ["eval", "scenarios", "playground"] : ["eval", "playground"] },
       ],
     },
     {
@@ -1131,6 +1131,8 @@ export function App() {
               admin={admin}
               onMining={() => navigate(builder ? "mine" : "desk")}
               onDesk={() => navigate("desk")}
+              onOpenDatasets={builder || reviewer ? () => navigate("scenarios") : undefined}
+              onOpenEvalResults={() => navigate("eval")}
               pendingCount={pendingCount}
               section={view as GovernanceSection}
               namespaceSlug={activeNs}

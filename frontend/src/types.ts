@@ -156,25 +156,55 @@ export interface RetrievalTraceStep {
   duration_ms: number;
 }
 
+export type EvalKind = "qa_assertion" | "release_gate" | "trace_rubric";
+
+export interface EvalRubric {
+  expected_root_causes?: string[];
+  expected_scope?: string[];
+  forbidden_leaks?: string[];
+  max_steps?: number;
+  expect_honest_incomplete?: boolean;
+  notes?: string;
+}
+
 export interface EvalScenario {
   id: string;
   name: string;
+  suite?: string;
+  eval_kind?: EvalKind;
+  tags?: string[];
   question: string;
   expected_tier: string | null;
-  assertions: Array<{ type: string; value?: string | number | (string | number)[]; field?: string }>;
+  assertions: Array<{
+    type: string;
+    value?: string | number | (string | number)[];
+    field?: string;
+    other?: string;
+    question?: string;
+    reference_field?: string;
+    tolerance?: number;
+  }>;
+  rubric?: EvalRubric;
+  scope?: Record<string, unknown>;
+  is_active?: boolean;
+  created_at?: string | null;
 }
 
 export interface EvalRunResultItem {
   scenario_id?: string;
+  suite?: string;
+  eval_kind?: EvalKind;
   name: string;
   question: string;
   expected_tier?: string | null;
   passed: boolean;
+  skipped?: boolean;
   tier_used: string;
   execution_mode?: string | null;
   data_source_name?: string | null;
   sql?: string | null;
   row_count?: number;
+  complete?: boolean;
   llm_calls?: number;
   latency_ms: number;
   citations_count?: number;
@@ -184,6 +214,7 @@ export interface EvalRunResultItem {
 
 export interface EvalRun {
   is_preview?: boolean;
+  suite?: string | null;
   id: string;
   total_scenarios: number;
   passed_scenarios: number;

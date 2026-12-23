@@ -1,4 +1,4 @@
-import { ReleaseChecks } from "./Operations";
+import { EvalDatasetsView } from "./EvalDatasetsView";
 import { useCallback, useEffect, useState } from "react";
 import {
   Bot,
@@ -137,6 +137,8 @@ interface Props {
   pendingCount: number;
   onMining: () => void;
   onDesk: () => void;
+  onOpenDatasets?: () => void;
+  onOpenEvalResults?: () => void;
   namespaceSlug: string;
   ontologies: OntologyInfo[];
   evalRuns: EvalRun[];
@@ -150,6 +152,8 @@ export function GovernanceCenter({
   builder,
   onMining,
   onDesk,
+  onOpenDatasets,
+  onOpenEvalResults,
   pendingCount,
   namespaceSlug,
   ontologies,
@@ -209,13 +213,7 @@ export function GovernanceCenter({
   // Eval Scenarios & Selected Run state
   const [evalScenarios, setEvalScenarios] = useState<EvalScenario[]>([]);
   const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
-  const [showNewScenarioForm, setShowNewScenarioForm] = useState(false);
-  const [scName, setScName] = useState("");
-  const [scQuestion, setScQuestion] = useState("");
-  const [scExpectedTier, setScExpectedTier] = useState("");
-  const [scField,setScField]=useState("");
-  const [scAssertType, setScAssertType] = useState("has_data");
-  const [scAssertVal, setScAssertVal] = useState("");
+  const [evalSuiteFilter, setEvalSuiteFilter] = useState("");
 
   // W3C Export, Semantic Views & BYOO Import
   const [w3cExport, setW3CExport] = useState<W3CExport | null>(null);
@@ -1743,397 +1741,22 @@ export function GovernanceCenter({
             4. 本体评测
             ============================================================ */}
         {section === "scenarios" && (
-          <>
-            <div className="page-header">
-              <div>
-                <h1 className="page-title">{tr("评测场景", "Evaluation Scenarios")}</h1>
-                <p className="page-subtitle">
-                  {tr(
-                    "定义哪些问题必须答对。试算时检查候选方案，发布后可反复验证。",
-                    "Define questions that must be answered accurately. Checked during trial simulations and re-verified after publishing.",
-                  )}
-                </p>
-              </div>
-              {admin && (
-                <button
-                  className="btn"
-                  disabled={busy}
-                  onClick={async () => {
-                    setBusy(true);
-                    try {
-                      const res = await api.mineTraces(namespaceSlug);
-                      await onRefresh();
-                      onBanner(
-                        tr(
-                          `已分析 ${res.analyzed_traces ?? 0} 条查询反馈，生成 ${res.proposals_created ?? 0} 条提案。`,
-                          `Analyzed ${res.analyzed_traces ?? 0} query feedback traces and created ${res.proposals_created ?? 0} proposals.`,
-                        ),
-                      );
-                    } catch (e) {
-                      onBanner(String(e));
-                    } finally {
-                      setBusy(false);
-                    }
-                  }}
-                >
-                  {tr("从查询反馈挖掘", "Mine from Query Feedback")}
-                </button>
-              )}
-            </div>
-              <ReleaseChecks ns={namespaceSlug} refresh={loadGovernance}/>
-
-              {/* Card 1: Eval Scenario Suite */}
-              <div className="card">
-                <div className="card-header">
-                  <div>
-                    <h2 className="card-title">
-                      {tr(`评测场景集（${evalScenarios.length}）`, `Evaluation Scenario Suite (${evalScenarios.length})`)}
-                    </h2>
-                    <p className="card-desc">
-                      {tr(
-                        "每个场景包含一个业务问题和一组检查条件。",
-                        "Each scenario defines a business question and a set of assertions.",
-                      )}
-                    </p>
-                  </div>
-                  <div style={{ display: "flex", gap: 8, flexShrink: 0, flexWrap: "wrap" }}>
-                    <button
-                      className="btn btn-primary btn-sm"
-                      disabled={busy}
-                      onClick={async () => {
-                        setBusy(true);
-                        try {
-                          const res = await api.autoGenerateEvalScenarios(namespaceSlug);
-                          await loadGovernance();
-                          onBanner(
-                            res.created_count > 0
-                              ? tr(
-                                  `已根据当前已发布本体与指标自动生成 ${res.created_count} 条评测场景。`,
-                                  `Auto-generated ${res.created_count} evaluation scenarios from the published ontology and metrics.`,
-                                )
-                              : tr(
-                                  "当前已发布本体对应的标准评测场景均已存在，无需重复生成。",
-                                  "Standard evaluation scenarios for the published ontology already exist.",
-                                )
-                          );
-                        } finally {
-                          setBusy(false);
-                        }
-                      }}
-                    >
-                      <Sparkles size={13} strokeWidth={1.5} /> {tr("自动生成场景", "Auto-Generate")}
-                    </button>
-                    <button
-                      className="btn btn-sm"
-                      disabled={busy}
-                      onClick={() =>
-                        copyAgentPrompt(
-                          "eval",
-                          tr(
-                            `请使用 onto-eval 技能为工作空间 ${namespaceSlug} 执行全面本体评测：\n1. 运行 ontopulse eval semantic-review --json 检查命名、主键与文档绑定质量；\n2. 针对核心业务场景执行多轮排查并运行 ontopulse eval run --failed-only --json；\n3. 根据失败项补充高价值回归场景或提交修复提案。`,
-                            `Use the onto-eval skill to evaluate workspace ${namespaceSlug}:\n1. Run ontopulse eval semantic-review --json to audit naming, identifiers, and doc bindings.\n2. Run ontopulse eval run --failed-only --json and execute multi-turn trace checks.\n3. Add regression scenarios or propose fixes for any gaps found.`,
-                          ),
-                        )
-                      }
-                    >
-                      {copiedPromptTag === "eval" ? (
-                        <Check size={13} strokeWidth={1.6} />
-                      ) : (
-                        <Bot size={13} strokeWidth={1.5} />
-                      )}
-                      {copiedPromptTag === "eval"
-                        ? tr("已复制 Agent 评测提示词", "Eval Prompt Copied")
-                        : tr("复制 Agent 评测提示词", "Copy Agent Eval Prompt")}
-                    </button>
-                    <button
-                      className="btn btn-sm"
-                      disabled={busy}
-                      onClick={() => setShowNewScenarioForm((v) => !v)}
-                    >
-                      <Plus size={13} strokeWidth={1.5} />{" "}
-                      {showNewScenarioForm
-                        ? tr("收起表单", "Hide Form")
-                        : tr("高级：手动新增", "Advanced: Add Manually")}
-                    </button>
-                  </div>
-                </div>
-
-                {showNewScenarioForm && (
-                  <div
-                    className="action-v2-form"
-                    style={{
-                      padding: 14,
-                      borderRadius: "var(--radius-md)",
-                      background: "var(--bg-raised)",
-                      border: "1px solid var(--border-hairline)",
-                      marginBottom: 14,
-                    }}
-                  >
-                    <label>
-                      {tr("评测问题（必填）", "Test Question (required)")}
-                      <input
-                        placeholder={tr("例如：当前有效MRR是多少？", "e.g. What is the current active MRR?")}
-                        value={scQuestion}
-                        onChange={(e) => setScQuestion(e.target.value)}
-                      />
-                    </label>
-                    <label>
-                      {scAssertType === "ids_equal"
-                        ? tr("期望编号列表（逗号分隔）", "Expected IDs (comma-separated)")
-                        : ["value_equals", "row_count"].includes(scAssertType)
-                          ? tr("期望数值", "Expected Numeric Value")
-                          : tr("期望包含的关键词（留空则校验返回非空数据）", "Expected keyword (leave blank to assert non-empty data)")}
-                      <input
-                        className="mono"
-                        placeholder={
-                          scAssertType === "ids_equal"
-                            ? "ORD-1001, ORD-1002"
-                            : ["value_equals", "row_count"].includes(scAssertType)
-                              ? "16500"
-                              : tr("可选，例如：ACTIVE 或 16500", "Optional, e.g. ACTIVE or 16500")
-                        }
-                        value={scAssertVal}
-                        onChange={(e) => {
-                          const next = e.target.value;
-                          setScAssertVal(next);
-                          if (scAssertType === "has_data" && next.trim()) {
-                            setScAssertType("contains");
-                          } else if (scAssertType === "contains" && !next.trim()) {
-                            setScAssertType("has_data");
-                          }
-                        }}
-                      />
-                    </label>
-
-                    <details className="action-v2-advanced full">
-                      <summary>
-                        {tr(
-                          "高级断言配置（可选：自定义场景标识、执行路径、精确数值/字段断言）",
-                          "Advanced assertion options (optional: scenario ID, expected route, exact value/field)",
-                        )}
-                      </summary>
-                      <div className="action-v2-form" style={{ marginTop: 10 }}>
-                        <label>
-                          {tr("场景标识（留空自动生成）", "Scenario ID (auto-generated if blank)")}
-                          <input
-                            className="mono"
-                            placeholder="mrr_check"
-                            value={scName}
-                            onChange={(e) => setScName(e.target.value)}
-                          />
-                        </label>
-                        <label>
-                          {tr("期望执行路径", "Expected Execution Route")}
-                          <select
-                            value={scExpectedTier}
-                            onChange={(e) => setScExpectedTier(e.target.value)}
-                          >
-                            <option value="">{tr("不限定", "Any")}</option>
-                            <option value="tier1_governed_metric">{tr("治理指标直算", "Governed Metric")}</option>
-                            <option value="tier2_recipe">{tr("跨源计算方案", "Cross-Source Recipe")}</option>
-                            <option value="tier2_ontology_sql">{tr("本体联邦 SQL", "Ontology Federated SQL")}</option>
-                            <option value="tier3_agentic_graphrag">{tr("图谱与文档检索", "Graph & Doc Retrieval")}</option>
-                          </select>
-                        </label>
-                        <label>
-                          {tr("断言规则", "Assertion Type")}
-                          <select
-                            value={scAssertType}
-                            onChange={(e) => {
-                              setScAssertType(e.target.value);
-                              if (e.target.value === "has_data") setScAssertVal("");
-                            }}
-                          >
-                            <option value="has_data">{tr("返回非空数据", "Non-empty data")}</option>
-                            <option value="contains">{tr("回答包含关键词", "Answer contains keyword")}</option>
-                            <option value="value_equals">{tr("数值相等", "Value equals")}</option>
-                            <option value="ids_equal">{tr("编号名单一致", "ID list matches")}</option>
-                            <option value="row_count">{tr("返回行数", "Row count")}</option>
-                            <option value="cites_anchor">{tr("引用指定锚点", "Cites anchor")}</option>
-                            <option value="not_contains">{tr("回答不包含词", "Answer excludes keyword")}</option>
-                          </select>
-                        </label>
-                        {["value_equals", "ids_equal"].includes(scAssertType) && (
-                          <label>
-                            {tr("结果字段", "Result Field")}
-                            <input
-                              className="mono"
-                              placeholder={tr("例如：amount 或 ids", "e.g. amount or ids")}
-                              value={scField}
-                              onChange={(e) => setScField(e.target.value)}
-                            />
-                          </label>
-                        )}
-                      </div>
-                    </details>
-
-                    <div className="full" style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
-                      <button
-                        className="btn btn-primary btn-sm"
-                        disabled={busy || !scQuestion.trim()}
-                        onClick={async () => {
-                          setBusy(true);
-                          try {
-                            const effectiveType =
-                              scAssertType === "contains" && !scAssertVal.trim()
-                                ? "has_data"
-                                : scAssertType;
-                            const expected = effectiveType === "has_data" ? "true" : scAssertVal.trim();
-                            if (
-                              !expected ||
-                              (["value_equals", "ids_equal"].includes(effectiveType) && !scField.trim())
-                            )
-                              throw new Error(
-                                tr("请补全结果字段或目标值", "Please fill in both the result field and expected value."),
-                              );
-                            const numeric = ["value_equals", "row_count"].includes(effectiveType);
-                            if (numeric && !Number.isFinite(Number(expected)))
-                              throw new Error(tr("请填写有效数值", "Please enter a valid number."));
-                            const value =
-                              effectiveType === "ids_equal"
-                                ? expected
-                                    .split(/[,，]/)
-                                    .map((x) => x.trim())
-                                    .map((x) =>
-                                      /^(0|[1-9][0-9]*)$/.test(x) && Number.isSafeInteger(Number(x))
-                                        ? Number(x)
-                                        : x,
-                                    )
-                                : numeric
-                                  ? Number(expected)
-                                  : expected;
-                            const autoName =
-                              scName.trim() ||
-                              `scenario_${Date.now().toString(36).slice(-5)}`;
-                            await api.createEvalScenario(namespaceSlug, {
-                              name: autoName,
-                              question: scQuestion.trim(),
-                              expected_tier: scExpectedTier || null,
-                              assertions: [{ type: effectiveType, value, field: scField.trim() || undefined }],
-                            });
-                            setScName("");
-                            setScQuestion("");
-                            setScExpectedTier("");
-                            setScAssertType("has_data");
-                            setScAssertVal("");
-                            setShowNewScenarioForm(false);
-                            await loadGovernance();
-                            setScField("");
-                            onBanner(tr("评测场景已保存。", "Evaluation scenario saved."));
-                          } catch (e) {
-                            onBanner(String(e));
-                          } finally {
-                            setBusy(false);
-                          }
-                        }}
-                      >
-                        {tr("保存场景", "Save Scenario")}
-                      </button>
-                    </div>
-                  </div>
-                )}
-
-                {evalScenarios.length === 0 ? (
-                  <div style={{ padding: "18px 8px", textAlign: "center", color: "var(--ink-muted)", fontSize: 13 }}>
-                    {tr(
-                      "可从已发布的指标和对象自动生成场景，也可以手动添加业务问题和预期结果。",
-                      "Auto-generate scenarios from published metrics and objects, or add business questions and expected assertions manually.",
-                    )}
-                  </div>
-                ) : (
-                  <div className="table-wrap">
-                    <table className="table-clean" style={{ tableLayout: "fixed", width: "100%" }}>
-                      <thead>
-                        <tr>
-                          <th style={{ width: "42%" }}>{tr("评测问题与场景标识", "Question & Scenario ID")}</th>
-                          <th style={{ width: "16%" }}>{tr("期望路径", "Expected Route")}</th>
-                          <th style={{ width: "35%" }}>{tr("断言条件", "Assertions")}</th>
-                          <th style={{ width: 52, textAlign: "right" }}>{tr("操作", "Actions")}</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {evalScenarios.map((sc) => (
-                          <tr key={sc.id}>
-                            <td style={{ wordBreak: "break-word" }}>
-                              <div style={{ fontWeight: 500, color: "var(--ink-primary)" }}>
-                                {sc.question}
-                              </div>
-                              <div
-                                className="mono"
-                                style={{
-                                  fontSize: 11.5,
-                                  color: "var(--ink-muted)",
-                                  marginTop: 2,
-                                  wordBreak: "break-all",
-                                }}
-                              >
-                                {sc.name}
-                              </div>
-                            </td>
-                            <td>
-                              {sc.expected_tier ? (
-                                <span className="tag" style={{ whiteSpace: "nowrap" }}>
-                                  {pairLabel(EVAL_ROUTE_LABEL, sc.expected_tier)}
-                                </span>
-                              ) : (
-                                <span style={{ color: "var(--ink-muted)", fontSize: 12 }}>
-                                  {tr("自动", "Auto")}
-                                </span>
-                              )}
-                            </td>
-                            <td>
-                              <div style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>
-                                {(sc.assertions || []).map((a, idx) => (
-                                  <span
-                                    key={idx}
-                                    className="tag mono"
-                                    style={{
-                                      fontSize: 11.5,
-                                      whiteSpace: "normal",
-                                      wordBreak: "break-all",
-                                      maxWidth: "100%",
-                                    }}
-                                  >
-                                    {pairLabel(ASSERTION_TYPE_LABEL, a.type)}
-                                    {a.type !== "has_data" && a.value != null
-                                      ? ` · ${a.field ? a.field + " = " : ""}${String(a.value)}`
-                                      : ""}
-                                  </span>
-                                ))}
-                              </div>
-                            </td>
-                            <td style={{ textAlign: "right" }}>
-                              <button
-                                type="button"
-                                className="btn btn-sm"
-                                title={tr("删除场景", "Delete scenario")}
-                                disabled={busy}
-                                onClick={async () => {
-                                  setBusy(true);
-                                  try {
-                                    await api.deleteEvalScenario(namespaceSlug, sc.id);
-                                    await loadGovernance();
-                                  } finally {
-                                    setBusy(false);
-                                  }
-                                }}
-                              >
-                                <Trash2 size={13} strokeWidth={1.5} />
-                              </button>
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                )}
-              </div>
-
-          </>
+          <EvalDatasetsView
+            namespaceSlug={namespaceSlug}
+            admin={admin}
+            onRefresh={async () => {
+              await Promise.all([onRefresh(), loadGovernance()]);
+            }}
+            onBanner={onBanner}
+            onOpenResults={onOpenEvalResults}
+          />
         )}
         {section === "eval" && (() => {
           const selectedRun = evalRuns.find((r) => r.id === selectedRunId) || latest;
           const runtime = admin && runtimes.find((r) => r.status === "online");
+          const suiteNames = Array.from(
+            new Set(evalScenarios.map((s) => s.suite || "default")),
+          ).sort();
           return (
             <>
               <div className="page-header">
@@ -2143,12 +1766,12 @@ export function GovernanceCenter({
                     {published
                       ? evalScenarios.length
                         ? tr(
-                            `用 ${evalScenarios.length} 个场景检查已发布版本，优先查看未通过的问题。`,
-                            `Validate the published ontology across ${evalScenarios.length} scenarios, surfacing failures first.`,
+                            `已配置 ${evalScenarios.length} 条评测用例（${suiteNames.length} 个评测集），优先查看未通过项。`,
+                            `${evalScenarios.length} cases across ${suiteNames.length} dataset(s) ready for regression validation.`,
                           )
                         : tr(
-                            "首次评测会根据已发布的对象和指标自动生成检查场景。",
-                            "The first evaluation run automatically generates checks from published objects and metrics.",
+                            "首次评测会根据已发布的对象和指标自动生成基准用例，也可前往「评测集」批量导入。",
+                            "First run auto-generates baseline cases from published ontology, or import datasets under Eval Datasets.",
                           )
                       : tr(
                           "发布首个本体后，就能在这里验证业务问题能否得到预期答案。",
@@ -2156,31 +1779,55 @@ export function GovernanceCenter({
                         )}
                   </p>
                 </div>
-                {published && (
-                  <button className="btn btn-primary" disabled={busy} onClick={async () => {
-                    setBusy(true);
-                    try {
-                      const run = await api.runEvaluation(namespaceSlug);
-                      await Promise.all([onRefresh(), loadGovernance()]);
-                      setSelectedRunId(run.id);
-                      onBanner(run.total_scenarios
-                        ? tr(
-                            `本体评测完成，${run.passed_scenarios} / ${run.total_scenarios} 项通过。`,
-                            `Evaluation complete: ${run.passed_scenarios} / ${run.total_scenarios} scenarios passed.`,
-                          )
-                        : tr(
-                            "本次没有可执行的场景，请检查发布内容和评测场景。",
-                            "No executable scenarios found. Check published content and evaluation scenarios.",
-                          ));
-                    } catch (e) {
-                      onBanner(String(e));
-                    } finally {
-                      setBusy(false);
-                    }
-                  }}>
-                    <Play size={14} /> {busy ? tr("处理中…", "Running…") : tr("开始评测", "Run Evaluation")}
-                  </button>
-                )}
+                <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", flexShrink: 0 }}>
+                  {onOpenDatasets && (
+                    <button type="button" className="btn btn-sm" onClick={onOpenDatasets}>
+                      {tr(`管理评测集（${evalScenarios.length}）`, `Manage Datasets (${evalScenarios.length})`)}
+                    </button>
+                  )}
+                  {published && suiteNames.length > 1 && (
+                    <select
+                      className="input"
+                      style={{ width: "auto", height: 34, fontSize: 12.5 }}
+                      value={evalSuiteFilter}
+                      onChange={(e) => setEvalSuiteFilter(e.target.value)}
+                    >
+                      <option value="">{tr("全部评测集", "All Datasets")}</option>
+                      {suiteNames.map((s) => (
+                        <option key={s} value={s}>
+                          {s}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                  {published && (
+                    <button className="btn btn-primary" disabled={busy} onClick={async () => {
+                      setBusy(true);
+                      try {
+                        const run = await api.runEvaluation(namespaceSlug, {
+                          suite: evalSuiteFilter || null,
+                        });
+                        await Promise.all([onRefresh(), loadGovernance()]);
+                        setSelectedRunId(run.id);
+                        onBanner(run.total_scenarios
+                          ? tr(
+                              `本体评测完成${evalSuiteFilter ? `（${evalSuiteFilter}）` : ""}，${run.passed_scenarios} / ${run.total_scenarios} 项通过。`,
+                              `Evaluation complete${evalSuiteFilter ? ` (${evalSuiteFilter})` : ""}: ${run.passed_scenarios} / ${run.total_scenarios} scenarios passed.`,
+                            )
+                          : tr(
+                              "本次没有可执行的单轮断言用例，请检查发布内容或前往「评测集」导入。",
+                              "No executable scenarios found. Check published content or import datasets.",
+                            ));
+                      } catch (e) {
+                        onBanner(String(e));
+                      } finally {
+                        setBusy(false);
+                      }
+                    }}>
+                      <Play size={14} /> {busy ? tr("处理中…", "Running…") : tr("开始评测", "Run Evaluation")}
+                    </button>
+                  )}
+                </div>
               </div>
               {opsAnalytics && (
                 <div className="living-stat-grid" style={{ marginBottom: 16 }}>

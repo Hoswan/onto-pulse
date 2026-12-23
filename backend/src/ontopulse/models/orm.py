@@ -945,7 +945,7 @@ class AgentTrace(Base):
 
 
 class EvalScenario(Base):
-    """Assertion-based evaluation scenario for regression testing an ontology."""
+    """Assertion-based or multi-turn rubric evaluation case organized into named datasets (suites)."""
 
     __tablename__ = "eval_scenarios"
     scope_json: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict, server_default="{}")
@@ -959,11 +959,25 @@ class EvalScenario(Base):
         index=True,
     )
     name: Mapped[str] = mapped_column(String(128), nullable=False)
+    suite: Mapped[str] = mapped_column(
+        String(96), default="default", server_default="default", nullable=False, index=True
+    )
+    # "qa_assertion" | "release_gate" | "trace_rubric"
+    eval_kind: Mapped[str] = mapped_column(
+        String(32), default="qa_assertion", server_default="qa_assertion", nullable=False
+    )
+    tags_json: Mapped[list[str]] = mapped_column(
+        JSONB, default=list, server_default="[]", nullable=False
+    )
     question: Mapped[str] = mapped_column(Text, nullable=False)
     expected_tier: Mapped[str | None] = mapped_column(String(32), nullable=True)
     # e.g. [{"type": "contains", "value": "Fulfillment"}, {"type": "cites_anchor", "value": "t_ord_sub"}]
     assertions_json: Mapped[list[dict[str, Any]]] = mapped_column(
         JSONB, default=list, nullable=False
+    )
+    # Multi-turn trace rubric metadata when eval_kind == "trace_rubric"
+    rubric_json: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, default=dict, server_default="{}", nullable=False
     )
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     created_at: Mapped[datetime] = mapped_column(

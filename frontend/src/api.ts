@@ -294,15 +294,31 @@ export const api = {
       body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list", params: {} }),
     }),
 
-  listEvalScenarios: (slug: string) => req<EvalScenario[]>(`/namespaces/${slug}/evaluations/scenarios`),
+  listEvalScenarios: (
+    slug: string,
+    opts?: { include_inactive?: boolean; suite?: string; eval_kind?: string; q?: string },
+  ) => {
+    const qs = new URLSearchParams();
+    if (opts?.include_inactive) qs.set("include_inactive", "true");
+    if (opts?.suite) qs.set("suite", opts.suite);
+    if (opts?.eval_kind) qs.set("eval_kind", opts.eval_kind);
+    if (opts?.q) qs.set("q", opts.q);
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return req<EvalScenario[]>(`/namespaces/${slug}/evaluations/scenarios${suffix}`);
+  },
   createEvalScenario: (
     slug: string,
     body: {
-      name: string;
+      name?: string;
+      suite?: string;
+      eval_kind?: "qa_assertion" | "release_gate" | "trace_rubric";
+      tags?: string[];
       question: string;
       expected_tier?: string | null;
       scope?: Record<string, unknown>;
-      assertions: Array<{
+      rubric?: Record<string, unknown>;
+      is_active?: boolean;
+      assertions?: Array<{
         type: string;
         value?: unknown;
         field?: string;
@@ -313,10 +329,71 @@ export const api = {
       }>;
     },
   ) =>
-    req<{ id: string; name: string; question: string }>(`/namespaces/${slug}/evaluations/scenarios`, {
+    req<EvalScenario>(`/namespaces/${slug}/evaluations/scenarios`, {
       method: "POST",
       body: JSON.stringify(body),
     }),
+  updateEvalScenario: (
+    slug: string,
+    scenarioId: string,
+    body: {
+      name?: string;
+      suite?: string;
+      eval_kind?: "qa_assertion" | "release_gate" | "trace_rubric";
+      tags?: string[];
+      question?: string;
+      expected_tier?: string | null;
+      scope?: Record<string, unknown>;
+      rubric?: Record<string, unknown>;
+      is_active?: boolean;
+      assertions?: Array<Record<string, unknown>>;
+    },
+  ) =>
+    req<EvalScenario>(`/namespaces/${slug}/evaluations/scenarios/${scenarioId}`, {
+      method: "PATCH",
+      body: JSON.stringify(body),
+    }),
+  batchImportEvalScenarios: (
+    slug: string,
+    body: {
+      format?: "csv" | "json" | "jsonl";
+      content?: string;
+      items?: Array<Record<string, unknown>>;
+      default_suite?: string;
+      on_conflict?: "skip" | "overwrite";
+    },
+  ) =>
+    req<{
+      created_count: number;
+      updated_count: number;
+      skipped_count: number;
+      error_count: number;
+      errors: Array<{ row: number; error: string }>;
+      scenarios: EvalScenario[];
+    }>(`/namespaces/${slug}/evaluations/scenarios/batch-import`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  batchActionEvalScenarios: (
+    slug: string,
+    body: {
+      scenario_ids: string[];
+      action: "enable" | "disable" | "delete" | "move_suite";
+      suite?: string;
+    },
+  ) =>
+    req<{ affected: number; action: string }>(
+      `/namespaces/${slug}/evaluations/scenarios/batch-action`,
+      {
+        method: "POST",
+        body: JSON.stringify(body),
+      },
+    ),
+  runSingleEvalScenario: (slug: string, scenarioId: string) =>
+    req<import("./types").EvalRunResultItem>(
+      `/namespaces/${slug}/evaluations/scenarios/${scenarioId}/run`,
+      { method: "POST" },
+    ),
   autoGenerateEvalScenarios: (slug: string) =>
     req<{ created_count: number; scenarios: EvalScenario[] }>(
       `/namespaces/${slug}/evaluations/scenarios/auto-generate`,
@@ -327,10 +404,13 @@ export const api = {
       method: "DELETE",
     }),
   listEvalRuns: (slug: string) => req<EvalRun[]>(`/namespaces/${slug}/evaluations/runs`),
-  runEvaluation: (slug: string) =>
+  runEvaluation: (slug: string, opts?: { suite?: string | null; changeset_id?: string | null }) =>
     req<EvalRun>(`/namespaces/${slug}/evaluations/runs`, {
       method: "POST",
-      body: JSON.stringify({}),
+      body: JSON.stringify({
+        ...(opts?.suite ? { suite: opts.suite } : {}),
+        ...(opts?.changeset_id ? { changeset_id: opts.changeset_id } : {}),
+      }),
     }),
   mineTraces: (slug: string) =>
     req<Record<string, unknown>>(`/namespaces/${slug}/traces/mine`, { method: "POST" }),

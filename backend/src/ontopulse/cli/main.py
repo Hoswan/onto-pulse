@@ -451,11 +451,39 @@ def build_parser() -> argparse.ArgumentParser:
 
     # --- 7. Builder: eval ---
     p_eval = sub.add_parser(
-        "eval", help="[Builder] List eval scenarios, run regression eval, or grade multi-turn traces"
+        "eval", help="[Builder] Manage eval datasets (scenarios/import/export/add), run regression eval, or grade traces"
     )
     sub_eval = p_eval.add_subparsers(dest="eval_cmd", required=True)
-    sub_eval.add_parser("scenarios", help="List active evaluation scenarios")
+    p_esc = sub_eval.add_parser("scenarios", help="List evaluation dataset scenarios")
+    p_esc.add_argument("--suite", default=None, help="Filter by dataset suite name")
+    p_esc.add_argument("--all", dest="include_inactive", action="store_true", help="Include disabled scenarios")
+
+    p_eadd = sub_eval.add_parser("add", help="Add a single evaluation case to a dataset")
+    p_eadd.add_argument("--question", required=True, help="Business question or investigation prompt")
+    p_eadd.add_argument("--expected", default="", help="Expected keyword or value (optional; blank asserts non-empty)")
+    p_eadd.add_argument("--suite", default="default", help="Target dataset suite name")
+    p_eadd.add_argument("--name", default="", help="Optional unique scenario ID (auto-generated if omitted)")
+    p_eadd.add_argument(
+        "--kind",
+        choices=["qa_assertion", "release_gate", "trace_rubric"],
+        default="qa_assertion",
+        help="Evaluation case type",
+    )
+    p_eadd.add_argument("--tier", default=None, help="Optional expected execution route")
+    p_eadd.add_argument("--tags", default="", help="Comma-separated tags")
+
+    p_eimp = sub_eval.add_parser("import", help="Batch import an evaluation dataset from CSV, JSONL, or JSON")
+    p_eimp.add_argument("--file", required=True, help="Path to .csv, .jsonl, or .json dataset file")
+    p_eimp.add_argument("--suite", default="default", help="Default suite name for rows without a suite column")
+    p_eimp.add_argument("--overwrite", action="store_true", help="Overwrite existing scenarios with the same name")
+
+    p_eexp = sub_eval.add_parser("export", help="Export evaluation dataset scenarios as JSONL, JSON, or CSV")
+    p_eexp.add_argument("--suite", default=None, help="Filter by dataset suite name")
+    p_eexp.add_argument("--format", choices=["jsonl", "json", "csv"], default="jsonl", help="Export format")
+    p_eexp.add_argument("--out", default=None, help="Write export output to file path instead of stdout")
+
     p_erun = sub_eval.add_parser("run", help="Run regression evaluation suite")
+    p_erun.add_argument("--suite", default=None, help="Run only scenarios belonging to this dataset suite")
     p_erun.add_argument("--changeset-id", help="Evaluate the proposed version in isolation")
     p_erun.add_argument("--failed-only", action="store_true", help="Only print failed scenarios")
     p_egrade = sub_eval.add_parser(
@@ -1155,7 +1183,111 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.cmd == "eval":
         if args.eval_cmd == "scenarios":
-            res = api_request(prof, "GET", f"/namespaces/{ws}/evaluations/scenarios")
+            q_params: dict[str, Any] = {}
+            if getattr(args, "suite", None):
+                q_params["suite"] = args.suite
+            if getattr(args, "include_inactive", False):
+                q_params["include_inactive"] = "true"
+            res = api_request(prof, "GET", f"/namespaces/{ws}/evaluations/scenarios", params=q_params)
+        elif args.eval_cmd == "add":
+            tags = [t.strip() for t in (args.tags or "").split(",") if t.strip()]
+            expected = (args.expected or "").strip()
+            assertions = (
+                []
+                if args.kind == "trace_rubric"
+                else (
+                    [{"type": "contains", "value": expected}]
+                    if expected
+                    else [{"type": "has_data", "value": "true"}]
+                )
+            )
+            res = api_request(
+                prof,
+                "POST",
+                f"/namespaces/{ws}/evaluations/scenarios",
+                json_body={
+                    "name": args.name or "",
+                    "suite": args.suite or "default",
+                    "eval_kind": args.kind,
+                    "tags": tags,
+                    "question": args.question,
+                    "expected_tier": args.tier,
+                    "assertions": assertions,
+                },
+            )
+        elif args.eval_cmd == "import":
+            p_file = Path(args.file)
+            content = p_file.read_text(encoding="utf-8")
+            ext = p_file.suffix.lower().lstrip(".")
+            fmt = ext if ext in ("csv", "json", "jsonl") else None
+            res = api_request(
+                prof,
+                "POST",
+                f"/namespaces/{ws}/evaluations/scenarios/batch-import",
+                json_body={
+                    "content": content,
+                    "format": fmt,
+                    "default_suite": args.suite or "default",
+                    "on_conflict": "overwrite" if args.overwrite else "skip",
+                },
+            )
+        elif args.eval_cmd == "export":
+            import csv
+            import io
+
+            q_params = {"include_inactive": "true"}
+            if getattr(args, "suite", None):
+                q_params["suite"] = args.suite
+            rows = api_request(prof, "GET", f"/namespaces/{ws}/evaluations/scenarios", params=q_params)
+            if not isinstance(rows, list):
+                rows = []
+            if args.format == "json":
+                text = json.dumps(rows, ensure_ascii=False, indent=2)
+            elif args.format == "csv":
+                buf = io.StringIO()
+                writer = csv.DictWriter(
+                    buf,
+                    fieldnames=[
+                        "name",
+                        "suite",
+                        "eval_kind",
+                        "question",
+                        "expected_tier",
+                        "assertions",
+                        "rubric",
+                        "tags",
+                        "is_active",
+                    ],
+                )
+                writer.writeheader()
+                for r in rows:
+                    writer.writerow(
+                        {
+                            "name": r.get("name", ""),
+                            "suite": r.get("suite", "default"),
+                            "eval_kind": r.get("eval_kind", "qa_assertion"),
+                            "question": r.get("question", ""),
+                            "expected_tier": r.get("expected_tier") or "",
+                            "assertions": json.dumps(r.get("assertions") or [], ensure_ascii=False),
+                            "rubric": json.dumps(r.get("rubric") or {}, ensure_ascii=False),
+                            "tags": ",".join(r.get("tags") or []),
+                            "is_active": "true" if r.get("is_active", True) else "false",
+                        }
+                    )
+                text = buf.getvalue()
+            else:
+                text = "\n".join(json.dumps(r, ensure_ascii=False) for r in rows)
+            if args.out:
+                Path(args.out).write_text(text, encoding="utf-8")
+                _emit(
+                    {"exported_count": len(rows), "format": args.format, "out": args.out},
+                    as_json=args.as_json,
+                    compact=args.compact,
+                    fields=args.fields,
+                )
+            else:
+                print(text)
+            return 0
         elif args.eval_cmd == "semantic-review":
             res = api_request(prof, "GET", f"/namespaces/{ws}/semantic-review")
         elif args.eval_cmd == "analytics":
@@ -1171,11 +1303,14 @@ def main(argv: list[str] | None = None) -> int:
                 json_body=raw,
             )
         else:
+            run_body: dict[str, Any] = {"changeset_id": args.changeset_id}
+            if getattr(args, "suite", None):
+                run_body["suite"] = args.suite
             res = api_request(
                 prof,
                 "POST",
                 f"/namespaces/{ws}/evaluations/runs",
-                json_body={"changeset_id": args.changeset_id},
+                json_body=run_body,
             )
             if args.failed_only and isinstance(res, dict):
                 res["results"] = [r for r in (res.get("results") or []) if not r.get("passed")]

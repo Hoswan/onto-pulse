@@ -195,6 +195,9 @@ async def auto_generate_eval_scenarios(
         sc = EvalScenario(
             namespace_id=namespace_id,
             name=sc_name,
+            suite="auto_baseline",
+            eval_kind="qa_assertion",
+            tags_json=["auto", "metric"],
             question=f"帮我查一下当前{label}是多少？",
             expected_tier="tier1_governed_metric",
             assertions_json=[
@@ -260,6 +263,9 @@ async def auto_generate_eval_scenarios(
         sc = EvalScenario(
             namespace_id=namespace_id,
             name=sc_name,
+            suite="auto_baseline",
+            eval_kind="qa_assertion",
+            tags_json=["auto", "sql"],
             question=q_text,
             expected_tier="tier2_ontology_sql",
             assertions_json=[
@@ -297,6 +303,9 @@ async def auto_generate_eval_scenarios(
             sc = EvalScenario(
                 namespace_id=namespace_id,
                 name=sc_name,
+                suite="auto_baseline",
+                eval_kind="qa_assertion",
+                tags_json=["auto", "graph"],
                 question=f"{src_c.name} 和 {tgt_c.name} 之间的业务关系是什么？",
                 expected_tier="tier3_agentic_graphrag",
                 assertions_json=[
@@ -313,6 +322,136 @@ async def auto_generate_eval_scenarios(
     return created
 
 
+async def evaluate_single_scenario(
+    session: AsyncSession,
+    namespace_id: uuid.UUID,
+    sc: EvalScenario,
+) -> dict[str, Any]:
+    """Execute one EvalScenario against the live ontology and return its verdict payload."""
+    scope = sc.scope_json or {}
+    if sc.eval_kind == "trace_rubric":
+        return {
+            "scenario_id": str(sc.id),
+            "name": sc.name,
+            "suite": sc.suite,
+            "eval_kind": sc.eval_kind,
+            "question": sc.question,
+            "expected_tier": sc.expected_tier,
+            "passed": False,
+            "skipped": True,
+            "tier_used": "trace_rubric",
+            "execution_mode": "trace_rubric",
+            "row_count": 0,
+            "complete": True,
+            "latency_ms": 0,
+            "assertions": [
+                {
+                    "type": "trace_rubric",
+                    "passed": False,
+                    "detail": "多跳排障 Rubric 用例需结合完整 Agent 轨迹评分（ontopulse eval grade-trace）",
+                }
+            ],
+            "answer_preview": "",
+            "rubric": sc.rubric_json or {},
+        }
+
+    ret = await agentic_retrieve(
+        session,
+        namespace_id,
+        sc.question,
+        params=scope.get("params"),
+        domain=scope.get("domain"),
+    )
+    assertion_checks: list[dict[str, Any]] = []
+
+    all_ok = bool(sc.expected_tier or sc.assertions_json) and not (
+        ret.get("incomplete")
+        or ret.get("has_more")
+        or ret.get("blocked_by_firewall")
+        or ret.get("ok") is False
+    )
+    if sc.expected_tier:
+        tier_ok = ret.get("tier") == sc.expected_tier
+        if not tier_ok:
+            all_ok = False
+        assertion_checks.append(
+            {
+                "type": "expected_tier",
+                "passed": tier_ok,
+                "detail": (
+                    f"路由命中「{_tier_label(sc.expected_tier)}」"
+                    if tier_ok
+                    else f"期望路由「{_tier_label(sc.expected_tier)}」，实际为「{_tier_label(ret.get('tier'))}」"
+                ),
+            }
+        )
+
+    for assertion in sc.assertions_json or []:
+        if assertion.get("type") == "reconcile":
+            reference = await agentic_retrieve(
+                session,
+                namespace_id,
+                str(assertion.get("question", "")),
+                params=scope.get("params"),
+                domain=assertion.get("domain"),
+            )
+            ok, detail = False, "对账需要来自不同来源的完整标量"
+            data = reference.get("data") or []
+            key = assertion.get("reference_field") or assertion.get("field")
+            if (
+                reference.get("source_ids")
+                and ret.get("source_ids")
+                and set(reference["source_ids"]).isdisjoint(ret["source_ids"])
+                and reference.get("tier") == "tier1_governed_metric"
+                and not reference.get("incomplete")
+                and not reference.get("has_more")
+                and len(data) == 1
+                and data[0].get(key) is not None
+            ):
+                ok, detail = _evaluate_assertion(
+                    {
+                        **assertion,
+                        "type": "value_equals",
+                        "tolerance": assertion.get("tolerance", 0),
+                        "value": data[0][key],
+                    },
+                    ret,
+                )
+        else:
+            ok, detail = _evaluate_assertion(assertion, ret)
+        if not ok:
+            all_ok = False
+        assertion_checks.append({"type": assertion.get("type"), "passed": ok, "detail": detail})
+
+    data_rows = ret.get("data")
+    row_count = len(data_rows) if isinstance(data_rows, list) else 0
+    return {
+        "scenario_id": str(sc.id),
+        "suite": sc.suite,
+        "eval_kind": sc.eval_kind,
+        "target": ret.get("metric_name") or (ret.get("recipe") or {}).get("name"),
+        "mode": scope.get("mode", "fixed"),
+        "params": scope.get("params", {}),
+        "name": sc.name,
+        "question": sc.question,
+        "expected_tier": sc.expected_tier,
+        "passed": all_ok,
+        "tier_used": ret.get("tier"),
+        "execution_mode": ret.get("execution_mode"),
+        "data_source_name": ret.get("data_source_name"),
+        "sql": ret.get("sql"),
+        "row_count": row_count,
+        "complete": not bool(ret.get("incomplete") or ret.get("has_more")),
+        "steps": ret.get("steps_executed", []),
+        "ontology_version": ret.get("ontology_version"),
+        "llm_calls": ret.get("llm_calls", 0),
+        "latency_ms": ret.get("latency_ms", 0),
+        "citations_count": len(ret.get("citations") or []),
+        "assertions": assertion_checks,
+        "answer_preview": str(ret.get("answer", ""))[:360],
+    }
+
+
 async def run_evaluation_suite(
     session: AsyncSession,
     namespace_id: uuid.UUID,
@@ -320,8 +459,9 @@ async def run_evaluation_suite(
     auto_generate_if_empty: bool = True,
     *,
     staged: bool = False,
+    suite: str | None = None,
 ) -> EvalRun:
-    """Run all active EvalScenarios for a namespace and compute score delta vs latest baseline."""
+    """Run active EvalScenarios (optionally filtered by suite) and compute score delta vs baseline."""
     if changeset_id and not staged:
         from fastapi import HTTPException
 
@@ -339,24 +479,26 @@ async def run_evaluation_suite(
                 select(EvalRun).where(EvalRun.id == uuid.UUID(result["eval_run_id"]))
             )
         ).one()
-    scenarios = list(
-        (
-            await session.scalars(
-                select(EvalScenario)
-                .where(EvalScenario.namespace_id == namespace_id, EvalScenario.is_active.is_(True))
-                .order_by(EvalScenario.name.asc())
-            )
-        ).all()
-    )
 
-    if not scenarios and auto_generate_if_empty:
+    stmt = select(EvalScenario).where(
+        EvalScenario.namespace_id == namespace_id,
+        EvalScenario.is_active.is_(True),
+        EvalScenario.eval_kind != "trace_rubric",
+    )
+    if suite:
+        stmt = stmt.where(EvalScenario.suite == suite)
+    scenarios = list((await session.scalars(stmt.order_by(EvalScenario.name.asc()))).all())
+
+    if not scenarios and auto_generate_if_empty and not suite:
         await auto_generate_eval_scenarios(session, namespace_id)
         scenarios = list(
             (
                 await session.scalars(
                     select(EvalScenario)
                     .where(
-                        EvalScenario.namespace_id == namespace_id, EvalScenario.is_active.is_(True)
+                        EvalScenario.namespace_id == namespace_id,
+                        EvalScenario.is_active.is_(True),
+                        EvalScenario.eval_kind != "trace_rubric",
                     )
                     .order_by(EvalScenario.name.asc())
                 )
@@ -404,105 +546,10 @@ async def run_evaluation_suite(
     passed_count = 0
 
     for sc in scenarios:
-        scope = sc.scope_json or {}
-        ret = await agentic_retrieve(
-            session,
-            namespace_id,
-            sc.question,
-            params=scope.get("params"),
-            domain=scope.get("domain"),
-        )
-        assertion_checks: list[dict[str, Any]] = []
-
-        all_ok = bool(sc.expected_tier or sc.assertions_json) and not (
-            ret.get("incomplete")
-            or ret.get("has_more")
-            or ret.get("blocked_by_firewall")
-            or ret.get("ok") is False
-        )
-        if sc.expected_tier:
-            tier_ok = ret.get("tier") == sc.expected_tier
-            if not tier_ok:
-                all_ok = False
-            assertion_checks.append(
-                {
-                    "type": "expected_tier",
-                    "passed": tier_ok,
-                    "detail": (
-                        f"路由命中「{_tier_label(sc.expected_tier)}」"
-                        if tier_ok
-                        else f"期望路由「{_tier_label(sc.expected_tier)}」，实际为「{_tier_label(ret.get('tier'))}」"
-                    ),
-                }
-            )
-
-        for assertion in sc.assertions_json or []:
-            if assertion.get("type") == "reconcile":
-                reference = await agentic_retrieve(
-                    session,
-                    namespace_id,
-                    str(assertion.get("question", "")),
-                    params=scope.get("params"),
-                    domain=assertion.get("domain"),
-                )
-                ok, detail = False, "对账需要来自不同来源的完整标量"
-                data = reference.get("data") or []
-                key = assertion.get("reference_field") or assertion.get("field")
-                if (
-                    reference.get("source_ids")
-                    and ret.get("source_ids")
-                    and set(reference["source_ids"]).isdisjoint(ret["source_ids"])
-                    and reference.get("tier") == "tier1_governed_metric"
-                    and not reference.get("incomplete")
-                    and not reference.get("has_more")
-                    and len(data) == 1
-                    and data[0].get(key) is not None
-                ):
-                    ok, detail = _evaluate_assertion(
-                        {
-                            **assertion,
-                            "type": "value_equals",
-                            "tolerance": assertion.get("tolerance", 0),
-                            "value": data[0][key],
-                        },
-                        ret,
-                    )
-            else:
-                ok, detail = _evaluate_assertion(assertion, ret)
-            if not ok:
-                all_ok = False
-            assertion_checks.append({"type": assertion.get("type"), "passed": ok, "detail": detail})
-
-        if all_ok:
+        item = await evaluate_single_scenario(session, namespace_id, sc)
+        if item.get("passed"):
             passed_count += 1
-
-        data_rows = ret.get("data")
-        row_count = len(data_rows) if isinstance(data_rows, list) else 0
-        results.append(
-            {
-                "scenario_id": str(sc.id),
-                "target": ret.get("metric_name") or (ret.get("recipe") or {}).get("name"),
-                "mode": scope.get("mode", "fixed"),
-                "params": scope.get("params", {}),
-                "name": sc.name,
-                "question": sc.question,
-                "expected_tier": sc.expected_tier,
-                "passed": all_ok,
-                "tier_used": ret.get("tier"),
-                "execution_mode": ret.get("execution_mode"),
-                "data_source_name": ret.get("data_source_name"),
-                "sql": ret.get("sql"),
-                "row_count": row_count,
-                "complete": not bool(ret.get("incomplete") or ret.get("has_more")),
-                "steps": ret.get("steps_executed", []),
-                "ontology_version": ret.get("ontology_version"),
-                "llm_calls": ret.get("llm_calls", 0),
-                "latency_ms": ret.get("latency_ms", 0),
-                "citations_count": len(ret.get("citations") or []),
-                "assertions": assertion_checks,
-                "answer_preview": str(ret.get("answer", ""))[:360],
-            }
-        )
+        results.append(item)
 
     total = len(scenarios)
     # Never report fake 100% when zero scenarios ran
