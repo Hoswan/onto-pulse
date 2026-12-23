@@ -209,8 +209,9 @@ export function OntologyInspector({
       {wikiEditing ? (
         <div style={{ display: "grid", gap: 6 }}>
           <textarea
-            className="input mono"
-            style={{ minHeight: 160, fontSize: 12, lineHeight: 1.5 }}
+            className="textarea mono"
+            rows={8}
+            style={{ minHeight: 200, fontSize: 12.5, lineHeight: 1.55 }}
             value={wikiDraft}
             onChange={(e) => onSetWikiDraft(e.target.value)}
           />
@@ -793,7 +794,7 @@ export function OntologyInspector({
                   <button
                     type="button"
                     className={`btn btn-sm ${piiOnly ? "btn-primary" : ""}`}
-                    style={{ height: 28, padding: "0 8px", fontSize: 11.5 }}
+                    style={{ height: 30, padding: "0 10px", fontSize: 11.5 }}
                     onClick={() => setPiiOnly((v) => !v)}
                   >
                     <ShieldAlert size={12} strokeWidth={1.7} /> PII ({piiCount})

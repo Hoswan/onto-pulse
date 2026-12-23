@@ -730,7 +730,7 @@ export function App() {
             )}
             {view === "sources" && (
               <button
-                className="btn btn-primary btn-sm"
+                className="btn btn-primary"
                 disabled={busy || !activeNs}
                 onClick={() => setShowAddSource(true)}
               >

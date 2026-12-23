@@ -519,8 +519,9 @@ export function AddSourceModal({ namespaceSlug, onClose, onCreated }: Props) {
                     {tr("OAuth 2.0 / TLS 证书原始 JSON（仅高级场景）", "Raw OAuth 2.0 / TLS JSON (advanced)")}
                   </summary>
                   <textarea
-                    className="input mono"
-                    style={{ marginTop: 6, minHeight: 68 }}
+                    className="textarea mono"
+                    rows={5}
+                    style={{ marginTop: 6, minHeight: 120 }}
                     aria-label={tr("连接选项", "Connection Options")}
                     value={advanced}
                     onChange={(e) => setAdvanced(e.target.value)}
@@ -790,7 +791,7 @@ export function AddSourceModal({ namespaceSlug, onClose, onCreated }: Props) {
                           : tr("方式 B：复制提示词交给 Coding Agent 自动注册", "Option B: Copy Coding Agent Prompt")}
                       </button>
                     </div>
-                    <div style={{ display: "flex", gap: 8 }}>
+                    <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
                       <input
                         className="input mono"
                         style={{ flex: 1, fontSize: 12 }}
@@ -800,7 +801,8 @@ export function AddSourceModal({ namespaceSlug, onClose, onCreated }: Props) {
                       />
                       <button
                         type="button"
-                        className="btn btn-sm"
+                        className="btn"
+                        style={{ height: 36, whiteSpace: "nowrap" }}
                         disabled={!curlSnippet.trim()}
                         onClick={() => {
                           const parsed = parseCurlCommand(curlSnippet);
@@ -968,8 +970,9 @@ export function AddSourceModal({ namespaceSlug, onClose, onCreated }: Props) {
                           {tr("自定义端点 JSON 覆盖（留空则使用上方可视化列表）", "Raw Endpoints JSON Override (leave blank to use visual list above)")}
                         </label>
                         <textarea
-                          className="input mono"
-                          rows={5}
+                          className="textarea mono"
+                          rows={7}
+                          style={{ minHeight: 160 }}
                           placeholder='[{"name":"search_logs","method":"POST","path":"/logs/search","read_only":true,"items_path":"data.items"}]'
                           value={endpointsJsonOverride}
                           onChange={(e) => setEndpointsJsonOverride(e.target.value)}

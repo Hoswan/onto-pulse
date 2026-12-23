@@ -764,21 +764,33 @@ export function GovernanceCenter({
                     <label className="field-label">
                       {tr("上传 Turtle / OWL 文件（自动填充名称与内容）", "Upload Turtle / OWL File (auto-fills slug & content)")}
                     </label>
-                    <input
-                      type="file"
-                      accept=".ttl,.turtle,.owl,.rdf,.n3,.txt"
-                      onChange={(e) => {
-                        const file = e.target.files?.[0];
-                        if (!file) return;
-                        const stem = file.name.replace(/\.[^.]+$/, "");
-                        const cleanSlug = stem.toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/^-|-$/g, "") || "byoo-onto";
-                        if (!byooSlug.trim()) setByooSlug(cleanSlug);
-                        if (!byooName.trim()) setByooName(stem);
-                        const reader = new FileReader();
-                        reader.onload = () => setByooTurtle(String(reader.result || ""));
-                        reader.readAsText(file);
-                      }}
-                    />
+                    <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+                      <label className="btn" style={{ cursor: "pointer" }}>
+                        <Upload size={13} strokeWidth={1.6} />
+                        {tr("选择 .ttl / .owl 文件", "Choose .ttl / .owl File")}
+                        <input
+                          type="file"
+                          accept=".ttl,.turtle,.owl,.rdf,.n3,.txt"
+                          style={{ display: "none" }}
+                          onChange={(e) => {
+                            const file = e.target.files?.[0];
+                            if (!file) return;
+                            const stem = file.name.replace(/\.[^.]+$/, "");
+                            const cleanSlug = stem.toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/^-|-$/g, "") || "byoo-onto";
+                            if (!byooSlug.trim()) setByooSlug(cleanSlug);
+                            if (!byooName.trim()) setByooName(stem);
+                            const reader = new FileReader();
+                            reader.onload = () => setByooTurtle(String(reader.result || ""));
+                            reader.readAsText(file);
+                          }}
+                        />
+                      </label>
+                      {byooTurtle.trim() && (
+                        <span className="tag mono" style={{ fontSize: 11.5 }}>
+                          {tr(`已载入 ${byooTurtle.length} 字符`, `Loaded ${byooTurtle.length} chars`)}
+                        </span>
+                      )}
+                    </div>
                   </div>
                   <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
                     <div className="field">
@@ -804,8 +816,8 @@ export function GovernanceCenter({
                     <summary>{tr("预览或粘贴 Turtle 源码（可选）", "Preview or Paste Turtle Source (optional)")}</summary>
                     <textarea
                       className="textarea mono"
-                      style={{ marginTop: 8 }}
-                      rows={5}
+                      style={{ marginTop: 8, minHeight: 180 }}
+                      rows={8}
                       placeholder="@prefix owl: <http://www.w3.org/2002/07/owl#> ."
                       value={byooTurtle}
                       onChange={(e) => setByooTurtle(e.target.value)}
@@ -952,7 +964,8 @@ export function GovernanceCenter({
                     </label>
                     <textarea
                       className="textarea mono"
-                      rows={2}
+                      rows={5}
+                      style={{ minHeight: 130 }}
                       placeholder="SELECT COUNT(*) AS active_orders FROM t_ord_main WHERE is_deleted = 0"
                       value={mSql}
                       onChange={(e) => setMSql(e.target.value)}
@@ -1781,14 +1794,14 @@ export function GovernanceCenter({
                 </div>
                 <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", flexShrink: 0 }}>
                   {onOpenDatasets && (
-                    <button type="button" className="btn btn-sm" onClick={onOpenDatasets}>
+                    <button type="button" className="btn" onClick={onOpenDatasets}>
                       {tr(`管理评测集（${evalScenarios.length}）`, `Manage Datasets (${evalScenarios.length})`)}
                     </button>
                   )}
                   {published && suiteNames.length > 1 && (
                     <select
                       className="input"
-                      style={{ width: "auto", height: 34, fontSize: 12.5 }}
+                      style={{ width: "auto", height: 32, fontSize: 12.5 }}
                       value={evalSuiteFilter}
                       onChange={(e) => setEvalSuiteFilter(e.target.value)}
                     >

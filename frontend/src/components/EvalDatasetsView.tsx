@@ -1668,9 +1668,9 @@ export function EvalDatasetsView({
                   )}
                 </div>
                 <textarea
-                  className="input mono"
-                  rows={8}
-                  style={{ width: "100%", fontSize: 12, lineHeight: 1.5, padding: 10 }}
+                  className="textarea mono"
+                  rows={10}
+                  style={{ width: "100%", minHeight: 220, fontSize: 12.5, lineHeight: 1.55 }}
                   placeholder={importFormat === "csv" ? CSV_TEMPLATE : JSONL_TEMPLATE}
                   value={importContent}
                   onChange={(e) => setImportContent(e.target.value)}

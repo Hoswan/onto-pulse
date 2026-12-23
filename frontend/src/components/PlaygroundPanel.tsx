@@ -587,7 +587,8 @@ export function PlaygroundPanel({ namespaceSlug }: Props) {
               <label className="field-label">{tr("SQL 查询语句", "SQL Query")}</label>
               <textarea
                 className="textarea mono"
-                rows={4}
+                rows={6}
+                style={{ minHeight: 150 }}
                 placeholder="SELECT ... FROM ..."
                 value={sql}
                 onChange={(e) => setSql(e.target.value)}

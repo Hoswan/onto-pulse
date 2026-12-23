@@ -638,8 +638,9 @@ export function PlaybooksView({ namespaceSlug, onJumpToReview, onBanner }: Props
                   )
                 )}
                 <textarea
-                  className="input mono"
-                  style={{ minHeight: 340, fontSize: 12.5, lineHeight: 1.6, resize: "vertical" }}
+                  className="textarea mono"
+                  rows={14}
+                  style={{ minHeight: 360, fontSize: 13, lineHeight: 1.6 }}
                   value={draftMarkdown}
                   onChange={(e) => setDraftMarkdown(e.target.value)}
                 />
