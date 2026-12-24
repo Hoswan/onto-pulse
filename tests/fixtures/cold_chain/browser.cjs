@@ -4,7 +4,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const data = JSON.parse(fs.readFileSync(0, "utf8"));
-const root = path.resolve(__dirname, "../../frontend/dist");
+const root = path.resolve(__dirname, "../../../frontend/dist");
 const lab = process.env.ONTOPULSE_SERVER_URL;
 assert.equal(new URL(lab).hostname, "127.0.0.1");
 const file = (name) => path.join(process.env.R, "results", name + ".png");

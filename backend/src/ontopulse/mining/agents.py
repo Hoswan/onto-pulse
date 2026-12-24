@@ -17,6 +17,7 @@ from sqlglot import exp as sql_exp
 
 from ontopulse.core.llm import get_llm_client
 from ontopulse.core.privacy import sensitive
+from ontopulse.mining.joins import join_pairs
 from ontopulse.models.enums import (
     AssetKind,
     ConflictSeverity,
@@ -825,7 +826,7 @@ async def run_multi_agent_synthesis(
         )
 
     # --- Mine Semantic Relations from Explicit FKs, ORM FKs, Implicit FKs, and SQL JOINs ---
-    seen_relations: set[tuple[str, str, str, str]] = set()
+    seen_relations: dict[tuple[str, str, str, str], MinedProposal] = {}
     seen_rel_names: set[str] = set()
 
     def _role_relation_name(
@@ -871,8 +872,9 @@ async def run_multi_agent_synthesis(
         # Deduplicate by actual join columns so multi-role FKs (e.g. 13 Case->User roles) all survive!
         key = (src_cls, dst_cls, src_field.lower() or rel_name, dst_field.lower())
         if key in seen_relations:
+            prior = seen_relations[key].dossier.evidences
+            prior.extend(e for e in evidences if e not in prior)
             return
-        seen_relations.add(key)
         # Ensure unique IRI/name across the ontology
         final_rel_name = rel_name
         if final_rel_name in seen_rel_names:
@@ -910,6 +912,8 @@ async def run_multi_agent_synthesis(
                 ),
             )
         )
+
+        seen_relations[key] = bundle.proposals[-1]
 
     # Build lookup of ORM relationship attribute names per (table, fk_col)
     orm_rel_attr_map: dict[tuple[str, str], str] = {}
@@ -1045,35 +1049,36 @@ async def run_multi_agent_synthesis(
     # 3. SQL / dbt Model JOINs & WHERE Filter Business Rules
     for sql_a in sql_models:
         ref_tables = [
-            t.split(".")[-1].lower() for t in (sql_a.metadata_json.get("referenced_tables") or [])
+            t.split(".")[-1].lower() for t in sql_a.metadata_json.get("referenced_tables", [])
         ]
-        for join in sql_a.metadata_json.get("joins") or []:
-            on_expr = str(join.get("on", ""))
-            # Extract table pairs from referenced_tables + join target
-            target_raw = str(join.get("target", "")).split()[0].split(".")[-1].lower()
-            for candidate_src in ref_tables:
-                if (
-                    candidate_src != target_raw
-                    and candidate_src in table_to_class
-                    and target_raw in table_to_class
-                ):
-                    dst_cls = table_to_class[target_raw]
-                    _add_relation(
-                        candidate_src,
-                        target_raw,
-                        f"linkedTo{dst_cls}",
-                        on_expr or f"{candidate_src} JOIN {target_raw}",
-                        0.91,
-                        [
-                            EvidenceAnchor(
-                                type="code_sql",
-                                ref=sql_a.source_anchor,
-                                summary=f"SQL 模型 `{sql_a.name}` 存在生产 JOIN 条件: `{on_expr}`",
-                            )
-                        ],
-                        f"从代码库 SQL 模型 `{sql_a.name}` 的真实 JOIN 语句中提取跨表语义关联。",
+        for source, source_field, target, key_col in join_pairs(
+            sql_a.metadata_json.get("sql_text") or ""
+        ):
+            if source not in table_to_class or target not in table_to_class:
+                continue
+            normalized = f"{source}.{source_field} = {target}.{key_col}"
+            _add_relation(
+                source,
+                target,
+                _role_relation_name(
+                    table_to_class[source], table_to_class[target], source_field, key_col
+                ),
+                normalized,
+                0.91,
+                [
+                    EvidenceAnchor(
+                        type="code_sql",
+                        ref=sql_a.source_anchor,
+                        summary=f"{sql_a.name} · {normalized}",
                     )
-                    break
+                ],
+                f"从 {sql_a.name} 的连接条件解析两端字段",
+                resolution_spec={
+                    "strategy": "foreign_key",
+                    "source_field": source_field,
+                    "target_field": key_col,
+                },
+            )
 
         for w_clause in sql_a.metadata_json.get("where_filters") or []:
             if w_clause.strip():

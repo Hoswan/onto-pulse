@@ -1,4 +1,4 @@
-# Alert RCA Dual-Mode Benchmark (`examples/alert_rca`)
+# Alert RCA Dual-Mode Benchmark (`tests/fixtures/incident.md`)
 
 本示例演示 **onto-pulse 双模式演进（方向 A）** 的完整运行态多跳排障能力，复现典型复杂 SRE 场景：**「慢查询缺失索引导致 `CONNECTOR_UPSTREAM_TIMEOUT` 告警」**（跨 5 跳异构数据源：CMDB DuckDB + 无 OpenAPI 的内部日志 POST 接口 + 桥表多跳遍历 + 受控非金额运维动作 + 多轮轨迹 Rubric 评测）。
 

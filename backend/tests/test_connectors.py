@@ -11,7 +11,7 @@ from ontopulse.connectors.duckdb_connector import DuckDbConnector
 from ontopulse.connectors.rdbms import RdbmsConnector
 from ontopulse.models.enums import AssetKind, DataSourceKind
 
-EXAMPLES_ROOT = Path(__file__).resolve().parents[2] / "examples" / "oms_demo"
+EXAMPLES_ROOT = Path(__file__).resolve().parent / "fixtures" / "oms"
 
 
 def test_rdbms_sqlite_scan_profiling_and_implicit_fk(tmp_path: Path) -> None:

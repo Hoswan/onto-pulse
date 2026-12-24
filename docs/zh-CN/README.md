@@ -21,10 +21,7 @@
 
 ## 示例项目
 
-- [订单管理示例（`examples/oms_demo`）](../../examples/oms_demo)
-- [冷链召回与赔付闭环（`examples/cold_chain`）](../../examples/cold_chain/README.md)
-- [SRE 告警根因排查（`examples/alert_rca`）](../../examples/alert_rca)
-- [SaaS 订阅计费治理（`examples/sim_saas_billing`）](../../examples/sim_saas_billing)
+- [制造集团演练](../../examples/adventure_works/README.md)
 
 ## 项目规范
 

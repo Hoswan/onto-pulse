@@ -137,7 +137,7 @@ export const api = {
       body: JSON.stringify({ bundle, overwrite_knowledge: overwriteKnowledge }),
     }),
   bootstrapDemo: (slug: string) =>
-    req<{ ok: boolean; changeset_id: string; mining_summary: Record<string, unknown> }>(
+    req<{ ok: boolean; changeset_id: string; status: string; mining_summary?: Record<string, unknown> }>(
       `/namespaces/${slug}/demo/bootstrap`,
       { method: "POST" },
     ),
@@ -262,6 +262,8 @@ export const api = {
     }),
 
   listOntologies: (slug: string) => req<OntologyInfo[]>(`/namespaces/${slug}/ontologies`),
+  getGraphOverview: (slug: string, signal?: AbortSignal) =>
+    req<LivingGraphResponse>(`/namespaces/${slug}/live-graph/overview`, { signal }),
   getLivingGraph: (slug: string, signal?: AbortSignal) =>
     req<LivingGraphResponse>(`/namespaces/${slug}/live-graph`, { signal }),
   pulseLivingGraph: (slug: string) =>

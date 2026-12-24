@@ -12,7 +12,7 @@ from typing import Any
 import sqlglot
 from sqlalchemy import desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import raiseload, selectinload
 from sqlglot import exp as sql_exp
 
 from ontopulse.mining.drift import detect_namespace_drift
@@ -181,6 +181,7 @@ async def build_living_graph(
     namespace_id: uuid.UUID,
     *,
     run_pulse: bool = False,
+    compact: bool = False,
 ) -> dict[str, Any]:
     """Assemble the live published ontology graph, first-class metric lineage, telemetry, and evolution timeline."""
     now_iso = datetime.now(UTC).isoformat()
@@ -213,7 +214,7 @@ async def build_living_graph(
                         OntologyClass.ontology_id.in_(active_onto_ids),
                         OntologyClass.status == LifecycleStatus.PUBLISHED,
                     )
-                    .options(selectinload(OntologyClass.properties))
+                    .options((raiseload if compact else selectinload)(OntologyClass.properties))
                     .order_by(OntologyClass.name.asc())
                 )
             ).all()
@@ -351,7 +352,7 @@ async def build_living_graph(
     # 5. Build Metric Nodes & Metric -> Class Lineage (`measures` edges)
     from ontopulse.retrieval.playbooks import get_wiki_pointers_bulk
 
-    wiki_bulk = await get_wiki_pointers_bulk(session, namespace_id)
+    wiki_bulk = {} if compact else await get_wiki_pointers_bulk(session, namespace_id)
 
     metric_nodes: list[dict[str, Any]] = []
     lineage_edges: list[dict[str, Any]] = []
@@ -624,7 +625,7 @@ async def build_living_graph(
                         "is_required": pr.is_required,
                         "is_pii": pr.is_pii,
                     }
-                    for pr in cls.properties
+                    for pr in ([] if compact else cls.properties)
                 ],
                 "rules": [
                     {

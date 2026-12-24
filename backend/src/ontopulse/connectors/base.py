@@ -303,6 +303,14 @@ def infer_implicit_fks(
                     score = 0.85 if idx < 2 else 0.76
                     matched_targets.append((dst_tbl, dst_pk, score, "naming_and_pk_match"))
 
+            # A complete stem beats a shared tail (sales_order_id vs purchase_order).
+            # Ambiguous suffixes alone cannot establish a foreign key.
+            if matched_targets:
+                best = max(t[2] for t in matched_targets)
+                matched_targets = list(dict.fromkeys(t for t in matched_targets if t[2] == best))
+                if len(matched_targets) > 1:
+                    continue
+
             # Pattern B: Value-inclusion profiling for role-named FKs (e.g. analyzer_id -> users.id)
             if not matched_targets:
                 src_vals = _col_sample_values(col)

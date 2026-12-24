@@ -369,6 +369,8 @@ export interface EvolutionEvent {
 }
 
 export interface LivingGraphResponse {
+  compact?: boolean;
+  delegated?: boolean;
   pulsed: boolean;
   pulsed_at: string | null;
   ontologies: Array<{
@@ -461,6 +463,9 @@ export interface OntologyViewInfo {
   name: string;
   description: string;
   class_names: string[];
+  relation_names?: string[];
+  metric_names?: string[];
+  action_names?: string[];
 }
 
 export interface WikiPointer {

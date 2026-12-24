@@ -23,6 +23,9 @@ import {
   RefreshCw,
   ShieldAlert,
 } from "lucide-react";
+import { BusinessMap } from "./BusinessMap";
+import { businessClusters, inCluster } from "../utils/businessViews";
+import type { OntologyViewInfo } from "../types";
 import { api } from "../api";
 import { useI18n } from "../i18n";
 import type {
@@ -38,7 +41,7 @@ import { OntologyDomainMatrixView } from "./OntologyDomainMatrixView";
 import { formatRelationTitle, OntologyInspector } from "./OntologyInspector";
 import { OntologyRelationEdge, type OntologyRelationEdgeData } from "./OntologyRelationEdge";
 
-type ExplorerMode = "focus_graph" | "catalog_table" | "domain_matrix";
+type ExplorerMode = "overview" | "focus_graph" | "catalog_table" | "domain_matrix";
 type GraphFilter = "all" | "classes" | "metrics" | "drifted";
 type HopDepth = 0 | 1 | 2; // 0 = Full graph, 1 = 1-hop ego, 2 = 2-hop ego
 
@@ -302,6 +305,11 @@ function computeEgoSubgraphIds(
 
 interface Props {
   namespaceSlug: string;
+  admin: boolean;
+  views: OntologyViewInfo[];
+  scope: string;
+  onScope: (slug: string) => void;
+  openSample?: () => void;
   initialFocusTarget?: { kind: "object" | "metric" | "operator"; name: string } | null;
   onClearInitialFocus?: () => void;
   onJumpToReview: (changesetId?: string | null) => void;
@@ -315,7 +323,7 @@ interface Props {
 
 export function LivingGraphView({
   namespaceSlug,
-  initialFocusTarget,
+  initialFocusTarget, admin,views,scope,onScope,openSample,
   onClearInitialFocus,
   onJumpToReview,
   onJumpToSources,
@@ -340,30 +348,57 @@ export function LivingGraphView({
   const [showBuiltin, setShowBuiltin] = useState(false);
   const [pulsing, setPulsing] = useState(false);
 
-  const [explorerMode, setExplorerMode] = useState<ExplorerMode>("focus_graph");
-  const [hopDepth, setHopDepth] = useState<HopDepth>(0);
+  const params = new URLSearchParams(window.location.search);
+  const [explorerMode, setExplorerMode] = useState<ExplorerMode>(() => {
+    const mode = params.get("mode");
+    if (!admin) return "overview";
+    return mode === "catalog_table" || mode === "domain_matrix" || mode === "focus_graph" ? mode : "overview";
+  });
+  const [hopDepth, setHopDepth] = useState<HopDepth>(() =>
+    params.get("hops") === "2" ? 2 : params.get("hops") === "1" ? 1 : 0,
+  );
   const [filter, setFilter] = useState<GraphFilter>("all");
   const [domainFilter, setDomainFilter] = useState<string>("__all__");
-  const [ontologyScope, setOntologyScope] = useState<string>("__default__");
+  const [ontologyScope, setOntologyScope] = useState<string>("__all__");
+  const [businessCenter, setBusinessCenter] = useState(params.get("center"));
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
   const [inspectorExpanded, setInspectorExpanded] = useState(false);
   const [focusCenterId, setFocusCenterId] = useState<string | null>(null);
   const [hoveredNodeId, setHoveredNodeId] = useState<string | null>(null);
 
-  const handleSelectNode = useCallback((nodeId: string) => {
-    setSelectedEdgeId(null);
-    setSelectedNodeId(nodeId);
-  }, []);
+  function track(values: Record<string, string | null>, replace = false) {
+    const url = new URL(window.location.href);
+    for (const [key, value] of Object.entries(values)) {
+      if (value) url.searchParams.set(key, value);
+      else url.searchParams.delete(key);
+    }
+    if (url.href !== location.href) window.history[replace ? "replaceState" : "pushState"](null, "", url);
+  }
+  const nodeURL = (nodeId: string) => {
+    const node = graph?.classes.find((c) => c.id === nodeId);
+    const metric = graph?.metrics.find((m) => m.id === nodeId);
+    return { object: node?.name || null, metric: metric?.name || null, operator: null, edge: null, ref: nodeId };
+  };
+  const handleSelectNode = useCallback(
+    (nodeId: string) => {
+      setSelectedEdgeId(null);
+      setSelectedNodeId(nodeId);
+      track(nodeURL(nodeId));
+    },
+    [graph],
+  );
 
   const handleSelectEdge = useCallback((edgeId: string) => {
     setSelectedEdgeId(edgeId);
+    track({ edge: edgeId, object: null, metric: null, ref: null });
   }, []);
 
   const handleCloseInspector = useCallback(() => {
     setSelectedNodeId(null);
     setSelectedEdgeId(null);
     setInspectorExpanded(false);
+    track({ object: null, metric: null, operator: null, edge: null, ref: null });
   }, []);
 
   const pickDefaultOntologySlug = useCallback((data: LivingGraphResponse | null): string => {
@@ -410,7 +445,11 @@ export function LivingGraphView({
       if (!namespaceSlug) return;
       setLoading(true);
       try {
-        const data = await api.getLivingGraph(namespaceSlug, signal);
+        const data = await (
+          admin && params.get("mode") && params.get("mode") !== "overview"
+            ? api.getLivingGraph
+            : api.getGraphOverview
+        )(namespaceSlug, signal);
         if (signal?.aborted) return;
         setGraph(data);
         const defaultOnto = pickDefaultOntologySlug(data);
@@ -430,19 +469,13 @@ export function LivingGraphView({
         // Keep inspector closed by default so the canvas starts completely clean;
         // preserve selection only if the user already opened a valid node.
         setSelectedNodeId((prev) => {
-          if (
-            prev &&
-            (data.classes.some((c) => c.id === prev) || data.metrics.some((m) => m.id === prev))
-          ) {
+          if (prev && (data.classes.some((c) => c.id === prev) || data.metrics.some((m) => m.id === prev))) {
             return prev;
           }
           return null;
         });
         setFocusCenterId((prev) => {
-          if (
-            prev &&
-            (data.classes.some((c) => c.id === prev) || data.metrics.some((m) => m.id === prev))
-          ) {
+          if (prev && (data.classes.some((c) => c.id === prev) || data.metrics.some((m) => m.id === prev))) {
             return prev;
           }
           return hubId;
@@ -460,32 +493,60 @@ export function LivingGraphView({
         if (!signal?.aborted) setLoading(false);
       }
     },
-    [namespaceSlug, onBanner, pickDefaultOntologySlug, pickHubNodeId, tr],
+    [namespaceSlug, admin, onBanner, pickDefaultOntologySlug, pickHubNodeId, tr],
   );
 
   useEffect(() => {
     const controller = new AbortController();
-    setOntologyScope("__default__");
-    setDomainFilter("__all__");
+    setOntologyScope(params.get("model") || "__all__");
+    setDomainFilter(params.get("domain") || "__all__");
     setMeasured(new Map());
     void loadGraph(controller.signal);
     return () => controller.abort();
   }, [loadGraph]);
 
+  // The overview carries business names and edges only. Fetch technical details on demand.
+  const detailRequested =
+    admin && graph?.compact && (explorerMode !== "overview" || !!selectedNodeId || !!selectedEdgeId);
+  useEffect(() => {
+    if (!detailRequested) return;
+    const controller = new AbortController();
+    api
+      .getLivingGraph(namespaceSlug, controller.signal)
+      .then((data) => {
+        if (!controller.signal.aborted) setGraph(data);
+      })
+      .catch((error) => {
+        if (controller.signal.aborted) return;
+        setExplorerMode("overview");
+        handleCloseInspector();
+        onBanner(String(error));
+      });
+    return () => controller.abort();
+  }, [detailRequested, namespaceSlug, onBanner, handleCloseInspector]);
+
   // Honor external quick-jump from Cmd+K Command Palette
   useEffect(() => {
-    if (!initialFocusTarget || !graph) return;
+    if (!graph) return;
+    const edge = params.get("edge");
+    if (edge && graph.edges.some((e) => e.id === edge)) setSelectedEdgeId(edge);
+    if (!initialFocusTarget) return;
     let foundId: string | null = null;
     if (initialFocusTarget.kind === "metric") {
       foundId = graph.metrics.find((m) => m.name === initialFocusTarget.name)?.id || null;
     } else {
       foundId = graph.classes.find((c) => c.name === initialFocusTarget.name)?.id || null;
     }
+    const stable = params.get("ref");
+    if (
+      stable &&
+      [...graph.classes, ...graph.metrics].some((n) => n.id === stable && n.name === initialFocusTarget.name)
+    )
+      foundId = stable;
     if (foundId) {
       setSelectedNodeId(foundId);
       setFocusCenterId(foundId);
-      setExplorerMode("focus_graph");
-      if (graph.classes.length > LARGE_GRAPH_THRESHOLD) {
+      if (explorerMode === "focus_graph" && graph.classes.length > LARGE_GRAPH_THRESHOLD) {
         setHopDepth(1);
       }
     }
@@ -514,6 +575,10 @@ export function LivingGraphView({
   const activeScopeSlug =
     ontologyScope === "__default__" ? pickDefaultOntologySlug(graph) : ontologyScope;
 
+  const lens = useMemo(
+    () => businessClusters(graph?.classes || [], views).find((c) => c.key === scope),
+    [graph, scope, views],
+  );
   const { scopedClasses, scopedMetrics, scopedEdges } = useMemo(() => {
     if (!graph) {
       return {
@@ -522,7 +587,9 @@ export function LivingGraphView({
         scopedEdges: [] as LivingEdge[],
       };
     }
+    const limit = explorerMode === "overview" ? undefined : lens;
     const clsList = graph.classes.filter((c) => {
+      if (limit && !limit.ids.has(c.id)) return false;
       if (activeScopeSlug !== "__all__" && c.ontology_slug && c.ontology_slug !== activeScopeSlug) {
         return false;
       }
@@ -531,6 +598,7 @@ export function LivingGraphView({
     });
     const clsIdSet = new Set(clsList.map((c) => c.id));
     const metList = graph.metrics.filter((m) => {
+      if (limit && !inCluster(m, limit)) return false;
       if (filter === "classes") return false;
       if (filter === "drifted") return m.drift_status !== "healthy";
       if (activeScopeSlug !== "__all__" && m.dependent_class_ids.length > 0) {
@@ -539,9 +607,16 @@ export function LivingGraphView({
       return true;
     });
     const allIds = new Set<string>([...clsList.map((c) => c.id), ...metList.map((m) => m.id)]);
-    const edgesList = graph.edges.filter((e) => allIds.has(e.source) && allIds.has(e.target));
+    const edgesList = graph.edges.filter(
+      (e) =>
+        allIds.has(e.source) &&
+        allIds.has(e.target) &&
+        (!limit?.view?.relation_names?.length ||
+          e.kind !== "relation" ||
+          limit.view.relation_names.includes(e.label)),
+    );
     return { scopedClasses: clsList, scopedMetrics: metList, scopedEdges: edgesList };
-  }, [graph, activeScopeSlug, filter]);
+  }, [graph, activeScopeSlug, filter, lens, explorerMode]);
 
   const effectiveCenterId = useMemo(() => {
     if (
@@ -562,7 +637,7 @@ export function LivingGraphView({
   }, [focusCenterId, selectedNodeId, scopedClasses, scopedMetrics]);
 
   const { nodes, edges, layoutKey, hiddenByEgoCount } = useMemo(() => {
-    if (!graph) {
+    if (!graph || graph.compact || explorerMode!=="focus_graph") {
       return { nodes: [] as Node[], edges: [] as Edge[], layoutKey: "empty", hiddenByEgoCount: 0 };
     }
 
@@ -729,7 +804,7 @@ export function LivingGraphView({
     effectiveCenterId,
     activeScopeSlug,
     filter,
-    selectedNodeId,
+    selectedNodeId,explorerMode,
     selectedEdgeId,
     hoveredNodeId,
     namespaceSlug,
@@ -807,7 +882,7 @@ export function LivingGraphView({
 
   useEffect(() => {
     setWikiEditing(false);
-    if (!namespaceSlug || !wikiTargetKind || !wikiTargetName) {
+    if (!admin || !namespaceSlug || !wikiTargetKind || !wikiTargetName) {
       setSelectedWiki(null);
       return;
     }
@@ -872,9 +947,10 @@ export function LivingGraphView({
     setSelectedEdgeId(null);
     setSelectedNodeId(nodeId);
     setFocusCenterId(nodeId);
+    track({...nodeURL(nodeId),mode:"focus_graph",hops:"1"});
     setExplorerMode("focus_graph");
     setHopDepth((prev) => (prev === 0 ? 1 : prev));
-  }, []);
+  }, [graph]);
 
   if (loading && !graph) {
     return (
@@ -908,11 +984,11 @@ export function LivingGraphView({
                 "Pending changesets are awaiting review. Resolve conflicts, preview, and publish to populate objects, relations, operators, and metrics here.",
               )
             : tr(
-                "在「本体挖掘」中接入数据并运行 L1+L2 挖掘、发布候选方案后，这里会展示完整本体资产。",
+                "接入数据源并在「本体挖掘」生成提案。通过评审后，业务对象和关系就会出现在这里。",
                 "Connect sources and publish a mined ontology in Mining to explore your objects, relations, operators, and metrics here.",
               )}
         </p>
-        <div className="action-buttons">
+        {onOpenVersions && <div className="action-buttons">
           <button className="btn btn-primary" onClick={onJumpToMining}>
             <GitPullRequest size={15} strokeWidth={1.5} /> {tr("前往本体挖掘", "Go to Mining")}
           </button>
@@ -925,7 +1001,7 @@ export function LivingGraphView({
               <Database size={15} strokeWidth={1.5} /> {tr("接入数据源", "Connect Data Sources")}
             </button>
           )}
-        </div>
+        </div>}
       </div>
     );
   }
@@ -957,24 +1033,26 @@ export function LivingGraphView({
         <div className="explorer-toolbar-left">
           {topBarPrefix}
 
-          <select
+          {admin && <select
             className="ns-select"
             style={{ width: "auto", minWidth: 112, height: 30, fontSize: 12.5 }}
             value={explorerMode}
-            onChange={(e) => setExplorerMode(e.target.value as ExplorerMode)}
+            onChange={(e) => {setExplorerMode(e.target.value as ExplorerMode);setFilter("all");track({mode:e.target.value})}}
             aria-label={tr("展示形式", "View mode")}
           >
-            <option value="focus_graph">{tr("图谱视图", "Graph View")}</option>
+            <option value="overview">{tr("业务全景","Overview")}</option>
+            <option value="focus_graph">{tr("技术映射", "Technical graph")}</option>
             <option value="catalog_table">{tr("对象目录", "Object Catalog")}</option>
             <option value="domain_matrix">{tr("域与矩阵", "Domain Matrix")}</option>
-          </select>
+          </select>}
 
+          {scope && explorerMode!=="overview" && <button className="btn btn-sm" onClick={()=>onScope("")}>{lens?.title || scope} ×</button>}
           {explorerMode === "focus_graph" && (
             <select
               className="ns-select"
               style={{ width: "auto", minWidth: 90, height: 30, fontSize: 12.5 }}
               value={String(hopDepth)}
-              onChange={(e) => setHopDepth(Number(e.target.value) as HopDepth)}
+              onChange={(e) => {setHopDepth(Number(e.target.value) as HopDepth);track({hops:e.target.value})}}
               aria-label={tr("子图跳数", "Graph depth")}
             >
               <option value="0">{tr("全图", "Full Graph")}</option>
@@ -1002,7 +1080,7 @@ export function LivingGraphView({
               className="ns-select"
               style={{ width: "auto", minWidth: 140, height: 30, fontSize: 12.5 }}
               value={activeScopeSlug}
-              onChange={(e) => setOntologyScope(e.target.value)}
+              onChange={(e) => {setOntologyScope(e.target.value);track({model:e.target.value})}}
               aria-label={tr("筛选本体", "Filter ontology")}
             >
               {graph.ontologies.map((o) => (
@@ -1020,7 +1098,7 @@ export function LivingGraphView({
         <div className="explorer-toolbar-right">
           <div className="explorer-telemetry tabular">
             <span className="telemetry-item">
-              <strong className="mono">{stats.published_classes}</strong> {tr("对象", "objects")}
+              <strong className="mono">{scopedClasses.length}</strong> {tr("对象", "objects")}
             </span>
             <span className="telemetry-sep">·</span>
             <span className="telemetry-item">
@@ -1033,7 +1111,7 @@ export function LivingGraphView({
                 <span className="telemetry-item mono">v{latestOnto.version}</span>
               </>
             )}
-            {hasAttention && (
+            {admin && hasAttention && (
               <>
                 <span className="telemetry-sep">·</span>
                 <button
@@ -1061,21 +1139,47 @@ export function LivingGraphView({
             </button>
           )}
 
-          <button
+          {admin && <button
             className="btn btn-primary btn-sm"
             disabled={pulsing}
             onClick={() => void handlePulse()}
           >
             <Activity size={13} strokeWidth={1.6} />
             {pulsing ? tr("核验中…", "Verifying…") : tr("实时核验", "Verify Live")}
-          </button>
+          </button>}
         </div>
       </div>
 
       {/* Full-Bleed Canvas + On-Demand Floating Slide-Over Inspector Drawer */}
       <div className={`living-main-split ${explorerMode !== "focus_graph" ? "is-catalog-mode" : ""}`}>
         <div className="living-canvas-pane">
-          {explorerMode === "focus_graph" && (
+          {explorerMode === "overview" && (
+            <BusinessMap
+              objects={scopedClasses}
+              edges={scopedEdges}
+              metrics={scopedMetrics}
+              views={views}
+              scope={scope}
+              changeScope={(s) => {
+                onScope(s);
+                setBusinessCenter(null);
+                setSelectedNodeId(null);
+                setSelectedEdgeId(null);
+              }}
+              select={handleSelectNode}
+              selectEdge={handleSelectEdge}
+              focus={selectedNodeId || businessCenter}
+              moveCenter={(id) => {
+                setSelectedNodeId(null);
+                setSelectedEdgeId(null);
+                setBusinessCenter(id);
+                track({ center: id, object: null, metric: null, edge: null, ref: null });
+              }}
+              ask={onJumpToPlayground}
+              openSample={openSample}
+            />
+          )}
+          {!graph.compact && explorerMode === "focus_graph" && (
             <>
               {(hopDepth > 0 || scopedClasses.length > LARGE_GRAPH_THRESHOLD) && (
                 <div className="graph-focus-banner">
@@ -1148,20 +1252,20 @@ export function LivingGraphView({
             </>
           )}
 
-          {explorerMode === "catalog_table" && (
+          {!graph.compact && explorerMode === "catalog_table" && (
             <OntologyCatalogView
               classes={scopedClasses}
               metrics={scopedMetrics}
               edges={scopedEdges}
               selectedNodeId={selectedNodeId}
               domainFilter={domainFilter}
-              onDomainFilterChange={setDomainFilter}
+              onDomainFilterChange={d=>{setDomainFilter(d);track({domain:d})}}
               onSelectNode={handleSelectNode}
               onOpenFocusGraph={openFocusOnNode}
             />
           )}
 
-          {explorerMode === "domain_matrix" && (
+          {!graph.compact && explorerMode === "domain_matrix" && (
             <OntologyDomainMatrixView
               classes={scopedClasses}
               edges={scopedEdges}
@@ -1169,7 +1273,7 @@ export function LivingGraphView({
               onSelectNode={handleSelectNode}
               onOpenFocusGraph={openFocusOnNode}
               onFilterDomainInCatalog={(dom) => {
-                setDomainFilter(dom);
+                setDomainFilter(dom);track({mode:"catalog_table",domain:dom});
                 setExplorerMode("catalog_table");
               }}
             />
@@ -1177,7 +1281,45 @@ export function LivingGraphView({
         </div>
 
         {/* Floating Slide-Over Inspector Drawer (Only rendered when user clicks a node or edge) */}
-        <OntologyInspector
+        {graph.compact && inspectorOpen && (
+          <aside className="business-inspector">
+            <button className="task-link" onClick={handleCloseInspector}>
+              {tr("关闭", "Close")} ×
+            </button>
+            {admin ? (
+              <p role="status">{tr("加载详情…", "Loading details…")}</p>
+            ) : (
+              <>
+                <h2>
+                  {selectedEdge?.display_name ||
+                    selectedClass?.display_name ||
+                    selectedMetric?.display_name ||
+                    selectedEdge?.label}
+                </h2>
+                <p>{selectedClass?.description || selectedMetric?.description}</p>
+                {selectedEdge && (
+                  <p>
+                    {selectedEdge.source_display_name} → {selectedEdge.target_display_name}
+                  </p>
+                )}
+                {selectedClassRelations.map((r) => (
+                  <button key={r.id} className="task-link" onClick={() => handleSelectNode(r.peerId)}>
+                    {r.displayTitle} · {r.peerDisplayName}
+                  </button>
+                ))}
+                {selectedMetric && (
+                  <button
+                    className="btn"
+                    onClick={() => onJumpToPlayground(tr("查询指标 ", "Query metric ") + selectedMetric.name)}
+                  >
+                    {tr("去问答", "Ask")}
+                  </button>
+                )}
+              </>
+            )}
+          </aside>
+        )}
+        {!graph.compact && <OntologyInspector
           selectedClass={selectedClass}
           selectedMetric={selectedMetric}
           selectedEdge={selectedEdge}
@@ -1200,7 +1342,7 @@ export function LivingGraphView({
           onPulse={() => void handlePulse()}
           onJumpToPlayground={onJumpToPlayground}
           onClose={handleCloseInspector}
-        />
+        />}
       </div>
     </div>
   );

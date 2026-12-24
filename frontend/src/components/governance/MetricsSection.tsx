@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { BarChart3, Check, Layers, Loader2, Pencil, Play, Plus, Trash2 } from "lucide-react";
-import { api } from "../../api";
+import { api,workspace } from "../../api";
 import { useI18n } from "../../i18n";
 import type { ExecutionRecipe } from "../../types";
 import { approve } from "../dialog";
@@ -11,6 +11,7 @@ interface Props {
   builder: boolean;
   metrics: Array<Record<string, unknown>>;
   experiences: ExecutionRecipe[];
+  showMetric?: (name:string)=>void;
   onReload: () => Promise<void>;
   onBanner: (msg: string) => void;
 }
@@ -29,7 +30,7 @@ const RECIPE_PROTOCOL_LABEL: Record<string, [string, string]> = {
   codebase: ["代码库", "Codebase"],
 };
 
-export function MetricsSection({ namespaceSlug, builder, metrics, experiences, onReload, onBanner }: Props) {
+export function MetricsSection({ namespaceSlug, builder, metrics, experiences, showMetric, onReload, onBanner }: Props) {
   const { tr } = useI18n();
   const sep = tr("、", ", ");
   const [busy, setBusy] = useState(false);
@@ -105,14 +106,14 @@ export function MetricsSection({ namespaceSlug, builder, metrics, experiences, o
 
   const runLiveMetric = async (m: Record<string, unknown>) => {
     const id = String(m.id);
-    const sql = String(m.sql_expression || "");
-    if (!sql) return;
+
     setRunningId(id);
     const started = performance.now();
     try {
-      const res = await api.executeSql(namespaceSlug, sql);
+      const res = await workspace<{ok:boolean;error?:string;rows?:Record<string,unknown>[]}>(namespaceSlug,"query/metric",{metric:m.name});
+      if(!res.ok)throw Error(res.error||tr("指标未返回有效结果","Metric unavailable"));
       const elapsed = Math.round(performance.now() - started);
-      const rows = (res.rows || res.data || []) as Array<Record<string, unknown>>;
+      const rows = (res.rows || []) as Array<Record<string, unknown>>;
       if (rows.length === 0) {
         setLiveResults((prev) => ({
           ...prev,
@@ -155,16 +156,16 @@ export function MetricsSection({ namespaceSlug, builder, metrics, experiences, o
           <h1 className="page-title">{tr("治理指标", "Governed Metrics")}</h1>
           <p className="page-subtitle">
             {tr(
-              "已发布的只读指标定义，支持一键直连试跑实时值与修订",
+              "查看业务口径与适用条件，按需读取当前值",
               "Published read-only metric SQL definitions with instant live preview and editing",
             )}
           </p>
         </div>
         <div style={{ display: "flex", gap: 8, alignItems: "center", flexShrink: 0 }}>
-          <button type="button" className="btn btn-sm" onClick={() => setRecipesDrawerOpen(true)}>
+          {builder && <button type="button" className="btn btn-sm" onClick={() => setRecipesDrawerOpen(true)}>
             <Layers size={13} strokeWidth={1.6} />
             {tr(`跨源方案 (${experiences.length})`, `Recipes (${experiences.length})`)}
-          </button>
+          </button>}
           {builder && (
             <button type="button" className="btn btn-primary btn-sm" onClick={openCreate}>
               <Plus size={14} strokeWidth={1.6} />
@@ -205,8 +206,9 @@ export function MetricsSection({ namespaceSlug, builder, metrics, experiences, o
             return (
               <div key={id} className="metric-ledger-row">
                 <div style={{ minWidth: 0 }}>
-                  <div className="mono" style={{ fontSize: 14, fontWeight: 600, color: "var(--ink-primary)" }}>
-                    {String(m.name)}
+                  <div style={{ fontSize: 16, fontWeight: 600, color: "var(--ink-primary)" }}>
+                    {String((m.synonyms as string[])?.[0]||m.name)}
+                    {showMetric&&<button className="task-link" style={{marginInlineStart:12}} onClick={()=>showMetric(String(m.name))}>{tr("查看图谱","View in graph")} ↗</button>}
                   </div>
                   <div
                     style={{
@@ -229,13 +231,13 @@ export function MetricsSection({ namespaceSlug, builder, metrics, experiences, o
                   </div>
                   {synonyms && (
                     <div style={{ marginTop: 6, fontSize: 12.5, color: "var(--ink-secondary)", lineHeight: 1.5 }}>
-                      {synonyms}
+                      {String(m.name)}
                     </div>
                   )}
                 </div>
 
                 <div style={{ minWidth: 0 }}>
-                  <pre className="metric-sql-pre">{String(m.sql_expression)}</pre>
+                  <p style={{margin:"0 0 8px",lineHeight:1.6}}>{descStr}</p>{!!m.sql_expression&&<details><summary>{tr("查看计算 SQL","Calculation SQL")}</summary><pre className="metric-sql-pre">{String(m.sql_expression)}</pre></details>}
                   {live && (
                     <div className={`metric-live-pill ${live.ok ? "is-ok" : "is-err"}`}>
                       <span style={{ fontWeight: 600 }}>

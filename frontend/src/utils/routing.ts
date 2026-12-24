@@ -1,4 +1,5 @@
 export type ActiveView =
+  | "trace"
   | "inbox"
   | "actions"
   | "access"
@@ -19,6 +20,7 @@ export type ActiveView =
   | "settings";
 
 export const VALID_VIEWS = new Set<ActiveView>([
+  "trace",
   "inbox",
   "actions",
   "access",

@@ -16,6 +16,7 @@ import { MarkdownText } from "./MarkdownText";
 import { approve } from "./dialog";
 
 interface Props {
+  admin:boolean;
   namespaceSlug: string;
   initialSlug?: string | null;
   onSelectSlug?: (docSlug: string) => void;
@@ -38,7 +39,7 @@ const TARGET_KIND_LABEL: Record<string, { zh: string; en: string }> = {
   action: { zh: "动作", en: "Action" },
 };
 
-export function PlaybooksView({ namespaceSlug, initialSlug, onSelectSlug, onJumpToReview, onBanner }: Props) {
+export function PlaybooksView({ admin,namespaceSlug, initialSlug, onSelectSlug, onJumpToReview, onBanner }: Props) {
   const { lang, tr } = useI18n();
   const originText = (origin: string) => {
     const entry = ORIGIN_LABEL[origin] || ORIGIN_LABEL.manual;
@@ -95,17 +96,18 @@ export function PlaybooksView({ namespaceSlug, initialSlug, onSelectSlug, onJump
     setLoading(true);
     try {
       const [pbRes, wikiRes, lgRes, actRes] = await Promise.all([
-        api.listPlaybooks(namespaceSlug, { include_drafts: true }),
+        api.listPlaybooks(namespaceSlug, { include_drafts: admin }),
         api.listWikis(namespaceSlug, {
           origin: originFilter || undefined,
           stale_only: staleOnly || undefined,
           search: searchQuery.trim() || undefined,
         }),
-        api.getLivingGraph(namespaceSlug).catch(() => null),
-        workspace<Array<{ name: string; display_name?: string; status?: string }>>(namespaceSlug, "actions").catch(() => []),
+        (admin?api.getLivingGraph:api.getGraphOverview)(namespaceSlug).catch(() => null),
+        !admin ? Promise.resolve([]) : workspace<Array<{ name: string; display_name?: string; status?: string }>>(namespaceSlug, "actions").catch(() => []),
       ]);
       setPlaybooks(pbRes.playbooks);
       setWikis(wikiRes.wikis);
+      if(!initialSlug&&!originFilter&&!searchQuery&&!staleOnly&&!pbRes.playbooks.length&&wikiRes.wikis.length)setMode("wiki");
 
       const objs = (lgRes?.classes || []).map((c) => ({
         name: c.name,
@@ -146,7 +148,7 @@ export function PlaybooksView({ namespaceSlug, initialSlug, onSelectSlug, onJump
     } finally {
       setLoading(false);
     }
-  }, [namespaceSlug, originFilter, staleOnly, searchQuery, onBanner, tr]);
+  }, [namespaceSlug, originFilter, staleOnly, searchQuery, onBanner, tr,admin]);
 
   useEffect(() => {
     void loadData();
@@ -357,7 +359,7 @@ export function PlaybooksView({ namespaceSlug, initialSlug, onSelectSlug, onJump
                 {tr(`概念词典 (${wikis.length})`, `Wikis (${wikis.length})`)}
               </button>
             </div>
-            <button
+            {admin && <button
               type="button"
               className="btn btn-primary btn-icon"
               disabled={busy}
@@ -366,7 +368,7 @@ export function PlaybooksView({ namespaceSlug, initialSlug, onSelectSlug, onJump
               aria-label={tr("新建文档", "New document")}
             >
               <Plus size={15} strokeWidth={1.7} />
-            </button>
+            </button>}
           </div>
 
           <div className="kb-search-box">
@@ -472,7 +474,7 @@ export function PlaybooksView({ namespaceSlug, initialSlug, onSelectSlug, onJump
             gap: 8,
           }}
         >
-          <button
+          {admin && <button
             type="button"
             className="btn btn-ghost btn-sm"
             style={{ width: "100%", justifyContent: "center" }}
@@ -480,7 +482,7 @@ export function PlaybooksView({ namespaceSlug, initialSlug, onSelectSlug, onJump
             onClick={handleDistill}
           >
             {tr("从成功轨迹提炼手册", "Distill from verified traces")}
-          </button>
+          </button>}
         </div>
       </aside>
 
@@ -630,7 +632,7 @@ export function PlaybooksView({ namespaceSlug, initialSlug, onSelectSlug, onJump
                 {detail.summary && <p className="kb-article-summary">{detail.summary}</p>}
               </div>
 
-              <div style={{ display: "flex", gap: 6, flexShrink: 0 }}>
+              {admin && <div style={{ display: "flex", gap: 6, flexShrink: 0 }}>
                 <button
                   type="button"
                   className="btn btn-ghost btn-sm"
@@ -681,7 +683,7 @@ export function PlaybooksView({ namespaceSlug, initialSlug, onSelectSlug, onJump
                 >
                   <Trash2 size={14} color="var(--sem-negative)" />
                 </button>
-              </div>
+              </div>}
             </header>
 
             {detail.is_stale && (
@@ -703,9 +705,9 @@ export function PlaybooksView({ namespaceSlug, initialSlug, onSelectSlug, onJump
                   <AlertTriangle size={14} />
                   {detail.stale_reason || tr("关联底层结构已变更，请核对正文内容", "Bound schema changed — please review")}
                 </span>
-                <button type="button" className="btn btn-sm" disabled={busy} onClick={() => void handleClearStale(detail)}>
+                {admin && <button type="button" className="btn btn-sm" disabled={busy} onClick={() => void handleClearStale(detail)}>
                   {tr("标记已复核", "Mark Reviewed")}
-                </button>
+                </button>}
               </div>
             )}
 
@@ -762,14 +764,14 @@ export function PlaybooksView({ namespaceSlug, initialSlug, onSelectSlug, onJump
             </div>
             <p style={{ margin: 0, maxWidth: 420, fontSize: 13, lineHeight: 1.65 }}>
               {tr(
-                "统一沉淀面向人与 Agent 共读的操作手册与概念词典。从左侧选择文档阅读，或点击下方按钮新建。",
-                "Centralize Playbooks and Concept Wikis for both humans and Agents. Select a document on the left or create a new one.",
+                "统一沉淀面向人与 Agent 共读的操作手册与概念词典。从左侧选择文档阅读。",
+                "Centralize Playbooks and Concept Wikis for both humans and Agents. Select a document on the left.",
               )}
             </p>
             <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
-              <button type="button" className="btn btn-primary btn-sm" disabled={busy} onClick={startCreate}>
+              {admin && <button type="button" className="btn btn-primary btn-sm" disabled={busy} onClick={startCreate}>
                 <Plus size={14} /> {mode === "playbook" ? tr("新建操作手册", "New Playbook") : tr("新建概念词典", "New Wiki")}
-              </button>
+              </button>}
             </div>
           </div>
         )}

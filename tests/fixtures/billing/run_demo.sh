@@ -11,5 +11,6 @@ SQL
 docker exec -i ontopulse-postgres psql -U "${POSTGRES_USER:-ontopulse}" -d sim_saas_billing < "${SCRIPT_DIR}/seed_postgres.sql"
 
 echo "[2/2] Running 8-stage onto-pulse E2E walkthrough inside API container..."
+docker cp "${SCRIPT_DIR}/." ontopulse-api:/tmp/onto-billing-test
 docker exec ${SIM_NAMESPACE_SLUG:+-e SIM_NAMESPACE_SLUG="${SIM_NAMESPACE_SLUG}"} \
-  ontopulse-api uv run --no-sync python /workspace/examples/sim_saas_billing/run_demo.py
+  ontopulse-api uv run --no-sync python /tmp/onto-billing-test/run_demo.py

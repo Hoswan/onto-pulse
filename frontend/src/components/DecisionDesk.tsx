@@ -14,7 +14,7 @@ import type {
   ChangesetSummary,
   DataSource,
   EvalRun,
-  OntologyInfo,
+  OntologyInfo, OntologyViewInfo,
 } from "../types";
 import "./desk.css";
 
@@ -25,6 +25,11 @@ interface Props {
   openSources: () => void;
   openEvaluation: () => void;
   openGraph?: () => void;
+  showMetric: (name:string)=>void;
+  investigate?:()=>void;
+  lens:string;
+  views:OntologyViewInfo[];
+  changeLens:(s:string)=>void;
   ns: string;
   sources: DataSource[];
   changes: ChangesetSummary[];
@@ -173,7 +178,7 @@ export function DecisionDesk({
   openMining,
   openSources,
   openEvaluation,
-  openGraph,
+  openGraph,showMetric,investigate,lens,views,changeLens,
   ns,
   sources,
   changes,
@@ -276,14 +281,17 @@ export function DecisionDesk({
   useEffect(() => {
     let alive = true;
     const metricPrefix = lang === "en" ? "Query metric " : "查询指标 ";
-    if (ns && reader) {
-      workspace<{ metrics: { name: string }[] }>(ns, "schema/discover")
+    if (ns && (reader||lens)) {
+      workspace<{ metrics: { name: string; synonyms?:string[]; unit?:string }[] }>(ns, "schema/discover"+(lens?"?"+(lens.startsWith("domain:")?"domain="+encodeURIComponent(lens.slice(7)):"view="+encodeURIComponent(lens)):""))
         .then((data) => {
-          if (alive) setChoices(data.metrics.slice(0, 4).map((m) => metricPrefix + m.name));
+          if (alive) {
+            setChoices(data.metrics.slice(0, 6).map((m) => metricPrefix + m.name));
+            setLabels(Object.fromEntries(data.metrics.map(m=>[m.name,{title:m.synonyms?.[0]||m.name,unit:m.unit||""}])));
+          }
         })
         .catch(() => {});
     }
-    if (ns && !reader)
+    if (ns && !reader && !lens)
       Promise.all([
         api.listExperiences(ns),
         api.listMetrics(ns),
@@ -322,7 +330,7 @@ export function DecisionDesk({
     return () => {
       alive = false;
     };
-  }, [ns, live, domain, reader, lang]);
+  }, [ns, live, domain, reader, lang,lens]);
   useEffect(() => {
     let alive = true;
     setTrial(undefined);
@@ -489,7 +497,11 @@ ${goal}`,
     <main className="desk" key={mining ? "mine" : "desk"}>
       <div className="desk-inner">
         {mining && <h1>{tr("本体挖掘", "Ontology Mining")}</h1>}
-        <div className="desk-line">
+        {(live||reader)&&<div className="case-top"><div className="atlas-kicker">{tr("按已发布口径查询","Published definitions")}</div>
+          <div className="case-actions" style={{margin:0}}>{!!views.length&&<select aria-label={tr("推荐问题的业务视图","View for suggested questions")} className="ns-select" style={{width:"auto"}} value={lens} onChange={e=>{changeLens(e.target.value);setAnswer(undefined);setChoices([])}}>
+            <option value="">{tr("全部业务视图","All views")}</option>{lens.startsWith("domain:")&&<option value={lens}>{lens.slice(7)}</option>}{views.map(v=><option key={v.slug} value={v.slug}>{v.name}</option>)}</select>}
+            <button className="task-link" onClick={openGraph}>{tr("查看本体图谱","Open graph")} →</button></div></div>}
+        <div className="desk-line" style={live||reader?{display:domains.length>1?"flex":"none"}:undefined}>
           <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
             {reader ? (
               <span className="desk-kicker">
@@ -503,7 +515,7 @@ ${goal}`,
                   : tr("尚未接入数据", "No sources connected")}
               </span>
             )}
-            {builder && sources.length > 0 && (
+            {builder && !live && sources.length > 0 && (
               <>
                 <span style={{ color: "var(--ink-muted)", opacity: 0.45 }}>·</span>
                 <span className="runtime-state" title={online?.display_name}>
@@ -541,7 +553,7 @@ ${goal}`,
                 ))}
               </select>
             )}
-            {builder && sources.length > 0 && (
+            {builder && !live && sources.length > 0 && (
               <button type="button" className="btn btn-sm" onClick={add} disabled={blocked}>
                 {tr("添加数据源", "Add Source")}
               </button>
@@ -573,17 +585,17 @@ ${goal}`,
               <div className="panel" style={{ padding: 16, display: "flex", flexDirection: "column", justifyContent: "space-between", gap: 12 }}>
                 <div>
                   <div style={{ fontWeight: 600, fontSize: 14, marginBottom: 4 }}>
-                    {tr("30 秒体验完整闭环", "30-Second Guided Demo")}
+                    {tr("体验制造集团", "Explore AdventureWorks")}
                   </div>
                   <p style={{ margin: 0, fontSize: 12.5, color: "var(--ink-secondary)", lineHeight: 1.5 }}>
                     {tr(
-                      "一键加载内置订单示例（库表 + 代码 + PRD），立即体验挖掘、冲突裁决与问答。",
-                      "Load the built-in OMS sample (DB + Code + PRD) to experience mining, conflict review, and Q&A.",
+                      "从零件质量事件出发，核查受影响的经销商、订单和销售代表。示例使用独立空间。",
+                      "Trace a quality incident from procurement to dealers and account owners in a separate workspace.",
                     )}
                   </p>
                 </div>
                 <button disabled={blocked} className="btn btn-primary" onClick={() => void demo()}>
-                  {tr("一键加载订单示例", "Launch Order Demo")} <ArrowRight size={14} />
+                  {tr("加载制造集团示例", "Explore AdventureWorks")} <ArrowRight size={14} />
                 </button>
               </div>
             )}
@@ -674,6 +686,10 @@ ${goal}`,
             </form>
             {!answer && (
               <div style={{ display: "grid", gap: 10 }}>
+                {!!lens&&<p>{tr("按当前视图推荐问题，自由提问仍将检索已授权的业务范围。","Suggestions use this view. Free-text questions search your authorized workspace.")}</p>}
+                {investigate&&<div className="case-note"><strong>{tr("零件异常可能影响哪些客户？","Which customers might be affected?")}</strong>
+                  <p>{tr("从模拟事件 SIM-0524 追到经销商、销售代表与待核查销售额。","Follow SIM-0524 to dealers, sales reps and potential exposure.")}</p>
+                  <button className="task-link" onClick={investigate}>{tr("追溯到经销商","Trace dealers")} →</button></div>}
                 {choices.length > 0 && (
                   <div className="desk-choices">
                     {choices.map((q) => {
@@ -804,14 +820,19 @@ ${goal}`,
                     evidence={answer.citations?.map((c) => [c.ref, c.summary].filter(Boolean).join(" · "))}
                   />
                 )}
+                {trusted&&answer.metric_name&&<div className="case-actions">
+                  <button className="task-link" onClick={()=>showMetric(answer.metric_name!)}>{tr("在图谱中查看计算依据","View calculation in graph")} →</button>
+                  {investigate&&answer.metric_name.startsWith("exposed_")&&<button className="task-link" onClick={investigate}>{tr("查看经销商与跟进人","Dealers and owners")} →</button>}
+                </div>}
                 {trusted && !!answer.citations?.length && (
                   <details>
                     <summary>{tr("查看依据与数据时间", "View Evidence & Data Timestamps")}</summary>
                     {answer.citations.map((c, i) => (
                       <p key={i}>
-                        {c.ref}　{plain(c.summary)}
+                        {c.ref?.startsWith("metric:")?<button className="task-link" onClick={()=>showMetric(c.ref!.slice(7))}>{labels[c.ref.slice(7)]?.title||c.ref.slice(7)}</button>:c.ref}　{plain(c.summary)}
                       </p>
                     ))}
+                    {!answer.watermarks?.length&&<p>{tr("来源未提供数据时间","Source timestamp unavailable")}</p>}
                     {answer.watermarks?.map((m, i) => (
                       <p key={i}>
                         {m.source} ·{" "}
@@ -1017,6 +1038,7 @@ ${goal}`,
                   )}
                   {(() => {
                     const mode = String(change.summary_json?.mining_mode || "");
+            if (change.summary_json?.sample === "adventure-works") return <span className="tag">{tr("结构扫描与预置业务规则","Schema scan and curated definitions")}</span>;
                     const isAgent =
                       mode === "agent_l1_l2" ||
                       mode === "agent_proposal" ||

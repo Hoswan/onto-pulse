@@ -12,13 +12,13 @@
 
 ```bash
 (cd backend && uv sync --frozen --all-extras --python 3.12)
-bash examples/cold_chain/replay.sh
+bash tests/fixtures/cold_chain/replay.sh
 ```
 
 默认使用 [挖掘提案](mining.json) 和 [修复提案](fix.json) 重放，数据扫描、内置挖掘、试算、发布、跨源查询、故障与恢复均真实执行。要测试实际模型，将已登录的 `codex` 放在 PATH 中，再执行下列命令。本轮使用 0.177.3。模型服务可能接收提示和工具结果，产生调用费用。
 
 ```bash
-ONTOPULSE_REAL_CODEX=1 bash examples/cold_chain/replay.sh
+ONTOPULSE_REAL_CODEX=1 bash tests/fixtures/cold_chain/replay.sh
 ```
 
 真实模式通过运行端专用密钥注册 Codex，分别派发挖掘和候选评测任务。第三个独立会话在空目录中使用消费密钥回答业务问题。它得到原问题和 CLI 使用说明，未提供答案。任务明确指定了挖掘范围、交付结构和要核对的指标。结果会随模型与服务环境变化。模型没有发布权限。
@@ -35,7 +35,7 @@ ONTOPULSE_REAL_CODEX=1 bash examples/cold_chain/replay.sh
 (cd frontend && pnpm install --frozen-lockfile && pnpm build)
 lab_tools="$(mktemp -d)"
 npm install --prefix "$lab_tools" playwright@1.66.0
-NODE_PATH="$lab_tools/node_modules" ONTOPULSE_BROWSER=1 bash examples/cold_chain/replay.sh
+NODE_PATH="$lab_tools/node_modules" ONTOPULSE_BROWSER=1 bash tests/fixtures/cold_chain/replay.sh
 ```
 
 ## 独立 Agent 只用 CLI 验证
@@ -43,7 +43,7 @@ NODE_PATH="$lab_tools/node_modules" ONTOPULSE_BROWSER=1 bash examples/cold_chain
 从仓库根目录启动一次全新的实验。终端会给出临时目录，发布第 7 版后显示 `CLI lab ready` 并启动 Worker。此时尚无申请和模拟收单记录。
 
 ```bash
-ONTOPULSE_AGENT_LAB=1 bash examples/cold_chain/replay.sh
+ONTOPULSE_AGENT_LAB=1 bash tests/fixtures/cold_chain/replay.sh
 ```
 
 在另一个终端将 `R` 设为上面打印的目录。下面的命令只使用售后身份。实际测试时为 Agent 仅提供该角色的 CLI，禁止访问其他角色配置和实验文件。
@@ -53,7 +53,7 @@ env -i PATH="$PATH" HOME="$R/sales" backend/.venv/bin/ontopulse --help
 env -i PATH="$PATH" HOME="$R/sales" backend/.venv/bin/ontopulse --json query ask '这次冷链召回应该赔哪些运单、分别多少钱、为什么、合计多少？'
 ```
 
-由测试主持人使用同样的命令格式，将 HOME 分别指向 `$R/first`、`$R/second` 做初审和复审，用 `$R/reader` 验证越权拦截。具体命令见[分级审批与对账](../../docs/decision-actions.md)。模拟财务只在收到写请求时向 `$R/ledger.jsonl` 增加记录。各轮使用独立实验库，避免重复占用相同的运单。
+由测试主持人使用同样的命令格式，将 HOME 分别指向 `$R/first`、`$R/second` 做初审和复审，用 `$R/reader` 验证越权拦截。具体命令见[分级审批与对账](../../../docs/decision-actions.md)。模拟财务只在收到写请求时向 `$R/ledger.jsonl` 增加记录。各轮使用独立实验库，避免重复占用相同的运单。
 
 |主持人的实验设置|预期结果|
 |---|---|
@@ -64,7 +64,7 @@ env -i PATH="$PATH" HOME="$R/sales" backend/.venv/bin/ontopulse --json query ask
 |创建空文件 `$R/no-receipt`|财务收单后不返回回执，自动续办时按申请号回查一次|
 |同时创建 `$R/mismatch`|回查明细不匹配，冻结原申请。撤销故障后由复核人执行 `action reconcile`|
 
-结束时执行 `touch "$R/stop"`，等待第一个终端退出。角色目录包含实验密钥，勿共享。详细结果见[本轮验收](../../docs/validation-2026-12-16.md)。
+结束时执行 `touch "$R/stop"`，等待第一个终端退出。角色目录包含实验密钥，勿共享。验收结果保存在本次实验目录的 results 子目录下。
 
 ## 判定标准
 
@@ -93,6 +93,6 @@ env -i PATH="$PATH" HOME="$R/sales" backend/.venv/bin/ontopulse --json query ask
 |权限、MCP 客户端与上游协议|`auth.json`、`transports.json`、`upstream.json`|
 |历史定义恢复、重挖与反馈|`native-rollback.json`、`v6.json`、`feedback.json`|
 
-`replay.sh` 成功退出前还会通过 `pg_dump` 和 `pg_restore` 比较六张控制表的记录数，并在临时库回退、升级、执行 `alembic check`。比较行数只证明这次演练的基本恢复路径。固定样本断言针对这组数据，变化实验结束后先还原样本再做正式评测。实验为了重现首轮缺口关闭了 `ONTOPULSE_REQUIRE_BUSINESS_CHECKS`，严格模式另有 [生命周期测试](../../backend/tests/test_full_lifecycle.py)。
+`replay.sh` 成功退出前还会通过 `pg_dump` 和 `pg_restore` 比较六张控制表的记录数，并在临时库回退、升级、执行 `alembic check`。比较行数只证明这次演练的基本恢复路径。固定样本断言针对这组数据，变化实验结束后先还原样本再做正式评测。实验为了重现首轮缺口关闭了 `ONTOPULSE_REQUIRE_BUSINESS_CHECKS`，严格模式另有 [生命周期测试](../../../backend/tests/test_full_lifecycle.py)。
 
-参见[验证结论](../../docs/validation-2026-12-12.md)和[项目接入指南](../../README.md)。
+参见[项目接入指南](../../../README.md)。

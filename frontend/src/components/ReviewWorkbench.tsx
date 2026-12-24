@@ -503,6 +503,7 @@ export function ReviewWorkbench({
           {(() => {
             const csMeta = csDetail.changeset;
             const mode = String(csMeta.summary_json?.mining_mode || "");
+            if (csMeta.summary_json?.sample === "adventure-works") return <span className="tag">{tr("结构扫描与预置业务规则","Schema scan and curated definitions")}</span>;
             const isAgent =
               mode === "agent_l1_l2" ||
               mode === "agent_proposal" ||
@@ -602,12 +603,10 @@ export function ReviewWorkbench({
               type="button"
               className="btn btn-primary btn-sm"
               disabled={busy}
-              onClick={() => void onPublish()}
+              onClick={() => {const block=csDetail?.items.find(i=>i.decision_status==="pending"&&i.triage_bucket==="p0_conflict"); if(block){setQueueFilter("pending");onSelectItem(block.id)}else void onPublish()}}
             >
               <CheckCircle2 size={14} strokeWidth={1.5} />
-              {stats.pendingCount > 0
-                ? tr("一键确认并发布", "Approve All & Publish")
-                : tr("发布到本体图谱", "Publish to Ontology")}
+              {stats.pendingP0 > 0 ? tr("查看下一项分歧","Review next issue") : tr("试算并发布","Preview release")}
             </button>
           )}
         </div>

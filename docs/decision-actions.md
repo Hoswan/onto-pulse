@@ -15,7 +15,7 @@
 
 ## 配置规则
 
-`POST /api/v1/namespaces/{slug}/actions` 提交变更提案。使用 `replace_id` 指定原定义可提交同名修订，停用也要按变更流程发布。策略示例见 [actions.py](../examples/cold_chain/actions.py)。以下片段是定义中的 `policy` 字段，省略授权 ID 表示范围覆盖整个列明的岗位。生产使用前应限定授权范围。
+`POST /api/v1/namespaces/{slug}/actions` 提交变更提案。使用 `replace_id` 指定原定义可提交同名修订，停用也要按变更流程发布。策略示例见 [actions.py](../tests/fixtures/cold_chain/actions.py)。以下片段是定义中的 `policy` 字段，省略授权 ID 表示范围覆盖整个列明的岗位。生产使用前应限定授权范围。
 
 ```json
 {

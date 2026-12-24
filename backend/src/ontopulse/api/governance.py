@@ -99,10 +99,16 @@ async def create_governed_metric(
 
 @router.get("/metrics")
 async def list_governed_metrics(
+    request: Request,
     slug: str,
     session: AsyncSession = Depends(get_db_session),
 ) -> list[dict[str, Any]]:
     ns = await get_namespace_or_404(session, slug)
+    from ontopulse.retrieval.business_scope import visible_classes
+
+    if await visible_classes(session, ns.id) is not None:
+        return []
+    delegated = request.state.role not in ("admin", "data_engineer")
     rows = (
         await session.scalars(
             select(GovernedMetric)
@@ -118,11 +124,11 @@ async def list_governed_metrics(
             "parameters": m.parameters,
             "synonyms": m.synonyms,
             "description": m.description,
-            "sql_expression": m.sql_expression,
+            "sql_expression": "" if delegated else m.sql_expression,
             "unit": m.unit,
             "status": m.status,
         }
-        for m in rows
+        for m in rows if not delegated or m.status == "published"
     ]
 
 
@@ -1654,32 +1660,11 @@ class OntologyViewCreate(BaseModel):
 async def list_ontology_views(
     slug: str, session: AsyncSession = Depends(get_db_session)
 ) -> list[dict[str, Any]]:
-    from ontopulse.models.orm import OntologyView
+    from ontopulse.retrieval.business_scope import view_catalog
 
     ns = await get_namespace_or_404(session, slug)
-    rows = list(
-        (
-            await session.scalars(
-                select(OntologyView)
-                .where(OntologyView.namespace_id == ns.id)
-                .order_by(OntologyView.slug.asc())
-            )
-        ).all()
-    )
-    return [
-        {
-            "id": str(v.id),
-            "slug": v.slug,
-            "name": v.name,
-            "description": v.description,
-            "class_names": v.class_names or [],
-            "relation_names": v.relation_names or [],
-            "metric_names": v.metric_names or [],
-            "action_names": v.action_names or [],
-            "created_at": v.created_at.isoformat(),
-        }
-        for v in rows
-    ]
+    views = await view_catalog(session, ns.id)
+    return views
 
 
 @router.post("/views", status_code=status.HTTP_201_CREATED)

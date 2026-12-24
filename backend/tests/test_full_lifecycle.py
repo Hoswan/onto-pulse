@@ -1,12 +1,13 @@
 """Full-lifecycle E2E test: Mining -> Co-Curation Q&A -> Publish -> 3-Tier MCP -> Firewall -> Trace Feedback -> Eval -> BYOO."""
 
 import uuid
+from typing import Any
 
 import pytest
 from httpx import ASGITransport, AsyncClient
 
 from ontopulse.core.config import get_settings
-from ontopulse.core.database import dispose_engine
+from ontopulse.core.database import dispose_engine, get_session_factory
 from ontopulse.main import app
 
 
@@ -22,9 +23,9 @@ async def test_complete_ontopulse_lifecycle(monkeypatch) -> None:
             )
             assert r.status_code == 201
 
-            boot = await client.post(f"/api/v1/namespaces/{ns_slug}/demo/bootstrap")
-            assert boot.status_code == 201, boot.text
-            boot_data = boot.json()
+            async with get_session_factory()() as session:
+                boot_data = await _load_regression_fixture(session, ns_slug)
+                await session.commit()
             assert boot_data["ok"] is True
             cs_id = boot_data["changeset_id"]
             assert boot_data["mining_summary"]["conflicts_total"] >= 2
@@ -37,6 +38,19 @@ async def test_complete_ontopulse_lifecycle(monkeypatch) -> None:
                 i["entity_kind"] == "metric" and i["payload_json"]["name"] == "net_gmv"
                 for i in cs_detail["items"]
             )
+            # The source SQL joins suborders to orders, never to the customer table.
+            edges = [i for i in cs_detail["items"] if i["entity_kind"] == "relation"]
+            assert {
+                (i["payload_json"]["source_class_name"], i["payload_json"]["target_class_name"])
+                for i in edges
+            } == {("Order", "Customer"), ("Fulfillment", "Order")}
+            assert len(edges) == 2
+            customer_link = next(
+                i for i in edges if i["payload_json"]["target_class_name"] == "Customer"
+            )
+            assert {"implicit_fk", "code_sql"} <= {
+                e["type"] for e in customer_link["decision_dossier"]["evidences"]
+            }
             metrics_path = f"/api/v1/namespaces/{ns_slug}/metrics"
             assert not (await client.get(metrics_path)).json()
             conflicts = cs_detail["conflicts"]
@@ -283,11 +297,14 @@ async def test_complete_ontopulse_lifecycle(monkeypatch) -> None:
                 },
             )
             assert byoo.status_code == 201, byoo.text
-            change=f"/api/v1/namespaces/{ns_slug}/changesets/{byoo.json()['changeset_id']}"
-            trial=await client.post(change+"/preview")
-            assert trial.status_code==200,trial.text
-            release=await client.post(change+"/publish",json={"approve_all_pending":True,"digest":trial.json()["digest"]})
-            assert release.status_code==200,release.text
+            change = f"/api/v1/namespaces/{ns_slug}/changesets/{byoo.json()['changeset_id']}"
+            trial = await client.post(change + "/preview")
+            assert trial.status_code == 200, trial.text
+            release = await client.post(
+                change + "/publish",
+                json={"approve_all_pending": True, "digest": trial.json()["digest"]},
+            )
+            assert release.status_code == 200, release.text
             assert byoo.json()["classes_imported"] == 1
 
             byoo_graph = await client.get(
@@ -296,3 +313,156 @@ async def test_complete_ontopulse_lifecycle(monkeypatch) -> None:
             assert byoo_graph.json()["classes"][0]["is_mapped"] is False
     finally:
         await dispose_engine()
+
+
+async def _load_regression_fixture(session, slug):
+    from pathlib import Path
+
+    from sqlalchemy import select
+
+    from ontopulse.api.deps import get_namespace_or_404
+    from ontopulse.connectors.service import sync_data_source
+    from ontopulse.core.security import encrypt_config
+    from ontopulse.mining.orchestrator import run_ontology_mining
+    from ontopulse.models.enums import DataSourceKind, SyncStatus
+    from ontopulse.models.orm import ChangesetItem, DataSource, EvalScenario, GovernedMetric
+
+    ns = await get_namespace_or_404(session, slug)
+    demo_root = Path(__file__).parent / "fixtures" / "oms"
+    if demo_root is None:
+        return {"ok": False, "error": "OMS demo directory not found"}
+
+    demo_specs = [
+        (
+            "oms-lake",
+            DataSourceKind.DUCKDB,
+            {"path": str(demo_root / "lake")},
+            "OMS 订单与履约分析湖仓 (DuckDB/CSV)",
+        ),
+        (
+            "oms-codebase",
+            DataSourceKind.CODEBASE,
+            {"path": str(demo_root / "codebase"), "name": "oms-core"},
+            "OMS 后端 ORM/枚举/SQL 代码库",
+        ),
+        (
+            "oms-docs",
+            DataSourceKind.DOCUMENTS,
+            {"path": str(demo_root / "docs")},
+            "OMS PRD 业务规范文档",
+        ),
+    ]
+
+    source_ids: list[uuid.UUID] = []
+    scan_summaries: list[dict[str, Any]] = []
+    for name, kind, cfg, desc in demo_specs:
+        src = await session.scalar(
+            select(DataSource).where(DataSource.namespace_id == ns.id, DataSource.name == name)
+        )
+        if src is None:
+            src = DataSource(
+                namespace_id=ns.id,
+                name=name,
+                kind=kind,
+                description=desc,
+                encrypted_config=encrypt_config(cfg),
+                sync_status=SyncStatus.IDLE,
+            )
+            session.add(src)
+            await session.flush()
+        source_ids.append(src.id)
+        summary = await sync_data_source(session, src.id)
+        scan_summaries.append(summary.model_dump(mode="json"))
+
+    cs = await run_ontology_mining(
+        session,
+        namespace_id=ns.id,
+        ontology_slug="oms-domain",
+        ontology_name="OMS 订单与履约领域本体",
+        source_ids=source_ids,
+        prompt="构建覆盖客户、订单、履约子单与财务结算的企业级业务本体，识别跨源状态码冲突。",
+    )
+
+    # Ship the demo calculation as a reviewable proposal. It must not be visible before approval.
+    existing_metric = await session.scalar(
+        select(GovernedMetric).where(
+            GovernedMetric.namespace_id == ns.id, GovernedMetric.name == "net_gmv_cny"
+        )
+    )
+    if existing_metric is None:
+        session.add(
+            ChangesetItem(
+                changeset_id=cs.id,
+                entity_kind="metric",
+                payload_json=dict(
+                    name="net_gmv_cny",
+                    bound_class_name="Order",
+                    synonyms=["有效GMV", "净GMV", "有效订单总额", "net gmv"],
+                    description="剔除逻辑删除订单后的有效订单总金额（人民币元）",
+                    sql_dialect="duckdb",
+                    sql_expression="SELECT ROUND(SUM(total_amount_cents) / 100.0, 2) AS net_gmv_cny FROM t_ord_main WHERE is_deleted = 0",
+                    unit="CNY",
+                    time_grain="all_time",
+                ),
+                decision_dossier={
+                    "rationale": "订单示例预设。按主订单统计，排除逻辑删除，金额从分换算成元。",
+                    "confidence": 1.0,
+                    "evidences": [
+                        {
+                            "type": "db_schema",
+                            "ref": "t_ord_main",
+                            "summary": "以主订单金额核算，避免履约拆单重复计入。",
+                        }
+                    ],
+                    "alternatives_rejected": [],
+                    "open_questions": [],
+                },
+            )
+        )
+        counts = dict(cs.summary_json["triage_counts"])
+        counts["p1_core"] += 1
+        cs.summary_json = {
+            **cs.summary_json,
+            "triage_counts": counts,
+            "proposals_total": cs.summary_json["proposals_total"] + 1,
+        }
+
+    existing_sc = await session.scalar(
+        select(EvalScenario).where(
+            EvalScenario.namespace_id == ns.id, EvalScenario.name == "gmv_tier1_metric"
+        )
+    )
+    if existing_sc is None:
+        session.add(
+            EvalScenario(
+                namespace_id=ns.id,
+                name="gmv_tier1_metric",
+                question="帮我查一下当前有效GMV是多少？",
+                expected_tier="tier1_governed_metric",
+                assertions_json=[
+                    {"type": "value_equals", "field": "net_gmv_cny", "value": 2620},
+                    {"type": "cites_anchor", "value": "metric:net_gmv_cny"},
+                ],
+            )
+        )
+        session.add(
+            EvalScenario(
+                namespace_id=ns.id,
+                name="fulfillment_status_dist",
+                question="统计 Fulfillment 履约子单的 status 分布",
+                expected_tier="tier2_ontology_sql",
+                assertions_json=[
+                    {"type": "has_data", "value": "true"},
+                    {"type": "cites_anchor", "value": "t_ord_sub"},
+                ],
+            )
+        )
+
+    await session.flush()
+    return {
+        "ok": True,
+        "namespace": ns.slug,
+        "sources_scanned": scan_summaries,
+        "changeset_id": str(cs.id),
+        "mining_summary": cs.summary_json,
+    }

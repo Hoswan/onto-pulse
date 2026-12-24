@@ -1,0 +1,15 @@
+id,title,cost_rate
+1,Tool Crib,.0000
+2,Sheet Metal Racks,.0000
+3,Paint Shop,.0000
+4,Paint Storage,.0000
+5,Metal Storage,.0000
+6,Miscellaneous Storage,.0000
+7,Finished Goods Storage,.0000
+10,Frame Forming,22.5000
+20,Frame Welding,25.0000
+30,Debur and Polish,14.5000
+40,Paint,15.7500
+45,Specialized Paint,18.0000
+50,Subassembly,12.2500
+60,Final Assembly,12.2500

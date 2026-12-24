@@ -44,7 +44,7 @@ make test        # uv run pytest -v
 For changes affecting federated execution, authorization, approvals, or release gates, also run the isolated end-to-end replay:
 
 ```bash
-bash examples/cold_chain/replay.sh
+bash tests/fixtures/cold_chain/replay.sh
 ```
 
 ## Coding & Contribution Guidelines
@@ -61,6 +61,6 @@ bash examples/cold_chain/replay.sh
 欢迎参与 **onto-pulse** 开源共建！提交代码或文档前请先阅读[行为准则](CODE_OF_CONDUCT.md)：
 
 1. **环境准备**：安装 Python 3.12、`uv`、Node.js 22、`pnpm` 10 与 PostgreSQL 17（含 `pgvector` / `pg_trgm`），运行 `make up-db && make setup && make migrate`。
-2. **提交前校验**：请务必通过 `make lint`、`make typecheck` 与 `make test`；涉及执行、权限、审批或发布门禁的改动请额外运行 `bash examples/cold_chain/replay.sh`。
+2. **提交前校验**：请务必通过 `make lint`、`make typecheck` 与 `make test`；涉及执行、权限、审批或发布门禁的改动请额外运行 `bash tests/fixtures/cold_chain/replay.sh`。
 3. **双语规范**：前端界面文案统一使用 `useI18n()`（`tr(zh, en)`），后端面向 Agent/用户的结构化提示使用 `ontopulse.core.i18n.tr`，文档变更请同步更新 `docs/`（英文）与 `docs/zh-CN/`（中文）。
 4. **脱敏要求**：所有示例、单测与日志均须使用合成数据，严禁包含真实业务数据、密钥或本机绝对路径。

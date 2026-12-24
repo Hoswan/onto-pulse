@@ -144,6 +144,7 @@ async def run_semantic_review(
                 )
 
     # Rule 5: Relation executability & retirement cascade check
+    seen_fields: dict[tuple[uuid.UUID, uuid.UUID, str, str], str] = {}
     for r in relations:
         if r.retire_at and r.retire_at <= now:
             continue
@@ -161,6 +162,36 @@ async def run_semantic_review(
             )
         src_c = active_class_ids.get(r.source_class_id)
         dst_c = active_class_ids.get(r.target_class_id)
+        if src_c and dst_c and spec.get("strategy") == "foreign_key":
+            sf, tf = (
+                str(spec.get(key) or "").casefold() for key in ("source_field", "target_field")
+            )
+            key = (src_c.id, dst_c.id, sf, tf)
+            if sf and tf and key in seen_fields:
+                findings.append(
+                    {
+                        "rule": "duplicate_join",
+                        "severity": "warning",
+                        "target_kind": "relation",
+                        "target": r.name,
+                        "message": f"与 {seen_fields[key]} 使用相同连接字段，请核对业务角色与证据。",
+                    }
+                )
+            seen_fields[key] = r.name
+            for node, field in ((src_c, sf), (dst_c, tf)):
+                if not field or (
+                    node.properties
+                    and field not in {col.name.casefold() for col in node.properties}
+                ):
+                    findings.append(
+                        {
+                            "rule": "relation_endpoint",
+                            "severity": "error",
+                            "target_kind": "relation",
+                            "target": r.name,
+                            "message": f"{node.name} 缺少连接字段 {field or '(未指定)'}，请核对关系端点。",
+                        }
+                    )
         if src_c is None or dst_c is None:
             findings.append(
                 {

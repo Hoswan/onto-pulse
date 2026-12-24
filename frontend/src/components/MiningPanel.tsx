@@ -71,7 +71,11 @@ export function MiningPanel({
       onSubmit={(event) => {
         event.preventDefault();
         if (selected.length && !blocked) {
-          void start(selected.map((s) => s.id), useAgent ? agentId : "", goal.trim());
+          void start(
+            selected.map((s) => s.id),
+            useAgent ? agentId : "",
+            goal.trim(),
+          );
         }
       }}
     >
@@ -83,9 +87,7 @@ export function MiningPanel({
               style={{ fontSize: 11.5, display: "inline-flex", alignItems: "center", gap: 4 }}
             >
               <Cpu size={12} />
-              {useAgent
-                ? tr("Agent 完整挖掘 (L1 + L2)", "Full Agent Mining (L1 + L2)")
-                : tr("仅快速结构预扫 (仅 L1 · 无 Agent)", "Structural Pre-Scan Only (L1 · No Agent)")}
+              {useAgent ? tr("助手在线", "Agent online") : tr("结构扫描", "Structure scan")}
             </span>
             {useAgent && selectedRuntime && (
               <span style={{ fontSize: 12, color: "var(--ink-muted)" }}>
@@ -95,24 +97,18 @@ export function MiningPanel({
           </div>
           <strong>
             {useAgent
-              ? tr(
-                  "按 onto-mine Skill 自动执行 L1 结构基线 + L2 深度业务语义挖掘",
-                  "Run unified onto-mine Skill: L1 structural baseline + L2 deep semantic & logic mining",
-                )
-              : tr(
-                  "当前未启用 Agent：仅执行确定性结构预扫（不含状态机、复杂规则、指标与算子深挖）",
-                  "No Agent active: deterministic structural pre-scan only (excludes state machines, complex rules, metrics & operators)",
-                )}
+              ? tr("结合数据、代码与业务文档生成一份提案", "Use data, code and documents to prepare a proposal")
+              : tr("先识别对象、字段和关联关系", "Identify objects, fields and relationships")}
           </strong>
           <p style={{ margin: 0 }}>
             {useAgent
               ? tr(
-                  "先由 L1 引擎秒级抽取物理表、列、外键与冲突基线，再由本地 Agent 深度阅读代码与文档补齐状态机、规则、指标、算子、Wiki 与 Playbook，合并为单一提案进入评审。",
-                  "Stage 1 (L1) extracts tables, columns, foreign keys & conflicts in milliseconds; Stage 2 (L2) uses your Agent Runtime to mine state machines, rules, metrics, operators, Wikis & Playbooks into one unified proposal.",
+                  "选择需要分析的来源。助手会给出业务定义和支持证据，由审批人核对后发布。",
+                  "Select sources. Your agent will propose business definitions and evidence for review.",
                 )
               : tr(
-                  "推荐连接本地 Agent Runtime 或直接在 Claude Code / Codex / Antigravity 中执行 onto-mine Skill 以获得完整挖掘效果。",
-                  "Connect a local Agent Runtime or run the onto-mine Skill inside Claude Code / Codex / Antigravity for full L1+L2 mining.",
+                  "如需识别业务规则、指标和操作流程，请先连接本地助手。",
+                  "Connect a local agent for business rules, metrics and workflows.",
                 )}
           </p>
         </div>
@@ -121,9 +117,7 @@ export function MiningPanel({
           disabled={blocked || !selected.length}
         >
           <ScanSearch size={16} />{" "}
-          {useAgent
-            ? tr("启动 Agent 完整挖掘 (L1+L2)", "Start Full Agent Mining (L1+L2)")
-            : tr("仅运行结构预扫 (L1)", "Run Structural Pre-Scan (L1)")}
+          {useAgent ? tr("开始本体挖掘", "Start mining") : tr("扫描结构", "Scan structure")}
         </button>
       </div>
 
@@ -154,13 +148,11 @@ export function MiningPanel({
             >
               {online.map((a) => (
                 <option key={a.id} value={a.id}>
-                  {tr("Agent 完整挖掘 (L1+L2) · ", "Full Agent (L1+L2) · ")}
+                  {tr("本体挖掘 · ", "Agent mining · ")}
                   {a.display_name || a.provider}
                 </option>
               ))}
-              <option value="">
-                {tr("仅快速结构预扫 (仅 L1 · 无 Agent)", "Structural Pre-Scan Only (L1 · No Agent)")}
-              </option>
+              <option value="">{tr("结构扫描", "Structure scan")}</option>
             </select>
           </label>
           {useAgent && (
@@ -175,7 +167,7 @@ export function MiningPanel({
                 maxLength={1500}
                 onChange={(e) => setGoal(e.target.value)}
                 placeholder={tr(
-                  "例如：深挖状态机校验差异、核心风控指标与排障算子",
+                  "例如，找出哪些客户需要核查，并说明销售负责人如何确定",
                   "e.g., Mine state-machine constraints, core KPIs, and troubleshooting operators",
                 )}
               />
@@ -183,42 +175,28 @@ export function MiningPanel({
           )}
         </div>
       ) : (
-        <div
-          style={{
-            padding: "12px 14px",
-            borderRadius: 8,
-            border: "1px solid var(--border-hairline)",
-            background: "var(--bg-subtle, rgba(15, 23, 42, 0.02))",
-            display: "grid",
-            gap: 8,
-            fontSize: 12.5,
-          }}
-        >
-          <div style={{ display: "flex", alignItems: "center", gap: 6, fontWeight: 500 }}>
-            <Terminal size={14} />
-            <span>
-              {tr(
-                "接入本地 Coding Agent（Claude Code / Codex / Antigravity）启用完整 L1+L2 挖掘：",
-                "Connect your local Coding Agent (Claude Code / Codex / Antigravity) for full L1+L2 mining:",
-              )}
-            </span>
-          </div>
+        <details>
+          <summary>
+            <Terminal size={14} />{" "}
+            {tr(
+              "如何连接 Codex、Claude Code、OpenCode 或 Antigravity",
+              "Connect Codex, Claude Code, OpenCode or Antigravity",
+            )}
+          </summary>
+          <p>
+            {tr(
+              "在助手所在的电脑完成初始化并启动运行端。也可复制指令，在现有对话里运行。",
+              "Set up the runtime on the computer that hosts the agent, or paste the mining prompt into an existing chat.",
+            )}
+          </p>
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
-            <button
-              type="button"
-              className="btn btn-sm"
-              onClick={() => void copyText("setup", setupCmd)}
-            >
+            <button type="button" className="btn btn-sm" onClick={() => void copyText("setup", setupCmd)}>
               {copiedKey === "setup" ? <Check size={13} /> : <Copy size={13} />}
               {copiedKey === "setup"
                 ? tr("已复制初始化命令", "Copied setup & daemon commands")
                 : tr("复制 setup + daemon 命令", "Copy setup & daemon commands")}
             </button>
-            <button
-              type="button"
-              className="btn btn-sm"
-              onClick={() => void copyText("prompt", skillPrompt)}
-            >
+            <button type="button" className="btn btn-sm" onClick={() => void copyText("prompt", skillPrompt)}>
               {copiedKey === "prompt" ? <Check size={13} /> : <Copy size={13} />}
               {copiedKey === "prompt"
                 ? tr("已复制 Agent 挖掘指令", "Copied Agent mining prompt")
@@ -230,7 +208,7 @@ export function MiningPanel({
               </button>
             )}
           </div>
-        </div>
+        </details>
       )}
 
       {ready.length !== sources.length && (
@@ -246,7 +224,10 @@ export function MiningPanel({
       )}
       <details>
         <summary>
-          {tr(`挖掘范围 · 已选 ${selected.length} 个来源`, `Mining Scope · ${selected.length} source(s) selected`)}
+          {tr(
+            `挖掘范围 · 已选 ${selected.length} 个来源`,
+            `Mining Scope · ${selected.length} source(s) selected`,
+          )}
         </summary>
         <fieldset disabled={blocked}>
           <legend>{tr("选择参与本次挖掘的来源", "Select sources to include in this mining run")}</legend>
@@ -256,11 +237,7 @@ export function MiningPanel({
                 type="checkbox"
                 checked={!excluded.includes(s.id)}
                 onChange={(e) =>
-                  setExcluded(
-                    e.target.checked
-                      ? excluded.filter((id) => id !== s.id)
-                      : [...excluded, s.id],
-                  )
+                  setExcluded(e.target.checked ? excluded.filter((id) => id !== s.id) : [...excluded, s.id])
                 }
               />
               {s.name} <small>{s.kind}</small>

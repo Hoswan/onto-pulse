@@ -458,13 +458,15 @@ function TicketRecord({
 }
 
 export function ActionInbox({
-  ns,
+  ns,reviews=[],review,
   audit = false,
   onCount,
 }: {
   ns: string;
   audit?: boolean;
   onCount?: (n: number) => void;
+  reviews?: {id:string;title:string}[];
+  review?:(id:string)=>void;
 }) {
   const { tr, lang } = useI18n();
   const [queue, setQueue] = useState<Ticket[]>([]),
@@ -658,6 +660,8 @@ export function ActionInbox({
             <div className="skeleton" style={{ height: 52 }} />
           </div>
         )}
+        {!audit&&!!reviews.length&&<section><h2>{tr("可参与的口径评审","Available reviews")} <small>{reviews.length}</small></h2>
+          {reviews.map(c=><div className="case-check" key={c.id}><span>{c.title}</span><button className="task-link" onClick={()=>review?.(c.id)}>{tr("查看影响","Review impact")} →</button></div>)}</section>}
         {!audit && loaded && (
           <>
             <h2>

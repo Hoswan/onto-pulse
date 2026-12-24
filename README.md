@@ -8,11 +8,11 @@
 
 onto-pulse connects databases, data lakes, REST APIs, MCP servers, source code, and business documents without copying raw data into a warehouse. Teams mine domain models, resolve conflicts with evidence, publish versioned ontologies behind Savepoint preview gates, and serve both human decision-makers and AI Agents through a unified Studio, CLI, and MCP interface.
 
-[Quick Start](#quick-start) · [Core Capabilities](#core-capabilities) · [Architecture](#architecture) · [CLI & MCP](#cli--mcp) · [Examples](#examples) · [Documentation](docs/README.md) · [Development](#development--deployment)
+[Quick Start](#quick-start) · [Core Capabilities](#core-capabilities) · [Architecture](#architecture) · [CLI & MCP](#cli--mcp) · [AdventureWorks](#manufacturing-walkthrough) · [Documentation](docs/README.md) · [Development](#development--deployment)
 
-| Business teams verify numbers in Decision Desk | Modelers trace lineage & Concept Wikis in Ontology Graph |
+| Business views and shared objects | Trace an incident to orders and owners |
 | --- | --- |
-| [![Decision Desk showing governed Net GMV and rule explanation](docs/images/oms-desk.png)](docs/images/oms-desk.png) | [![Ontology Graph showing objects, relations, live metrics, and Concept Wiki](docs/images/oms-graph.png)](docs/images/oms-graph.png) |
+| [![Company map](docs/images/company-map.png)](docs/images/company-map.png) | [![Investigation](docs/images/quality-trace.png)](docs/images/quality-trace.png) |
 
 ---
 
@@ -50,6 +50,8 @@ Get from a fresh clone to a governed, live ontology in 5 steps (requires Git, Do
    Open **onto-pulse Studio** at `http://localhost:5173` (API health: `http://localhost:8000/health`, OpenAPI: `http://localhost:8000/docs`).
    > Default local dev config binds to `127.0.0.1` with anonymous local admin access when `ONTOPULSE_ADMIN_TOKEN` is unset. Never expose dev defaults to untrusted networks; see [SECURITY.md](SECURITY.md) and [Deployment Guide](docs/deployment.md).
 
+   To explore immediately, skip to the [manufacturing walkthrough](#manufacturing-walkthrough). The next steps connect your own data and agents.
+
 2. **Install the CLI & run the unified guided setup**:
    ```bash
    # From this cloned repo (editable install — stays updated on `git pull`)
@@ -71,11 +73,10 @@ Get from a fresh clone to a governed, live ontology in 5 steps (requires Git, Do
    Open **Review Workbench** in Studio. Every proposal clearly displays its provenance badge (**`Agent Mining (L1+L2)`** vs **`Structural Pre-Scan Only (L1 · No Agent)`**). Resolve any P0 conflicts, click **Preview Impact**, and click **Confirm Publish**.
 
 5. **Query & verify**:
-   Ask questions in **Decision Desk**, inspect lineage & Wikis in **Ontology Graph**, or query from your terminal:
+   Ask questions in **Ask**, inspect lineage & Wikis in **Ontology Graph**, or query from your terminal:
    ```bash
-   ontopulse resolve "What is Net GMV?" --compact
-   ontopulse schema show Order --hops 1 --compact
-   ontopulse query object Order --status:eq PAID --limit 20 --compact
+   ontopulse schema discover --compact
+   ontopulse schema views --compact
    ontopulse eval run --failed-only --json
    ```
    Run `ontopulse --help` at any time for the complete command guide.
@@ -113,28 +114,14 @@ Then pick a prompt based on what you want to do:
 
 ---
 
-## Built-in Demo: Order Management (`oms-demo`)
+## Manufacturing walkthrough
 
-Want to explore Studio in 2 minutes before connecting your own data sources or Coding Agent? Use the built-in [Order Management demo](examples/oms_demo) (no external LLM key required):
+**A supplier flags a bicycle chain. Which dealers need investigation, and who owns each follow-up?** The dataset is derived from Microsoft's fictional AdventureWorks company. The quality incident and review workflow are simulated. [Source, rules and rebuild instructions](examples/adventure_works/README.md).
 
-1. Open Studio (`http://localhost:5173`) and click **Try Order Demo** to create `oms-demo` and scan the sample DuckDB lake, ORM codebase, and PRD docs.
-2. In **Ontology Mining**, click **Preview Impact** and resolve the three detected discrepancies:
-
-| Item | Demo Selection | Evidence |
-| --- | --- | --- |
-| Fulfillment status `9` | Accept suggested definition | Observed in data sample but missing in both code and PRD |
-| Fulfillment status `3` | Follow PRD (`Settled`) | [Code](examples/oms_demo/codebase/oms/models.py) marks `Archived`; [PRD](examples/oms_demo/docs/oms_prd_v2.md) defines `Settled` |
-| `Fulfillment` sub-order | Accept suggested definition | One `Order` splits into multiple `Fulfillment` rows; GMV aggregates on `Order` |
-
-3. Confirm **2 / 2 checks passed** and previewed Net GMV = **2,620**, then click **Confirm Publish**.
-4. Verify via Studio (**Decision Desk**) or container CLI:
-   ```bash
-   docker compose exec -T api uv run --no-sync ontopulse --workspace oms-demo \
-     --compact --fields resolution,data resolve "What is Net GMV?"
-   # {"resolution": "metric_hit", "data": [{"net_gmv_cny": 2620.0}]}
-   ```
-
----
+1. Choose **Explore AdventureWorks** in an empty workspace. Studio creates an isolated `adventure-works` workspace. No external data, model key or Agent Runtime is required.
+2. Review customer count, sales exposure and the simulated action. Preview the release, check 81 customers and USD 1,924,864.14 in potential exposure, then confirm.
+3. Open **Ontology graph**. Five overlapping views connect 24 types and 31 relationships across staffing, procurement, production, sales and quality. Trace the component to 82 orders and 15 sales representatives. Batch attribution still needs human verification.
+4. Verify the metrics in **Ask**. Inspect two questions and 12 relationship checks in **Evaluation**. Submit a simulated review for independent approval in the inbox. Execution records a simulated receipt and an audit trail without writing to a business system.
 
 ## Architecture
 
@@ -155,7 +142,7 @@ flowchart LR
   end
 
   subgraph Serve["Unified Consumption Plane"]
-    Studio["Studio Web UI\nDecision Desk · Graph · Playbooks · Inbox"]
+    Studio["Studio Web UI\nAsk · Graph · Playbooks · Inbox"]
     CLI["ontopulse CLI + Auto-Synced Skills"]
     MCPOut["Workspace HTTP & Stdio MCP"]
   end
@@ -194,16 +181,16 @@ Full reference: [CLI & MCP Reference](docs/cli-and-mcp.md) and [Agent Integratio
 
 ---
 
-## Examples
+## Verify AdventureWorks with the CLI
 
-| Example | Scenario | Key Capabilities Demonstrated |
-| --- | --- | --- |
-| [Order Management (`examples/oms_demo`)](examples/oms_demo) | Net GMV & order reconciliation | 3-way conflict detection (DB/Code/PRD), Savepoint preview, Decision Desk |
-| [Cold-Chain Recall (`examples/cold_chain`)](examples/cold_chain/README.md) | Cross-source compensation & payout | PG + Parquet + REST + MCP federated recipe, 2-level SoD approval, receipt reconciliation |
-| [Alert Root-Cause Analysis (`examples/alert_rca`)](examples/alert_rca) | Multi-hop SRE incident investigation | Semantic Views, bidirectional relation traversal, read-only log operators, structured errors, Playbooks, generic throttling action |
-| [SaaS Billing (`examples/sim_saas_billing`)](examples/sim_saas_billing) | Subscription & billing governance | Multi-source schema induction & metric governance |
+After publication, use the same server to check the results.
 
----
+```bash
+ontopulse --workspace adventure-works schema discover --view 05-quality --json
+ontopulse --workspace adventure-works resolve "待核查客户数是多少？" --compact
+ontopulse --workspace adventure-works query operator QualityCase.trace_dealers --case_code SIM-0524 --limit 200 --json
+ontopulse --workspace adventure-works eval run --json
+```
 
 ## Documentation
 

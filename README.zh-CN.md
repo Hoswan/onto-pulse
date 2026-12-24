@@ -8,11 +8,11 @@
 
 onto-pulse 直连分散在数据库、湖仓文件、REST API、MCP 服务、代码库和业务文档中的真实资产，无需将业务数据搬运入仓。团队通过自动化挖掘与三方冲突裁决建立可信的业务本体，经 Savepoint 沙箱试算与哈希锁定发布，并面向业务人员和 AI Agent 提供统一的 Web 工作台、CLI 与 MCP 接口。
 
-[快速开始](#快速开始) · [核心能力](#核心能力) · [系统架构](#系统架构) · [CLI 与 MCP](#cli-与-mcp) · [典型示例](#典型示例) · [文档中心](docs/zh-CN/README.md) · [开发与部署](#开发与部署)
+[快速开始](#快速开始) · [核心能力](#核心能力) · [系统架构](#系统架构) · [CLI 与 MCP](#cli-与-mcp) · [制造集团演练](#制造集团演练) · [文档中心](docs/zh-CN/README.md) · [开发与部署](#开发与部署)
 
-| 业务人员在决策台核对结果 | 建模人员在本体图谱追溯口径与概念 Wiki |
+| 公司全景与共用对象 | 从质量事件追溯到订单和负责人 |
 | --- | --- |
-| [![决策台显示有效 GMV 为 2,620 元，并解释排除逻辑删除订单的规则](docs/images/oms-desk.png)](docs/images/oms-desk.png) | [![本体图谱展示有效 GMV 与订单对象的依赖关系、实时值和概念 Wiki](docs/images/oms-graph.png)](docs/images/oms-graph.png) |
+| [![公司全景](docs/images/company-map.png)](docs/images/company-map.png) | [![质量追溯](docs/images/quality-trace.png)](docs/images/quality-trace.png) |
 
 ---
 
@@ -50,6 +50,8 @@ onto-pulse 直连分散在数据库、湖仓文件、REST API、MCP 服务、代
    打开 **onto-pulse 工作台**：`http://localhost:5173`（健康检查：`http://localhost:8000/health`，OpenAPI：`http://localhost:8000/docs`）。
    > 默认开发配置仅监听 `127.0.0.1`，未设置 `ONTOPULSE_ADMIN_TOKEN` 时允许本机匿名管理。切勿将默认开发配置暴露在公网，生产部署请参阅 [SECURITY.md](SECURITY.md) 与 [部署与运维指南](docs/zh-CN/deployment.md)。
 
+   只想先体验产品，可以直接进入[制造集团演练](#制造集团演练)。以下步骤用于接入自己的数据和 Agent。
+
 2. **一键安装 CLI 并完成统一引导配置**：
    ```bash
    # 在克隆仓库内安装（editable 模式，后续 git pull 自动保持最新）
@@ -71,11 +73,10 @@ onto-pulse 直连分散在数据库、湖仓文件、REST API、MCP 服务、代
    进入工作台 **变更评审**。每份候选提案顶部均明确标注来源徽标（**`Agent 完整挖掘 (L1+L2)`** 或 **`仅结构预扫 (L1 · 无 Agent)`**）。裁决 P0 冲突后点击 **试算影响**，通过后点击 **确认发布**。
 
 5. **消费与验证**：
-   在工作台 **决策台 / 本体图谱 / Playbooks** 交互使用，或直接在终端运行 CLI：
+   在工作台 **问答 / 本体图谱 / 知识库** 交互使用，或直接在终端运行 CLI：
    ```bash
-   ontopulse resolve "有效GMV是多少？" --compact
-   ontopulse schema show Order --hops 1 --compact
-   ontopulse query object Order --status:eq PAID --limit 20 --compact
+   ontopulse schema discover --compact
+   ontopulse schema views --compact
    ontopulse eval run --failed-only --json
    ```
    随时运行 `ontopulse --help` 查看完整命令指引。
@@ -113,28 +114,14 @@ onto-pulse 直连分散在数据库、湖仓文件、REST API、MCP 服务、代
 
 ---
 
-## 内置 Demo：订单管理示例（`oms-demo`）
+## 制造集团演练
 
-如果只想先用 2 分钟零配置体验工作台闭环（无需接入自有数据源或 Coding Agent），可以直接运行内置的[订单管理示例](examples/oms_demo)：
+**一批链条疑似有问题，哪些经销商需要核查，应该找谁？** 这个演练使用微软虚构企业 AdventureWorks 的公开样本。质量事件与审批流程为模拟设定。[查看数据来源、业务规则和重建步骤](examples/adventure_works/README.md)。
 
-1. 打开工作台（`http://localhost:5173`）点击 **用订单示例体验**，系统自动创建 `oms-demo` 工作空间并扫描 DuckDB 订单样本、ORM 代码与 PRD 文档。
-2. 进入 **本体挖掘**，点击 **试算影响**，按下方依据裁决三处自动识别的分歧：
-
-| 待确认项 | 示例选择 | 核对依据 |
-| --- | --- | --- |
-| 履约状态码 `9` | 认可建议口径 | 数据样本出现未定义枚举值，代码和文档均未说明 |
-| 履约状态码 `3` | 按文档 · 已结算 (`Settled`) | [代码](examples/oms_demo/codebase/oms/models.py)写作归档，示例采用[业务规范](examples/oms_demo/docs/oms_prd_v2.md)定义 |
-| 履约子单 `Fulfillment` | 认可建议口径 | 一笔主订单对应多条履约子单，GMV 统一按主订单统计 |
-
-3. 确认 **2 / 2 项检查通过**、有效 GMV 试算值为 **2,620 元**后，点击 **确认发布**。
-4. 在 **决策台** 或容器内置 CLI 复核同一结果：
-   ```bash
-   docker compose exec -T api uv run --no-sync ontopulse --workspace oms-demo \
-     --compact --fields resolution,data resolve "有效GMV是多少？"
-   # {"resolution": "metric_hit", "data": [{"net_gmv_cny": 2620.0}]}
-   ```
-
----
+1. 在空白工作台点击制造集团示例，系统会创建独立空间 `adventure-works`。无需自备数据、Agent 或模型密钥。
+2. 核对客户数、销售额和模拟动作，点击 **试算并核对发布结果**。核对 81 家客户和 1,924,864.14 美元的待核查销售额，确认后发布。
+3. 在 **本体图谱** 浏览组织、采购、生产、销售、质量五个业务视图。沿共用的员工、产品和订单查看 24 类对象及 31 条关系。点击 **沿零件追溯到客户** 查看 82 笔订单和 15 名销售代表。缺少批次绑定时只能圈定待核查范围。
+4. 在 **问答** 复算指标，在 **本体评测** 查看 2 个问答场景和 12 项关系检查。预演并提交批次复核后，由另一位审批人在 **我的待办** 确认。执行仅产生模拟回执，可在审计记录中追溯。
 
 ## 系统架构
 
@@ -155,7 +142,7 @@ flowchart LR
   end
 
   subgraph Serve["统一消费平面"]
-    Studio["Web 工作台\n决策台 · 本体图谱 · Playbooks · 待办"]
+    Studio["Web 工作台\n本体图谱 · 问答 · 我的待办"]
     CLI["ontopulse CLI + 自动同步 Skills"]
     MCPOut["Workspace HTTP & Stdio MCP"]
   end
@@ -194,16 +181,16 @@ flowchart LR
 
 ---
 
-## 典型示例
+## CLI 复核制造集团演练
 
-| 示例项目 | 适用场景 | 重点展示能力 |
-| --- | --- | --- |
-| [订单管理示例（`examples/oms_demo`）](examples/oms_demo) | 有效 GMV 与订单口径核对 | DB/代码/文档三方冲突裁决、Savepoint 试算门禁、决策台 |
-| [冷链召回赔付（`examples/cold_chain`）](examples/cold_chain/README.md) | 跨源赔付测算与财务对账 | PG + Parquet + REST + MCP 联邦计算、两级 SoD 审批、回执对账 |
-| [告警根因排查（`examples/alert_rca`）](examples/alert_rca) | SRE 多跳生产故障定位 | 语义 View、双向桥表关系遍历、POST 日志算子、结构化报错、Playbook 与通用限流动作 |
-| [SaaS 计费治理（`examples/sim_saas_billing`）](examples/sim_saas_billing) | 订阅计费口径管理 | 多源模型诱导与指标治理 |
+发布后在同一服务复核质量追溯结果。
 
----
+```bash
+ontopulse --workspace adventure-works schema discover --view 05-quality --json
+ontopulse --workspace adventure-works resolve "待核查客户数是多少？" --compact
+ontopulse --workspace adventure-works query operator QualityCase.trace_dealers --case_code SIM-0524 --limit 200 --json
+ontopulse --workspace adventure-works eval run --json
+```
 
 ## 文档中心
 

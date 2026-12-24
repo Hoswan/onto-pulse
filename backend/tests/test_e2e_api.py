@@ -10,7 +10,7 @@ from ontopulse.core.database import dispose_engine
 from ontopulse.main import app
 from ontopulse.worker.runner import process_one_job
 
-EXAMPLES_ROOT = Path(__file__).resolve().parents[2] / "examples" / "oms_demo"
+EXAMPLES_ROOT = Path(__file__).resolve().parent / "fixtures" / "oms"
 
 
 @pytest.mark.asyncio

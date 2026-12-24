@@ -44,7 +44,7 @@ test("Dead Operations.tsx removed and GovernanceCenter decomposed into focused m
   assert.ok(fs.existsSync(path.join(srcDir, "components/Disclosure.tsx")), "Disclosure component must exist");
 });
 
-test("App mounts ErrorBoundary, ToastHost, WorkflowGuideDrawer, and flat drawer-first IA", () => {
+test("App mounts ErrorBoundary, ToastHost, WorkflowGuideDrawer, and standalone mining view", () => {
   const mainCode = fs.readFileSync(path.join(srcDir, "main.tsx"), "utf8");
   assert.ok(mainCode.includes("<ErrorBoundary>"), "main.tsx must wrap App in ErrorBoundary");
 
@@ -52,7 +52,7 @@ test("App mounts ErrorBoundary, ToastHost, WorkflowGuideDrawer, and flat drawer-
   assert.ok(appCode.includes("<ToastHost"), "App must mount ToastHost");
   assert.ok(appCode.includes("<WorkflowGuideDrawer"), "App must mount WorkflowGuideDrawer");
   assert.ok(appCode.includes("<PlatformSettingsView"), "App must mount unified PlatformSettingsView");
-  assert.ok(appCode.includes("<MiningDrawer"), "App must mount MiningDrawer");
+  assert.ok(appCode.includes("<MiningPage"), "App must mount MiningPage");
   assert.ok(appCode.includes("<SlideOverDrawer"), "App must mount SlideOverDrawer overlays");
   assert.ok(!appCode.includes('className="ws-subbar"'), "Global Level-2 ws-subbar must be eliminated");
   assert.ok(appCode.includes("SourceEditModal"), "App must support editing data sources");
@@ -66,4 +66,32 @@ test("App mounts ErrorBoundary, ToastHost, WorkflowGuideDrawer, and flat drawer-
   const inspCode = fs.readFileSync(path.join(srcDir, "components/OntologyInspector.tsx"), "utf8");
   assert.ok(inspCode.includes("return null;"), "OntologyInspector must stay closed when nothing is selected");
   assert.ok(inspCode.includes("onClose"), "OntologyInspector must support explicit close");
+});
+
+test("Business views share identities, preserve unassigned types and keep metric scope", async () => {
+  const ts = await import("typescript");
+  const source = fs.readFileSync(path.join(srcDir, "utils/businessViews.ts"), "utf8");
+  const compiled = ts.transpileModule(source, {
+    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
+  });
+  const { businessClusters, inCluster } = await import("data:text/javascript," + encodeURIComponent(compiled.outputText));
+  const objects = [
+    { name: "Employee", id: "person" },
+    { name: "Order", id: "order" },
+    { name: "Stock", id: "stock", domain_tag: "Warehouse" },
+  ];
+  const [people, sales, extra] = businessClusters(objects, [
+    { slug: "people", class_names: ["Employee"], metric_names: [] },
+    { slug: "sales", class_names: ["Order", "Employee"], metric_names: ["revenue"] },
+    { slug: "removed", class_names: ["Missing"] },
+  ]);
+  assert.ok(people.ids.has("person") && sales.ids.has("person"));
+  assert.equal(extra.key, "domain:Warehouse");
+  assert.deepEqual([...extra.ids], ["stock"]);
+  const metric = { name: "revenue", dependent_class_ids: ["person", "stock"] };
+  assert.equal(inCluster(metric, people), false);
+  assert.equal(inCluster(metric, sales), true);
+  assert.equal(inCluster(metric, extra), true);
+  assert.equal(businessClusters(objects, [{ slug: "all", class_names: [] }])[0].ids.size, 3);
+  assert.deepEqual(businessClusters([], []), []);
 });

@@ -19,6 +19,7 @@ import type { ActiveView } from "../utils/routing";
 
 interface Props {
   open: boolean;
+  sample?: ()=>void;
   activeView: ActiveView;
   namespaceSlug: string;
   onClose: () => void;
@@ -38,7 +39,7 @@ function viewToChapter(v: ActiveView): GuideChapterId {
   return "quickstart";
 }
 
-export function WorkflowGuideDrawer({ open, activeView, namespaceSlug, onClose, onNavigate }: Props) {
+export function WorkflowGuideDrawer({ open, sample, activeView, namespaceSlug, onClose, onNavigate }: Props) {
   const { tr } = useI18n();
   const [chapter, setChapter] = useState<GuideChapterId>(() => viewToChapter(activeView));
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -116,6 +117,7 @@ export function WorkflowGuideDrawer({ open, activeView, namespaceSlug, onClose, 
 
         <div className="guide-layout">
           <nav className="guide-nav" aria-label={tr("指南目录", "Guide chapters")}>
+            {sample&&<button type="button" className="guide-nav-item" onClick={sample}><Network size={16}/>{tr("体验制造集团示例","Explore AdventureWorks")}</button>}
             {chapters.map(({ id, label, icon: Icon }) => (
               <button
                 key={id}
@@ -187,7 +189,7 @@ export function WorkflowGuideDrawer({ open, activeView, namespaceSlug, onClose, 
                 <h3>{tr("数据源接入、凭据更新与能力探测", "Data Sources, Credential Rotation & Probing")}</h3>
                 <p>
                   {tr(
-                    "进入「构建与评审 → 1. 数据源」，支持 PostgreSQL、MySQL、DuckDB、ClickHouse、Snowflake、StarRocks、Hive、代码仓、文档目录/上传、免 OpenAPI 的 REST API 与外部 MCP 服务。",
+                    "进入「构建与治理 → 数据源」，支持 PostgreSQL、MySQL、DuckDB、ClickHouse、Snowflake、StarRocks、Hive、代码仓、文档目录/上传、免 OpenAPI 的 REST API 与外部 MCP 服务。",
                     "Under Build & Review → 1. Data Sources, connect RDBMS, warehouses, code repos, docs, declarative REST APIs (no OpenAPI needed), and external MCP servers.",
                   )}
                 </p>
@@ -247,7 +249,7 @@ export function WorkflowGuideDrawer({ open, activeView, namespaceSlug, onClose, 
 
                 <div className="guide-actions-row">
                   <button type="button" className="btn btn-primary btn-sm" onClick={() => jump("mine")}>
-                    {tr("前往挖掘与发布", "Open Mine & Publish")} <ArrowRight size={13} />
+                    {tr("前往本体挖掘", "Open Mining")} <ArrowRight size={13} />
                   </button>
                   <button type="button" className="btn btn-sm" onClick={() => jump("settings")}>
                     {tr("查看已挂载的运行端", "Check Attached Runtimes")}
@@ -261,7 +263,7 @@ export function WorkflowGuideDrawer({ open, activeView, namespaceSlug, onClose, 
                 <h3>{tr("三栏变更评审、就地修订与门禁发布", "3-Pane Review, Inline Edits & Safe Publish")}</h3>
                 <p>
                   {tr(
-                    "任何挖掘提案（含对象、关系、指标、算子、场景手册与概念 Wiki）都不会直接污染线上，必须经过「构建与评审 → 3. 变更评审」确认后原子发布。",
+                    "任何挖掘提案（含对象、关系、指标、算子、场景手册与概念 Wiki）都不会直接污染线上，必须经过「构建与治理 → 变更评审」确认后原子发布。",
                     "Every mining proposal (objects, relations, metrics, operators, playbooks, wikis) enters Review Workbench before touching production.",
                   )}
                 </p>
@@ -276,7 +278,7 @@ export function WorkflowGuideDrawer({ open, activeView, namespaceSlug, onClose, 
                   </li>
                   <li>
                     <strong>{tr("Savepoint 试算 + 评测门禁 + 随时回滚：", "Savepoint Preview, Eval Gate & Rollback: ")}</strong>
-                    {tr("发布前自动在事务快照中试算回归评测；若线上发布后需回退，可在「本体资产 → 版本与视图」一键回滚至任意历史版本。", "Pre-publish Savepoint preview runs regression checks atomically; roll back to any prior snapshot anytime under Ontology Assets → Versions & Views.")}
+                    {tr("发布前自动在事务快照中试算回归评测；若线上发布后需回退，可在「本体图谱 → 版本与视图」一键回滚至任意历史版本。", "Pre-publish Savepoint preview runs regression checks atomically; roll back to any prior snapshot anytime under Ontology Assets → Versions & Views.")}
                   </li>
                 </ul>
                 <div className="guide-actions-row">
@@ -301,8 +303,8 @@ export function WorkflowGuideDrawer({ open, activeView, namespaceSlug, onClose, 
                 </p>
                 <ul className="guide-list">
                   <li>
-                    <strong>{tr("全幅图谱与抽屉详情：", "Full-Bleed Graph & Drawer Inspector: ")}</strong>
-                    {tr("支持全图/1 跳/2 跳焦点图谱、对象目录与域矩阵，点击任意节点或连线右侧滑出详情抽屉，版本回滚与语义视图收在右上角「版本与视图」抽屉。", "Switch between Graph, Catalog, and Domain Matrix; click any node or edge to slide out details, and manage versions/views from the top-right drawer.")}
+                    <strong>{tr("公司全景 · ", "Full-Bleed Graph & Drawer Inspector: ")}</strong>
+                    {tr("从业务视图进入，虚线表示多个视图共用同一类对象。选择对象可沿关系追溯。管理员可以切换到技术映射或对象目录。", "Start from a business view. Dotted links show objects shared by views. Select an object to follow its relationships. Admins can switch to technical mappings or the catalog.")}
                   </li>
                   <li>
                     <strong>{tr("知识库（操作手册 + 概念词典）：", "Knowledge Library (Playbooks + Wikis): ")}</strong>
@@ -326,11 +328,11 @@ export function WorkflowGuideDrawer({ open, activeView, namespaceSlug, onClose, 
                 <ul className="guide-list">
                   <li>
                     <strong>{tr("评测集与回归门禁：", "Eval Datasets & Gates: ")}</strong>
-                    {tr("在「质量与动作 → 评测集」支持一键自动生成基线用例、CSV/JSONL 批量导入、单用例实时试跑，并在「评测结果」查看断言明细与 SQL。", "Auto-generate baseline cases, batch-import CSV/JSONL, dry-run single cases, and enforce release gates.")}
+                    {tr("在「本体评测 → 用例库」支持一键自动生成基线用例、CSV/JSONL 批量导入、单用例实时试跑，并在「评测结果」查看断言明细与 SQL。", "Auto-generate baseline cases, batch-import CSV/JSONL, dry-run single cases, and enforce release gates.")}
                   </li>
                   <li>
                     <strong>{tr("零表单业务动作：", "Zero-Form Governed Actions: ")}</strong>
-                    {tr("在「质量与动作 → 业务动作」自动扫描 REST/MCP 可写接口，一键套用安全预设提审；执行走「预演 → 一/二级审批 → 回执对账」，在「我的待办」通过右侧抽屉一屏审批。", "Auto-discover REST/MCP write endpoints, apply safety presets, and review approvals + receipt reconciliation via the Action Inbox slide-over drawer.")}
+                    {tr("在「我的待办 → 动作配置」自动扫描 REST/MCP 可写接口，一键套用安全预设提审；执行走「预演 → 一/二级审批 → 回执对账」，在「我的待办」通过右侧抽屉一屏审批。", "Auto-discover REST/MCP write endpoints, apply safety presets, and review approvals + receipt reconciliation via the Action Inbox slide-over drawer.")}
                   </li>
                   <li>
                     <strong>{tr("访问凭证与告警通道：", "Credentials, OIDC & Signed Alerts: ")}</strong>

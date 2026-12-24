@@ -1,4 +1,5 @@
 import asyncio
+import json
 
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
@@ -47,6 +48,7 @@ async def test(client_http):
                     )
                 else:
                     x = await client.call_tool("onto_query_object", {"class_name": "Recall"})
+                    assert json.loads(x.content[0].text)["rows"] == [{"lot": "A"}, {"lot": "B"}]
                 data["error"] = x.is_error
                 data["answer"] = x.content[0].text[:240]
         except Exception as exc:
@@ -58,10 +60,14 @@ async def test(client_http):
             data["error"] = str(exc)[:220]
         assert data["error"] is False and {
             "onto_resolve",
-            "onto_catalog",
+            "onto_schema_discover",
             "onto_query_object",
             "onto_schema_show",
         } <= set(data["tools"]), data
+        if label == "stdio":
+            assert "onto_catalog" in data["tools"]
+        else:
+            assert "onto_exec_action" not in data["tools"]
         print(label, data)
         save("transports", results)
 

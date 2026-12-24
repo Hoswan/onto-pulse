@@ -21,6 +21,7 @@ interface Props {
   ontologies: OntologyInfo[];
   views: OntologyViewInfo[];
   publishedClasses: Array<{ name: string; display_name: string; domain_tag: string }>;
+  openView?: (slug:string)=>void;
   onReload: () => Promise<void>;
   onRefreshWorkspace: () => Promise<void>;
   onBanner: (msg: string) => void;
@@ -32,7 +33,7 @@ export function OntologiesSection({
   ontologies,
   views,
   publishedClasses,
-  onReload,
+  onReload, openView,
   onRefreshWorkspace,
   onBanner,
 }: Props) {
@@ -368,7 +369,7 @@ export function OntologiesSection({
                 <tr key={v.id}>
                   <td className="mono">{v.slug}</td>
                   <td style={{ fontWeight: 500 }}>
-                    {v.name}
+                    {openView?<button className="task-link" onClick={()=>openView(v.slug)}>{v.name} ↗</button>:v.name}
                     {v.description && (
                       <div style={{ fontSize: 12, fontWeight: 400, color: "var(--ink-muted)" }}>{v.description}</div>
                     )}

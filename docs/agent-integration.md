@@ -28,7 +28,7 @@ Configure a profile (omit `--key-stdin` only in anonymous local dev environments
 ```bash
 ontopulse --profile demo setup \
   --url http://localhost:8000 \
-  --workspace oms-demo \
+  --workspace adventure-works \
   --lang en \
   --key-stdin
 ```
@@ -68,7 +68,7 @@ Pass the workspace grant key in `Authorization: Bearer <grant_key>` (and optiona
 {
   "mcpServers": {
     "onto-pulse": {
-      "url": "http://localhost:8000/api/v1/namespaces/oms-demo/mcp",
+      "url": "http://localhost:8000/api/v1/namespaces/adventure-works/mcp",
       "headers": {
         "Authorization": "Bearer YOUR_CONSUMER_GRANT_KEY",
         "Accept-Language": "en"
@@ -89,7 +89,7 @@ For local desktop MCP clients running directly against the control plane:
       "command": "uv",
       "args": ["run", "--directory", "/path/to/onto-pulse/backend", "ontopulse-mcp"],
       "env": {
-        "ONTOPULSE_WORKSPACE": "oms-demo",
+        "ONTOPULSE_WORKSPACE": "adventure-works",
         "ONTOPULSE_GRANT_KEY": "YOUR_CONSUMER_GRANT_KEY",
         "ONTOPULSE_LANG": "en"
       }
@@ -113,21 +113,21 @@ Instead of locking you into an opaque built-in Agent, onto-pulse lets you attach
 # Using OpenAI Codex CLI
 ontopulse daemon start \
   --url http://localhost:8000 \
-  --workspace oms-demo \
+  --workspace adventure-works \
   --runtime codex \
   --key-stdin
 
 # Using Claude Code CLI
 ontopulse daemon start \
   --url http://localhost:8000 \
-  --workspace oms-demo \
+  --workspace adventure-works \
   --runtime claude \
   --key-stdin
 
 # Using a custom wrapper command
 ontopulse daemon start \
   --url http://localhost:8000 \
-  --workspace oms-demo \
+  --workspace adventure-works \
   --runtime custom \
   --command "python my_agent_runner.py" \
   --key-stdin
@@ -144,15 +144,15 @@ ontopulse daemon start \
 
 ```bash
 # Governed metric fast-path
-ontopulse --profile demo resolve "What is Net GMV?" --compact
+ontopulse --profile demo resolve "待核查客户数是多少？" --compact
 
 # Progressive schema & wiki inspection
 ontopulse --profile demo schema views --compact
 ontopulse --profile demo schema discover --compact
-ontopulse --profile demo schema show Order --compact
-ontopulse --profile demo schema wiki Order --kind object
+ontopulse --profile demo schema show QualityCase --compact
+ontopulse --profile demo schema wiki QualityCase --kind object
 
 # Instance query & pagination
-ontopulse --profile demo query object Order \
-  --fields id,total_amount_cents,is_deleted --limit 20 --compact
+ontopulse --profile demo query object QualityCase \
+  --fields id,case_code,purchase_line_id --limit 20 --compact
 ```

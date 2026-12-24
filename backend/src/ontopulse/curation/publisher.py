@@ -1008,6 +1008,23 @@ async def publish_changeset(
 
         sem_report = await run_semantic_review(session, nsid, ontology_id=onto.id)
         report["semantic_review"] = sem_report
+        changed_relations = set(
+            (
+                await session.scalars(
+                    select(ChangesetItem.payload_json["name"].astext).where(
+                        ChangesetItem.changeset_id == changeset_id,
+                        ChangesetItem.entity_kind == "relation",
+                        ChangesetItem.decision_status.in_(["approved", "amended"]),
+                    )
+                )
+            ).all()
+        )
+        if not strict_quality_gate:
+            failures.extend(
+                f["message"]
+                for f in sem_report.get("findings", [])
+                if f["rule"] == "relation_endpoint" and f["target"] in changed_relations
+            )
         if strict_quality_gate and not safe_only:
             for f in sem_report.get("findings") or []:
                 if f.get("severity") == "error":

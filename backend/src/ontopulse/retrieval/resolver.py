@@ -107,7 +107,10 @@ async def discover_catalog(
     """
     from ontopulse.models.enums import OntologyKind
     from ontopulse.models.orm import Ontology, OntologyView
+    from ontopulse.retrieval.business_scope import visible_classes
 
+    visible = await visible_classes(session, namespace_id)
+    allowed_names = set(visible.values()) if visible is not None else None
     all_views = list(
         (
             await session.scalars(
@@ -117,6 +120,12 @@ async def discover_catalog(
             )
         ).all()
     )
+    if allowed_names is not None:
+        all_views = [
+            v
+            for v in all_views
+            if allowed_names and (not v.class_names or allowed_names.intersection(v.class_names))
+        ]
     active_view: OntologyView | None = None
     if view_slug:
         active_view = next((v for v in all_views if v.slug == view_slug), None)
@@ -136,6 +145,8 @@ async def discover_catalog(
     )
     if domain_tag:
         stmt = stmt.where(OntologyClass.domain_tag == domain_tag)
+    if visible is not None:
+        stmt = stmt.where(OntologyClass.id.in_(list(visible)))
     if active_view and active_view.class_names:
         stmt = stmt.where(OntologyClass.name.in_(active_view.class_names))
     classes = list(
@@ -191,6 +202,8 @@ async def discover_catalog(
     operators_out: list[dict[str, Any]] = []
     visible_cls_ids = {c.id for c in classes if not (c.retire_at and c.retire_at <= now)}
     for op in active_ops:
+        if visible is not None and op.bound_class_id not in visible_cls_ids:
+            continue
         if op.bound_class_id is not None:
             op_count_by_cls[op.bound_class_id] = op_count_by_cls.get(op.bound_class_id, 0) + 1
             if active_view is not None and op.bound_class_id not in visible_cls_ids:
@@ -260,6 +273,8 @@ async def discover_catalog(
         a_stmt = a_stmt.where(OntologyAction.name.in_([]))
     actions = list((await session.scalars(a_stmt.order_by(OntologyAction.name.asc()))).all())
 
+    if visible is not None:
+        metrics, actions = [], []
     induced_ontologies = list(
         (
             await session.scalars(
@@ -310,8 +325,8 @@ async def discover_catalog(
             {
                 "slug": v.slug,
                 "name": v.name,
-                "description": v.description,
-                "class_count": len(v.class_names or []),
+                "description": v.description if allowed_names is None else "",
+                "class_count": len(v.class_names or []) if allowed_names is None else len(allowed_names.intersection(v.class_names or allowed_names)),
             }
             for v in all_views
         ],
@@ -1821,6 +1836,7 @@ async def execute_ontology_action(
     request_id: str | None = None,
     decision_token: str | None = None,
     note: str = "",
+    simulation_only: bool = False,
 ) -> dict[str, Any]:
     """Revalidate and commit the reservation before making a single external call."""
     from ontopulse.curation.action_policy import policy_for
@@ -1828,6 +1844,8 @@ async def execute_ontology_action(
 
     try:
         action = await current_action(session, namespace_id, action_name)
+        if simulation_only and action.binding_kind != "simulation":
+            raise ValueError("此入口只允许模拟动作，请核对动作绑定")
         if sum(map(bool, (dry_run, submit_request, request_id))) != 1 or (
             resume and not submit_request
         ):
@@ -1922,13 +1940,20 @@ async def execute_ontology_action(
         "action_name": action.name,
         "state": row.state,
         "receipt": receipt if confirmed else "",
-        "summary": "目标系统已确认" if confirmed else row.history[-1]["note"],
+        "summary": (
+            "演练完成，未对外发送" if action.binding_kind == "simulation" else "目标系统已确认"
+        )
+        if confirmed
+        else row.history[-1]["note"],
     }
 
 
 async def _dispatch(
     action: OntologyAction, src: DataSource, params: dict[str, Any], request_id: str
 ) -> dict[str, Any]:
+    if action.binding_kind == "simulation":
+        # Exercise the normal approval, reservation and receipt lifecycle without any I/O.
+        return {"ok": True, "result": {"simulated": True, "receipt": f"SIM-{request_id}"}}
     t0 = time.monotonic()
     connector = build_connector(
         src.kind, decrypt_config(src.encrypted_config), src.scope_filter_json

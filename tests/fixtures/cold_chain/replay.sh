@@ -2,7 +2,7 @@
 # Needs local PostgreSQL 17 binaries + vector and pg_trgm.
 set -euo pipefail
 cd "$(dirname "$0")"
-ROOT="$(cd ../.. && pwd)"
+ROOT="$(cd ../../.. && pwd)"
 export PATH="$ROOT/backend/.venv/bin:$PATH"
 export R="$(mktemp -d /tmp/op-case.XXXXXXXX)"
 export PYTHONDONTWRITEBYTECODE=1

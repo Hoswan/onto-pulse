@@ -82,33 +82,11 @@ async def api_schema_views(
     session: AsyncSession = Depends(get_db_session),
 ) -> dict[str, Any]:
     """L0 progressive discovery: list curated semantic Views for scalable workspace navigation."""
-    from ontopulse.models.orm import OntologyView
+    from ontopulse.retrieval.business_scope import view_catalog
 
     ns = await get_namespace_or_404(session, slug)
-    rows = list(
-        (
-            await session.scalars(
-                select(OntologyView)
-                .where(OntologyView.namespace_id == ns.id)
-                .order_by(OntologyView.slug.asc())
-            )
-        ).all()
-    )
-    return {
-        "views": [
-            {
-                "id": str(v.id),
-                "slug": v.slug,
-                "name": v.name,
-                "description": v.description,
-                "class_names": v.class_names or [],
-                "relation_names": v.relation_names or [],
-                "metric_names": v.metric_names or [],
-                "action_names": v.action_names or [],
-            }
-            for v in rows
-        ]
-    }
+    views = await view_catalog(session, ns.id)
+    return {"views": views}
 
 
 @router.get("/api/v1/namespaces/{slug}/schema/discover")
@@ -335,6 +313,7 @@ async def api_query_metric(
 
 
 class ActionExecRequest(BaseModel):
+    simulation_only: StrictBool = False
     decision_token: str | None = None
     note: str = Field(default="", max_length=500)
     request_id: str | None = None
@@ -364,6 +343,7 @@ async def api_exec_action(
         params=body.params,
         dry_run=body.dry_run,
         submit_request=body.submit,
+        simulation_only=body.simulation_only,
         resume=body.resume,
         request_id=body.request_id,
         decision_token=body.decision_token,

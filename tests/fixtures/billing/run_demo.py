@@ -12,7 +12,7 @@ import httpx
 BASE = os.environ.get("ONTOPULSE_BASE_URL", "http://127.0.0.1:8000").rstrip("/")
 DEMO_DIR = Path(__file__).resolve().parent
 DOC_FILE = DEMO_DIR / "docs" / "billing_prd.md"
-CODE_PATH = os.environ.get("SIM_CODEBASE_PATH", "/workspace/examples/sim_saas_billing/codebase")
+CODE_PATH = os.environ.get("SIM_CODEBASE_PATH", "/tmp/onto-billing-test/codebase")
 PG_URL = os.environ.get(
     "SIM_PG_URL",
     "postgresql+psycopg://ontopulse:ontopulse@postgres:5432/sim_saas_billing",

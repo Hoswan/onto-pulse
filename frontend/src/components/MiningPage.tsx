@@ -2,31 +2,30 @@ import { useEffect, useState } from "react";
 import { ArrowRight, CheckCircle2, Loader2 } from "lucide-react";
 import { api } from "../api";
 import { useI18n } from "../i18n";
-import type { AgentRuntimeInfo, AgentTaskInfo, DataSource, OntologyInfo } from "../types";
+import type { AgentRuntimeInfo, AgentTaskInfo, ChangesetSummary, DataSource, OntologyInfo } from "../types";
 import { MiningPanel } from "./MiningPanel";
-import { SlideOverDrawer } from "./SlideOverDrawer";
 
 interface Props {
-  open: boolean;
+  proposals: ChangesetSummary[];
   namespaceSlug: string;
   sources: DataSource[];
   ontologies: OntologyInfo[];
   pendingCount: number;
-  onClose: () => void;
+
   onRefresh: () => Promise<void>;
   onOpenSources: () => void;
-  onOpenSettings: () => void;
-  onOpenReview: (changesetId?: string | null) => void;
+  onOpenSettings?: () => void;
+  onOpenReview?: (changesetId?: string | null) => void;
   onNotify: (msg: string, tone?: "info" | "success" | "error") => void;
 }
 
-export function MiningDrawer({
-  open,
+export function MiningPage({
   namespaceSlug,
+  proposals,
   sources,
   ontologies,
   pendingCount,
-  onClose,
+
   onRefresh,
   onOpenSources,
   onOpenSettings,
@@ -36,13 +35,20 @@ export function MiningDrawer({
   const { tr } = useI18n();
   const [agents, setAgents] = useState<AgentRuntimeInfo[]>([]);
   const [activeTask, setActiveTask] = useState<AgentTaskInfo | null>(null);
+  const [history, setHistory] = useState<AgentTaskInfo[]>([]);
   const [busy, setBusy] = useState(false);
 
+  const submitted = new Set(history.map((t) => t.result_changeset_id));
+  const scans = proposals.filter(
+    (c) =>
+      !submitted.has(c.id) &&
+      (c.origin === "mining" || c.origin === "external_agent" || c.summary_json.sample === "adventure-works"),
+  );
   const domainObj = ontologies.find((o) => o.kind !== "builtin" && o.slug !== "manual");
   const domainSlug = domainObj?.slug || "enterprise-domain";
 
   useEffect(() => {
-    if (!open || !namespaceSlug) return;
+    if (!namespaceSlug) return;
     let alive = true;
     const load = () =>
       Promise.all([
@@ -54,7 +60,8 @@ export function MiningDrawer({
         const running = tasks.find(
           (t) => t.task_type === "mine_ontology" && ["queued", "claimed", "running"].includes(t.status),
         );
-        if (running) setActiveTask(running);
+        setHistory(tasks.filter((t) => t.task_type === "mine_ontology"));
+        setActiveTask(running || null);
       });
     void load();
     const timer = window.setInterval(() => void load(), 6000);
@@ -62,7 +69,7 @@ export function MiningDrawer({
       alive = false;
       window.clearInterval(timer);
     };
-  }, [open, namespaceSlug]);
+  }, [namespaceSlug]);
 
   const handleStart = async (sourceIds: string[], runtimeId: string, goal: string) => {
     setBusy(true);
@@ -86,7 +93,7 @@ export function MiningDrawer({
         });
         setActiveTask(created);
         onNotify(
-          tr("已派发给本机 Agent 执行 L1+L2 挖掘，完成后自动进入变更评审", "Dispatched L1+L2 mining task to local Agent."),
+          tr("已交给本机助手，任务完成后可查看待评审提案", "Dispatched L1+L2 mining task to local Agent."),
           "success",
         );
       } else {
@@ -94,11 +101,11 @@ export function MiningDrawer({
         await onRefresh();
         const csId = res?.id || null;
         onNotify(
-          tr("L1 结构预扫完成，已生成待评审提案", "L1 structural pre-scan complete. Opening Review Workbench."),
+          tr("结构扫描完成，已生成待评审提案", "L1 structural pre-scan complete. Opening Review Workbench."),
           "success",
         );
-        onClose();
-        onOpenReview(csId);
+
+        onOpenReview?.(csId);
       }
     } catch (e) {
       onNotify(tr(`发起挖掘失败：${String(e)}`, `Mining failed: ${String(e)}`), "error");
@@ -108,16 +115,35 @@ export function MiningDrawer({
   };
 
   return (
-    <SlideOverDrawer
-      open={open}
-      title={tr("发起本体挖掘", "Start Ontology Mining")}
-      subtitle={tr(
-        "推荐通过本机 Coding Agent (L1+L2 Skill) 深度挖掘业务规则与指标，也可快速运行 L1 结构预扫",
-        "Run full L1+L2 mining via your local Coding Agent or execute a fast deterministic L1 structural baseline",
-      )}
-      size="lg"
-      onClose={onClose}
-    >
+    <main className="task-page">
+      <div className="case-top">
+        <div>
+          <h1>{tr("本体挖掘", "Ontology mining")}</h1>
+          <p>
+            {tr(
+              "选择业务范围，从数据、代码和文档中发现对象、关系与口径。变更经评审核对后才会发布。",
+              "Discover objects, relationships and definitions from data, code and documents. Review before publication.",
+            )}
+          </p>
+        </div>
+        {onOpenReview ? (
+          <button className="btn" onClick={() => onOpenReview()}>
+            {tr(`变更评审 · ${pendingCount}`, `Review · ${pendingCount}`)}
+          </button>
+        ) : (
+          <span>{tr("提案将交由审批人核对", "Proposals go to a reviewer")}</span>
+        )}
+      </div>
+      <div className="case-actions">
+        <button className="task-link" onClick={onOpenSources}>
+          {tr(`${sources.length} 个来源`, `${sources.length} sources`)}
+        </button>
+        {onOpenSettings && (
+          <button className="task-link" onClick={onOpenSettings}>
+            {tr("配置 Agent 运行端", "Configure runtime")} →
+          </button>
+        )}
+      </div>
       {activeTask && (
         <div
           className="panel"
@@ -146,12 +172,11 @@ export function MiningDrawer({
               </div>
             </div>
           </div>
-          {activeTask.result_changeset_id && (
+          {onOpenReview && activeTask.result_changeset_id && (
             <button
               type="button"
               className="btn btn-primary btn-sm"
               onClick={() => {
-                onClose();
                 onOpenReview(activeTask.result_changeset_id);
               }}
             >
@@ -168,16 +193,60 @@ export function MiningDrawer({
         agents={agents}
         blocked={busy}
         pending={pendingCount > 0}
-        openSources={() => {
-          onClose();
-          onOpenSources();
-        }}
-        settings={() => {
-          onClose();
-          onOpenSettings();
-        }}
+        openSources={onOpenSources}
+        settings={onOpenSettings}
         start={handleStart}
       />
-    </SlideOverDrawer>
+      <h2>{tr("挖掘记录", "Mining history")}</h2>
+      {scans.map((c) => (
+        <div className="case-check" key={c.id}>
+          <div>
+            <strong>{c.title}</strong>
+            <p>
+              {c.summary_json.sample === "adventure-works"
+                ? tr("结构扫描与预置业务规则", "Schema scan and curated definitions")
+                : c.origin === "mining"
+                  ? tr("结构扫描", "Structure scan")
+                  : tr("外部助手", "External agent")}{" "}
+              · {new Date(c.created_at).toLocaleDateString()} ·{" "}
+              {c.status === "published"
+                ? tr(`已发布 v${c.published_version}`, `Published v${c.published_version}`)
+                : c.status === "in_review"
+                  ? tr("待评审", "In review")
+                  : c.status}
+            </p>
+          </div>
+          {onOpenReview && (
+            <button className="btn" onClick={() => onOpenReview(c.id)}>
+              {tr("查看提案", "View proposal")}
+            </button>
+          )}
+        </div>
+      ))}
+      {!history.length && !scans.length && (
+        <p>{tr("开始挖掘后，可在这里跟踪任务并查看提案。", "Track your runs and inspect proposals here.")}</p>
+      )}
+      {history.map((t) => (
+        <div className="case-check" key={t.id}>
+          <div>
+            <strong>{t.title}</strong>
+            <p>
+              {t.runtime_name} · {t.status}　{t.error_message || t.result_summary}
+            </p>
+            {t.log_tail && (
+              <details>
+                <summary>{tr("运行日志", "Logs")}</summary>
+                <pre className="code-block">{t.log_tail}</pre>
+              </details>
+            )}
+          </div>
+          {onOpenReview && t.result_changeset_id && (
+            <button className="btn" onClick={() => onOpenReview(t.result_changeset_id)}>
+              {tr("查看提案", "Review")}
+            </button>
+          )}
+        </div>
+      ))}
+    </main>
   );
 }

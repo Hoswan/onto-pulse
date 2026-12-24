@@ -28,7 +28,7 @@ ontopulse --help
 ```bash
 ontopulse --profile demo setup \
   --url http://localhost:8000 \
-  --workspace oms-demo \
+  --workspace adventure-works \
   --lang zh \
   --key-stdin
 ```
@@ -68,7 +68,7 @@ http://localhost:8000/api/v1/namespaces/<workspace>/mcp
 {
   "mcpServers": {
     "onto-pulse": {
-      "url": "http://localhost:8000/api/v1/namespaces/oms-demo/mcp",
+      "url": "http://localhost:8000/api/v1/namespaces/adventure-works/mcp",
       "headers": {
         "Authorization": "Bearer YOUR_CONSUMER_GRANT_KEY",
         "Accept-Language": "zh"
@@ -89,7 +89,7 @@ http://localhost:8000/api/v1/namespaces/<workspace>/mcp
       "command": "uv",
       "args": ["run", "--directory", "/path/to/onto-pulse/backend", "ontopulse-mcp"],
       "env": {
-        "ONTOPULSE_WORKSPACE": "oms-demo",
+        "ONTOPULSE_WORKSPACE": "adventure-works",
         "ONTOPULSE_GRANT_KEY": "YOUR_CONSUMER_GRANT_KEY",
         "ONTOPULSE_LANG": "zh"
       }
@@ -113,21 +113,21 @@ onto-pulse 不绑定封闭的内置 Agent，你可以直接将本机已有的 Co
 # 接入 OpenAI Codex CLI
 ontopulse daemon start \
   --url http://localhost:8000 \
-  --workspace oms-demo \
+  --workspace adventure-works \
   --runtime codex \
   --key-stdin
 
 # 接入 Claude Code CLI
 ontopulse daemon start \
   --url http://localhost:8000 \
-  --workspace oms-demo \
+  --workspace adventure-works \
   --runtime claude \
   --key-stdin
 
 # 接入自定义脚本/运行端
 ontopulse daemon start \
   --url http://localhost:8000 \
-  --workspace oms-demo \
+  --workspace adventure-works \
   --runtime custom \
   --command "python my_agent_runner.py" \
   --key-stdin
@@ -144,15 +144,15 @@ ontopulse daemon start \
 
 ```bash
 # 治理口径快路径
-ontopulse --profile demo resolve "有效GMV是多少？" --compact
+ontopulse --profile demo resolve "待核查客户数是多少？" --compact
 
 # 渐进式查看视角、目录、对象与概念 Wiki
 ontopulse --profile demo schema views --compact
 ontopulse --profile demo schema discover --compact
-ontopulse --profile demo schema show Order --compact
-ontopulse --profile demo schema wiki Order --kind object
+ontopulse --profile demo schema show QualityCase --compact
+ontopulse --profile demo schema wiki QualityCase --kind object
 
 # 对象实例查询与分页
-ontopulse --profile demo query object Order \
-  --fields id,total_amount_cents,is_deleted --limit 20 --compact
+ontopulse --profile demo query object QualityCase \
+  --fields id,case_code,purchase_line_id --limit 20 --compact
 ```

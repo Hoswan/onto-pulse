@@ -110,8 +110,17 @@ async def apply_manual(
         jsonschema.Draft202012Validator.check_schema(body.input_schema)
     except jsonschema.SchemaError as exc:
         raise HTTPException(422, "请检查参数结构") from exc
-    if body.binding_kind not in ("api_endpoint", "mcp_tool"):
+    if body.binding_kind not in ("api_endpoint", "mcp_tool", "simulation"):
         raise HTTPException(422, "未知的动作绑定")
+    if body.binding_kind == "simulation" and (
+        not body.data_source_id
+        or body.binding_spec
+        or not body.requires_confirmation
+        or not body.display_name.startswith("模拟")
+    ):
+        raise HTTPException(
+            422, "模拟动作须明确标注模拟、指定只读来源且要求审批，不允许配置外部目标"
+        )
     if body.policy.receipt_path and body.binding_kind != "api_endpoint":
         raise HTTPException(422, "对账路径仅支持已登记的 REST 接口")
     binding = body.binding_spec
@@ -132,7 +141,11 @@ async def apply_manual(
             or source.namespace_id != onto.namespace_id
             or source.kind
             not in (
-                {"mcp_server"} if body.binding_kind == "mcp_tool" else {"rest_api", "sap_odata"}
+                {"mcp_server"}
+                if body.binding_kind == "mcp_tool"
+                else {"duckdb"}
+                if body.binding_kind == "simulation"
+                else {"rest_api", "sap_odata"}
             )
         ):
             raise HTTPException(422, "动作来源不存在")

@@ -15,6 +15,7 @@ from ontopulse.models.orm import (
     EvalScenario,
     GovernedMetric,
     GroundingLink,
+    Ontology,
     OntologyClass,
     OntologyRelation,
 )
@@ -311,6 +312,12 @@ async def auto_generate_eval_scenarios(
                 assertions_json=[
                     {"type": "contains", "value": src_c.name},
                     {"type": "contains", "value": rel.name},
+                    {
+                        "type": "relation_exists",
+                        "source": src_c.name,
+                        "target": tgt_c.name,
+                        "relation": rel.name,
+                    },
                 ],
             )
             session.add(sc)
@@ -386,8 +393,45 @@ async def evaluate_single_scenario(
             }
         )
 
+    relation_index = []
+    if any(a.get("type") == "relation_exists" for a in sc.assertions_json or []):
+        from sqlalchemy.orm import aliased
+
+        src, dst = aliased(OntologyClass), aliased(OntologyClass)
+        records = (
+            await session.execute(
+                select(OntologyRelation, src.name, dst.name, Ontology.slug)
+                .join_from(OntologyRelation, src, OntologyRelation.source_class_id == src.id)
+                .join_from(OntologyRelation, dst, OntologyRelation.target_class_id == dst.id)
+                .join_from(OntologyRelation, Ontology, OntologyRelation.ontology_id == Ontology.id)
+                .where(
+                    OntologyRelation.namespace_id == namespace_id,
+                    OntologyRelation.status == "published",
+                    src.status == "published",
+                    dst.status == "published",
+                    Ontology.status == "published",
+                )
+            )
+        ).all()
+        for rel, source, target, ontology in records:
+            spec = rel.resolution_spec_json or {}
+            relation_index.append(
+                dict(
+                    source=source,
+                    target=target,
+                    relation=rel.name,
+                    ontology=ontology,
+                    source_field=spec.get("source_field"),
+                    target_field=spec.get("target_field"),
+                )
+            )
     for assertion in sc.assertions_json or []:
-        if assertion.get("type") == "reconcile":
+        if assertion.get("type")=="relation_exists":
+            keys=("source","target","source_field","target_field","relation","ontology")
+            matches=sum(1 for row in relation_index if all(row[k]==assertion[k] for k in keys if k in assertion))
+            ok=bool(assertion.get("source") and assertion.get("target") and matches==1)
+            detail=f"{assertion.get('source')} · {assertion.get('source_field') or assertion.get('relation')} → {assertion.get('target')}，匹配 {matches} 条"
+        elif assertion.get("type") == "reconcile":
             reference = await agentic_retrieve(
                 session,
                 namespace_id,

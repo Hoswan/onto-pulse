@@ -96,6 +96,19 @@ async def export_w3c(
     return await export_ontology_w3c(session, onto.id)
 
 
+@live_graph_router.get("/overview")
+async def get_overview(
+    slug: str, session: AsyncSession = Depends(get_db_session)
+) -> dict[str, Any]:
+    from ontopulse.core.auth import profile_id
+    from ontopulse.retrieval.business_scope import overview_projection, visible_classes
+
+    ns = await get_namespace_or_404(session, slug)
+    scope = await visible_classes(session, ns.id)
+    graph = await build_living_graph(session, ns.id, compact=True)
+    return overview_projection(graph, scope, profile_id.get() is not None)
+
+
 @live_graph_router.get("")
 async def get_living_graph(
     slug: str,

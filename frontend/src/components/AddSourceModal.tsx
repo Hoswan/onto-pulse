@@ -605,7 +605,7 @@ export function AddSourceModal({ namespaceSlug, onClose, onCreated }: Props) {
               </label>
               <input
                 className="input mono"
-                placeholder="/workspace/examples/oms_demo/lake"
+                placeholder="/workspace/examples/adventure_works/lake"
                 value={pathVal}
                 onChange={(e) => setPathVal(e.target.value)}
               />
@@ -670,7 +670,7 @@ export function AddSourceModal({ namespaceSlug, onClose, onCreated }: Props) {
                   <label className="field-label">{tr("代码目录路径", "Code Directory Path")}</label>
                   <input
                     className="input mono"
-                    placeholder="/workspace/examples/oms_demo/codebase"
+                    placeholder="/workspace/examples/adventure_works/codebase"
                     value={pathVal}
                     onChange={(e) => setPathVal(e.target.value)}
                   />
@@ -714,7 +714,7 @@ export function AddSourceModal({ namespaceSlug, onClose, onCreated }: Props) {
                   <label className="field-label">{tr("文档目录路径", "Document Directory Path")}</label>
                   <input
                     className="input mono"
-                    placeholder="/workspace/examples/oms_demo/docs"
+                    placeholder="/workspace/examples/adventure_works/docs"
                     value={pathVal}
                     onChange={(e) => setPathVal(e.target.value)}
                   />

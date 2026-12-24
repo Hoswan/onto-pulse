@@ -38,6 +38,9 @@ const EVAL_ENGINE_LABEL: Record<string, [string, string]> = {
 };
 
 const ASSERTION_TYPE_LABEL: Record<string, [string, string]> = {
+  expected_tier: ["预期路由", "Expected route"],
+  relation_exists: ["关系端点","Relation endpoints"],
+  cites_anchor: ["证据来源","Evidence"],
   tier_equals: ["路由层级", "Route Tier"],
   has_data: ["返回数据", "Has Data"],
   row_count_gte: ["行数下限", "Min Rows"],
@@ -73,6 +76,8 @@ interface Props {
   onDesk: () => void;
   onOpenDatasets?: () => void;
   onOpenEvalResults?: () => void;
+  openView?: (slug:string)=>void;
+  showMetric?: (name:string)=>void;
   onOpenReview?: (changesetId: string) => void;
   namespaceSlug: string;
   ontologies: OntologyInfo[];
@@ -88,7 +93,7 @@ export function GovernanceCenter({
   builder,
   onMining,
   onDesk,
-  onOpenReview,
+  onOpenReview,openView,showMetric,
   pendingCount,
   namespaceSlug,
   ontologies,
@@ -138,7 +143,7 @@ export function GovernanceCenter({
     if (!namespaceSlug) return;
     const [mList, expList, viewList, lgRes, rtList, taskList, scenList, llmRes, opsRes] = await Promise.all([
       section === "metrics" ? api.listMetrics(namespaceSlug).catch(() => []) : Promise.resolve([]),
-      section === "metrics" ? api.listExperiences(namespaceSlug).catch(() => []) : Promise.resolve([]),
+      section === "metrics" && builder ? api.listExperiences(namespaceSlug).catch(() => []) : Promise.resolve([]),
       section === "ontologies" ? api.listViews(namespaceSlug).catch(() => []) : Promise.resolve([]),
       section === "ontologies" ? api.getLivingGraph(namespaceSlug).catch(() => null) : Promise.resolve(null),
       section === "settings" || (evaluation && admin)
@@ -147,7 +152,7 @@ export function GovernanceCenter({
       section === "settings" ? api.listAgentTasks(namespaceSlug).catch(() => []) : Promise.resolve([]),
       evaluation ? api.listEvalScenarios(namespaceSlug).catch(() => []) : Promise.resolve([]),
       section === "settings" && admin ? api.getLlmSettings().catch(() => null) : Promise.resolve(null),
-      evaluation ? api.getOperationalAnalytics(namespaceSlug).catch(() => null) : Promise.resolve(null),
+      evaluation && admin ? api.getOperationalAnalytics(namespaceSlug).catch(() => null) : Promise.resolve(null),
     ]);
 
     if (section === "metrics") {
@@ -182,7 +187,7 @@ export function GovernanceCenter({
       setEvalScenarios(scenList);
       setOpsAnalytics(opsRes);
     }
-  }, [namespaceSlug, section, evaluation, admin]);
+  }, [namespaceSlug, section, evaluation, admin,builder]);
 
   useEffect(() => {
     void loadGovernance().catch((e) => onBanner(String(e)));
@@ -212,7 +217,7 @@ export function GovernanceCenter({
   const inner = (
     <>
         {section === "ontologies" && (
-          <OntologiesSection
+          <OntologiesSection openView={openView}
             namespaceSlug={namespaceSlug}
             admin={admin}
             ontologies={ontologies}
@@ -225,7 +230,7 @@ export function GovernanceCenter({
         )}
 
         {section === "metrics" && (
-          <MetricsSection
+          <MetricsSection showMetric={showMetric}
             namespaceSlug={namespaceSlug}
             builder={builder}
             metrics={metrics}
@@ -237,6 +242,8 @@ export function GovernanceCenter({
 
         {evaluation && (() => {
           const selectedRun = evalRuns.find((r) => r.id === selectedRunId) || latest;
+          const links=selectedRun?.results.flatMap(r=>r.assertions||[]).filter(a=>a.type==="relation_exists")||[];
+          const verified=links.filter(a=>a.passed).length;
           const runtime = admin && runtimes.find((r) => r.status === "online");
           const suiteNames = Array.from(new Set(evalScenarios.map((s) => s.suite || "default"))).sort();
           return (
@@ -453,7 +460,7 @@ export function GovernanceCenter({
                       <div>
                         <h2 className="card-title">
                           {selectedRun.is_preview ? tr("候选试算", "Trial Simulation") : tr("线上评测", "Live Eval")} ·{" "}
-                          {tr("场景与断言明细", "Scenario & Assertion Details")}
+                          {tr(`${selectedRun.results.length} 个问答场景`,`${selectedRun.results.length} questions`)} · {links.length?tr(`关系检查 ${verified}/${links.length} 通过`,`${verified}/${links.length} relation checks passed`):tr("尚未检查关系端点","No relation checks")}
                         </h2>
                         <p className="card-desc">
                           {tr(
@@ -520,12 +527,12 @@ export function GovernanceCenter({
                             {item.answer_preview && (
                               <div className="eval-answer-preview">
                                 {item.answer_preview.split("\n").map((ln, li) => (
-                                  <div key={li}>{renderInlineText(ln)}</div>
+                                  <div key={li}>{renderInlineText(ln.replaceAll("**",""))}</div>
                                 ))}
                               </div>
                             )}
 
-                            <div className="eval-assertions">
+                            <details open={!item.passed}><summary>{tr("查看检查结果与依据","Review checks and evidence")}</summary><div className="eval-assertions">
                               {(item.assertions || []).map((a, ai) => (
                                 <div key={ai} className={`eval-assertion-row ${a.passed ? "ok" : "fail"}`}>
                                   {a.passed ? <CheckCircle2 size={13} strokeWidth={1.75} /> : <XCircle size={13} strokeWidth={1.75} />}
@@ -535,7 +542,7 @@ export function GovernanceCenter({
                                   <span>{a.detail}</span>
                                 </div>
                               ))}
-                            </div>
+                            </div></details>
                           </div>
                         ))}
                       </div>

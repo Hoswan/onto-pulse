@@ -21,10 +21,7 @@ Welcome to the **onto-pulse** documentation center. All core guides are maintain
 
 ## Examples
 
-- [Order Management Demo](../examples/oms_demo)
-- [Cold-Chain Recall & Payout](../examples/cold_chain/README.md)
-- [Alert Root-Cause Investigation](../examples/alert_rca)
-- [SaaS Billing Governance](../examples/sim_saas_billing)
+- [AdventureWorks manufacturing](../examples/adventure_works/README.md)
 
 ## Project Governance
 

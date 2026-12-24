@@ -1,10 +1,10 @@
-"""Ontology mining, upstream drift detection, and one-click OMS demo bootstrap endpoints."""
+"""Ontology mining, upstream drift detection, and one-click enterprise sample bootstrap endpoints."""
 
 import uuid
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -16,7 +16,7 @@ from ontopulse.core.security import encrypt_config
 from ontopulse.mining.drift import detect_namespace_drift
 from ontopulse.mining.orchestrator import extract_mining_baseline, run_ontology_mining
 from ontopulse.models.enums import DataSourceKind, JobType, SyncStatus
-from ontopulse.models.orm import ChangesetItem, DataSource, EvalScenario, GovernedMetric
+from ontopulse.models.orm import DataSource, EvalScenario, GovernedMetric
 from ontopulse.models.schemas import BackgroundJobRead, ChangesetSummaryRead
 from ontopulse.worker.queue import enqueue_job
 
@@ -91,158 +91,83 @@ async def get_namespace_drift(
     return await detect_namespace_drift(session, ns.id)
 
 
-def _locate_oms_demo_root() -> Path | None:
-    candidates = [
-        Path(__file__).resolve().parents[4] / "examples" / "oms_demo",
-        Path("/workspace/examples/oms_demo"),
-    ]
-    return next((p for p in candidates if p.exists()), None)
+def _sample_root() -> Path | None:
+    for parent in (Path(__file__).resolve().parents[4] / "examples", Path("/workspace/examples")):
+        if (parent / "adventure_works/lake").is_dir():
+            return parent / "adventure_works"
+    return None
 
 
 @router.post("/demo/bootstrap", status_code=status.HTTP_201_CREATED)
-async def bootstrap_oms_demo(
-    slug: str,
-    session: AsyncSession = Depends(get_db_session),
+async def bootstrap_demo(
+    request: Request, slug: str, session: AsyncSession = Depends(get_db_session)
 ) -> dict[str, Any]:
-    """One-click load OMS enterprise demo (DuckDB lake + Codebase + PRD Docs), scan, and mine."""
-    import asyncio
+    """Only seed a clean sandbox. Sample assets never mix with customer sources."""
+    from ontopulse.api.curation import ExternalProposalCreate, submit_external_proposal
+    from ontopulse.mining.adventure import enrich, supporting_rows
+    from ontopulse.models.orm import Changeset, Namespace, Ontology, OntologyView
 
     ns = await get_namespace_or_404(session, slug)
-    demo_root = await asyncio.to_thread(_locate_oms_demo_root)
-    if demo_root is None:
-        return {"ok": False, "error": "OMS demo directory not found"}
-
-    demo_specs = [
-        (
-            "oms-lake",
-            DataSourceKind.DUCKDB,
-            {"path": str(demo_root / "lake")},
-            "OMS 订单与履约分析湖仓 (DuckDB/CSV)",
-        ),
-        (
-            "oms-codebase",
-            DataSourceKind.CODEBASE,
-            {"path": str(demo_root / "codebase"), "name": "oms-core"},
-            "OMS 后端 ORM/枚举/SQL 代码库",
-        ),
-        (
-            "oms-docs",
-            DataSourceKind.DOCUMENTS,
-            {"path": str(demo_root / "docs")},
-            "OMS PRD 业务规范文档",
-        ),
-    ]
-
-    source_ids: list[uuid.UUID] = []
-    scan_summaries: list[dict[str, Any]] = []
-    for name, kind, cfg, desc in demo_specs:
-        src = await session.scalar(
-            select(DataSource).where(DataSource.namespace_id == ns.id, DataSource.name == name)
-        )
-        if src is None:
-            src = DataSource(
-                namespace_id=ns.id,
-                name=name,
-                kind=kind,
-                description=desc,
-                encrypted_config=encrypt_config(cfg),
-                sync_status=SyncStatus.IDLE,
-            )
-            session.add(src)
-            await session.flush()
-        source_ids.append(src.id)
-        summary = await sync_data_source(session, src.id)
-        scan_summaries.append(summary.model_dump(mode="json"))
-
-    cs = await run_ontology_mining(
-        session,
-        namespace_id=ns.id,
-        ontology_slug="oms-domain",
-        ontology_name="OMS 订单与履约领域本体",
-        source_ids=source_ids,
-        prompt="构建覆盖客户、订单、履约子单与财务结算的企业级业务本体，识别跨源状态码冲突。",
-    )
-
-    # Ship the demo calculation as a reviewable proposal. It must not be visible before approval.
-    existing_metric = await session.scalar(
-        select(GovernedMetric).where(
-            GovernedMetric.namespace_id == ns.id, GovernedMetric.name == "net_gmv_cny"
+    await session.execute(select(Namespace).where(Namespace.id == ns.id).with_for_update())
+    prior = await session.scalar(
+        select(Changeset).where(
+            Changeset.namespace_id == ns.id,
+            Changeset.summary_json["sample"].astext == "adventure-works",
         )
     )
-    if existing_metric is None:
-        session.add(
-            ChangesetItem(
-                changeset_id=cs.id,
-                entity_kind="metric",
-                payload_json=dict(
-                    name="net_gmv_cny",
-                    bound_class_name="Order",
-                    synonyms=["有效GMV", "净GMV", "有效订单总额", "net gmv"],
-                    description="剔除逻辑删除订单后的有效订单总金额（人民币元）",
-                    sql_dialect="duckdb",
-                    sql_expression="SELECT ROUND(SUM(total_amount_cents) / 100.0, 2) AS net_gmv_cny FROM t_ord_main WHERE is_deleted = 0",
-                    unit="CNY",
-                    time_grain="all_time",
-                ),
-                decision_dossier={
-                    "rationale": "订单示例预设。按主订单统计，排除逻辑删除，金额从分换算成元。",
-                    "confidence": 1.0,
-                    "evidences": [
-                        {
-                            "type": "db_schema",
-                            "ref": "t_ord_main",
-                            "summary": "以主订单金额核算，避免履约拆单重复计入。",
-                        }
-                    ],
-                    "alternatives_rejected": [],
-                    "open_questions": [],
-                },
-            )
-        )
-        counts = dict(cs.summary_json["triage_counts"])
-        counts["p1_core"] += 1
-        cs.summary_json = {
-            **cs.summary_json,
-            "triage_counts": counts,
-            "proposals_total": cs.summary_json["proposals_total"] + 1,
+    if prior:
+        return {
+            "ok": True,
+            "namespace": slug,
+            "changeset_id": str(prior.id),
+            "status": prior.status,
+            "existing": True,
         }
+    for table in (DataSource, Changeset, OntologyView, EvalScenario, GovernedMetric):
+        if await session.scalar(select(table.id).where(table.namespace_id == ns.id).limit(1)):
+            raise HTTPException(409, "请为制造集团示例创建独立的空白空间。")
+    if await session.scalar(
+        select(Ontology.id).where(Ontology.namespace_id == ns.id, Ontology.kind != "builtin")
+    ):
+        raise HTTPException(409, "示例只能加载到空白空间。")
+    import asyncio
 
-    existing_sc = await session.scalar(
-        select(EvalScenario).where(
-            EvalScenario.namespace_id == ns.id, EvalScenario.name == "gmv_tier1_metric"
+    root = await asyncio.to_thread(_sample_root)
+    if root is None:
+        raise HTTPException(503, "缺少 examples/adventure_works，请检查部署挂载。")
+    source_ids = []
+    scans = []
+    for folder, kind, title in [
+        ("lake", DataSourceKind.DUCKDB, "制造集团业务数据"),
+        ("codebase", DataSourceKind.CODEBASE, "采购与质量核查 SQL"),
+        ("docs", DataSourceKind.DOCUMENTS, "质量部工作手册"),
+    ]:
+        src = DataSource(
+            namespace_id=ns.id,
+            name="aw-" + folder,
+            kind=kind,
+            description=title,
+            encrypted_config=encrypt_config({"path": str(root / folder)}),
+            sync_status=SyncStatus.IDLE,
+            auto_sync_enabled=False,
         )
-    )
-    if existing_sc is None:
-        session.add(
-            EvalScenario(
-                namespace_id=ns.id,
-                name="gmv_tier1_metric",
-                question="帮我查一下当前有效GMV是多少？",
-                expected_tier="tier1_governed_metric",
-                assertions_json=[
-                    {"type": "value_equals", "field": "net_gmv_cny", "value": 2620},
-                    {"type": "cites_anchor", "value": "metric:net_gmv_cny"},
-                ],
-            )
-        )
-        session.add(
-            EvalScenario(
-                namespace_id=ns.id,
-                name="fulfillment_status_dist",
-                question="统计 Fulfillment 履约子单的 status 分布",
-                expected_tier="tier2_ontology_sql",
-                assertions_json=[
-                    {"type": "has_data", "value": "true"},
-                    {"type": "cites_anchor", "value": "t_ord_sub"},
-                ],
-            )
-        )
-
+        session.add(src)
+        await session.flush()
+        source_ids.append(src.id)
+        scans.append((await sync_data_source(session, src.id)).model_dump(mode="json"))
+    baseline = await extract_mining_baseline(session, ns.id, source_ids=source_ids)
+    payload = await asyncio.to_thread(enrich, baseline, root, str(source_ids[0]))
+    session.add_all(list(supporting_rows(ns.id, payload["items"])))
     await session.flush()
+    result = await submit_external_proposal(
+        request, slug, ExternalProposalCreate.model_validate(payload), session
+    )
+    cs = await session.get(Changeset, uuid.UUID(result["changeset_id"]))
+    assert cs
+    cs.summary_json = {**cs.summary_json, "sample": "adventure-works"}
     return {
-        "ok": True,
-        "namespace": ns.slug,
-        "sources_scanned": scan_summaries,
-        "changeset_id": str(cs.id),
+        **result,
+        "namespace": slug,
+        "sources_scanned": scans,
         "mining_summary": cs.summary_json,
     }
