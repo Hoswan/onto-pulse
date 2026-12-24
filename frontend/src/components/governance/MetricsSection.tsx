@@ -1,10 +1,10 @@
-import { Fragment, useState } from "react";
-import { Check, Loader2, Pencil, Play, Plus, Trash2, X } from "lucide-react";
+import { useState } from "react";
+import { BarChart3, Check, Layers, Loader2, Pencil, Play, Plus, Trash2 } from "lucide-react";
 import { api } from "../../api";
 import { useI18n } from "../../i18n";
 import type { ExecutionRecipe } from "../../types";
 import { approve } from "../dialog";
-import { Disclosure } from "../Disclosure";
+import { SlideOverDrawer } from "../SlideOverDrawer";
 
 interface Props {
   namespaceSlug: string;
@@ -23,9 +23,9 @@ const RECIPE_TRUST_META: Record<string, { labelZh: string; labelEn: string; cls:
 
 const RECIPE_PROTOCOL_LABEL: Record<string, [string, string]> = {
   sql: ["数据库", "Database"],
-  rest_api: ["REST 接口", "REST API"],
-  mcp_server: ["MCP 工具", "MCP Tool"],
-  documents: ["文档", "Documents"],
+  rest_api: ["REST", "REST"],
+  mcp_server: ["MCP", "MCP"],
+  documents: ["文档", "Docs"],
   codebase: ["代码库", "Codebase"],
 };
 
@@ -34,49 +34,70 @@ export function MetricsSection({ namespaceSlug, builder, metrics, experiences, o
   const sep = tr("、", ", ");
   const [busy, setBusy] = useState(false);
 
-  // Manual create state
-  const [mName, setMName] = useState("");
-  const [mSynonyms, setMSynonyms] = useState("");
-  const [mSql, setMSql] = useState("");
-  const [mUnit, setMUnit] = useState("");
-
-  // Inline edit state
+  // Slide-over drawers
+  const [editorOpen, setEditorOpen] = useState(false);
+  const [recipesDrawerOpen, setRecipesDrawerOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
-  const [editName, setEditName] = useState("");
-  const [editSynonyms, setEditSynonyms] = useState("");
-  const [editUnit, setEditUnit] = useState("");
-  const [editSql, setEditSql] = useState("");
+  const [formName, setFormName] = useState("");
+  const [formSynonyms, setFormSynonyms] = useState("");
+  const [formUnit, setFormUnit] = useState("");
+  const [formSql, setFormSql] = useState("");
 
   // Live run result per metric id
   const [runningId, setRunningId] = useState<string | null>(null);
-  const [liveResults, setLiveResults] = useState<Record<string, { ok: boolean; valueText: string; latencyMs?: number }>>({});
+  const [liveResults, setLiveResults] = useState<
+    Record<string, { ok: boolean; valueText: string; latencyMs?: number }>
+  >({});
 
-  const startEdit = (m: Record<string, unknown>) => {
-    setEditingId(String(m.id));
-    setEditName(String(m.name || ""));
-    setEditSynonyms(Array.isArray(m.synonyms) ? (m.synonyms as string[]).join(", ") : "");
-    setEditUnit(String(m.unit || ""));
-    setEditSql(String(m.sql_expression || ""));
+  const openCreate = () => {
+    setEditingId(null);
+    setFormName("");
+    setFormSynonyms("");
+    setFormUnit("");
+    setFormSql("");
+    setEditorOpen(true);
   };
 
-  const saveEdit = async (metricId: string) => {
-    if (!editName.trim() || !editSql.trim()) return;
+  const openEdit = (m: Record<string, unknown>) => {
+    setEditingId(String(m.id));
+    setFormName(String(m.name || ""));
+    setFormSynonyms(Array.isArray(m.synonyms) ? (m.synonyms as string[]).join(", ") : "");
+    setFormUnit(String(m.unit || ""));
+    setFormSql(String(m.sql_expression || ""));
+    setEditorOpen(true);
+  };
+
+  const handleSave = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!formName.trim() || !formSql.trim()) return;
     setBusy(true);
     try {
-      await api.updateMetric(namespaceSlug, metricId, {
-        name: editName.trim(),
-        synonyms: editSynonyms
-          .split(/[,，]/)
-          .map((s) => s.trim())
-          .filter(Boolean),
-        unit: editUnit.trim(),
-        sql_expression: editSql.trim(),
-      });
-      setEditingId(null);
+      const synonyms = formSynonyms
+        .split(/[,，]/)
+        .map((s) => s.trim())
+        .filter(Boolean);
+      if (editingId) {
+        await api.updateMetric(namespaceSlug, editingId, {
+          name: formName.trim(),
+          synonyms,
+          unit: formUnit.trim(),
+          sql_expression: formSql.trim(),
+        });
+        onBanner(tr(`指标「${formName.trim()}」已更新`, `Metric "${formName.trim()}" updated`));
+      } else {
+        await api.createMetric(namespaceSlug, {
+          name: formName.trim(),
+          synonyms,
+          description: tr("人工维护指标", "Manually maintained metric"),
+          sql_expression: formSql.trim(),
+          unit: formUnit.trim(),
+        });
+        onBanner(tr(`已发布指标「${formName.trim()}」`, `Published metric "${formName.trim()}"`));
+      }
+      setEditorOpen(false);
       await onReload();
-      onBanner(tr(`指标「${editName.trim()}」已更新。`, `Metric "${editName.trim()}" updated.`));
-    } catch (e) {
-      onBanner((e as Error).message);
+    } catch (err) {
+      onBanner((err as Error).message);
     } finally {
       setBusy(false);
     }
@@ -109,7 +130,10 @@ export function MetricsSection({ namespaceSlug, builder, metrics, experiences, o
           ...prev,
           [id]: {
             ok: true,
-            valueText: tr(`${rows.length} 行 · 首行: ${JSON.stringify(rows[0])}`, `${rows.length} rows · first: ${JSON.stringify(rows[0])}`),
+            valueText: tr(
+              `${rows.length} 行 · 首行 ${JSON.stringify(rows[0])}`,
+              `${rows.length} rows · first ${JSON.stringify(rows[0])}`,
+            ),
             latencyMs: elapsed,
           },
         }));
@@ -128,407 +152,347 @@ export function MetricsSection({ namespaceSlug, builder, metrics, experiences, o
     <>
       <div className="page-header">
         <div>
-          <h1 className="page-title">{tr("治理指标与计算方案", "Governed Metrics & Recipes")}</h1>
+          <h1 className="page-title">{tr("治理指标", "Governed Metrics")}</h1>
           <p className="page-subtitle">
             {tr(
-              "集中管理已发布的高频指标 SQL 与跨源联邦计算方案，支持一键直连试跑实时值与行内修订。",
-              "Manage published KPI SQL formulas and cross-source recipes with 1-click live preview and inline editing.",
+              "已发布的只读指标定义，支持一键直连试跑实时值与修订",
+              "Published read-only metric SQL definitions with instant live preview and editing",
             )}
           </p>
         </div>
-        <span className="tabular" style={{ fontSize: 13, color: "var(--ink-muted)" }}>
-          {tr(`共 ${metrics.length} 项指标 · ${experiences.length} 套方案`, `${metrics.length} metrics · ${experiences.length} recipes`)}
-        </span>
+        <div style={{ display: "flex", gap: 8, alignItems: "center", flexShrink: 0 }}>
+          <button type="button" className="btn btn-sm" onClick={() => setRecipesDrawerOpen(true)}>
+            <Layers size={13} strokeWidth={1.6} />
+            {tr(`跨源方案 (${experiences.length})`, `Recipes (${experiences.length})`)}
+          </button>
+          {builder && (
+            <button type="button" className="btn btn-primary btn-sm" onClick={openCreate}>
+              <Plus size={14} strokeWidth={1.6} />
+              {tr("新增指标", "New Metric")}
+            </button>
+          )}
+        </div>
       </div>
 
-      {builder && (
-        <div className="card" style={{ marginBottom: 16 }}>
-          <Disclosure title={tr("高级：手动新增治理指标（只读 SQL）", "Advanced: Manually Add Governed Metric (Read-Only SQL)")}>
-            <div style={{ display: "grid", gap: 10 }}>
-              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 140px", gap: 10 }}>
-                <div className="field">
-                  <label className="field-label">{tr("指标标识 (Name)", "Metric Name")}</label>
-                  <input className="input mono" placeholder="net_gmv" value={mName} onChange={(e) => setMName(e.target.value)} />
+      {metrics.length === 0 ? (
+        <div className="panel" style={{ padding: "48px 24px", textAlign: "center" }}>
+          <BarChart3 size={22} strokeWidth={1.4} color="var(--ink-muted)" style={{ marginBottom: 10 }} />
+          <div style={{ fontWeight: 500, fontSize: 15, marginBottom: 6 }}>
+            {tr("暂无已发布指标", "No Published Metrics Yet")}
+          </div>
+          <p style={{ margin: "0 auto 16px", maxWidth: 420, fontSize: 13, color: "var(--ink-muted)" }}>
+            {tr(
+              "运行本体挖掘可自动提炼业务指标，也可以点击下方按钮手动定义一条只读 SQL 指标。",
+              "Run ontology mining to extract governed KPIs automatically, or define a read-only SQL metric below.",
+            )}
+          </p>
+          {builder && (
+            <button type="button" className="btn btn-primary btn-sm" onClick={openCreate}>
+              <Plus size={14} /> {tr("新增指标", "New Metric")}
+            </button>
+          )}
+        </div>
+      ) : (
+        <div className="metric-ledger">
+          {metrics.map((m) => {
+            const id = String(m.id);
+            const descStr = String(m.description || "");
+            const isAgent = descStr.toLowerCase().includes("agent");
+            const synonyms = ((m.synonyms as string[]) || []).join(sep);
+            const unit = String(m.unit || "").trim();
+            const live = liveResults[id];
+
+            return (
+              <div key={id} className="metric-ledger-row">
+                <div style={{ minWidth: 0 }}>
+                  <div className="mono" style={{ fontSize: 14, fontWeight: 600, color: "var(--ink-primary)" }}>
+                    {String(m.name)}
+                  </div>
+                  <div
+                    style={{
+                      marginTop: 4,
+                      fontSize: 12,
+                      color: "var(--ink-muted)",
+                      display: "flex",
+                      alignItems: "center",
+                      gap: 6,
+                      flexWrap: "wrap",
+                    }}
+                  >
+                    <span>{isAgent ? tr("Agent 挖掘", "Agent mined") : tr("人工维护", "Manual")}</span>
+                    {unit && (
+                      <>
+                        <span>·</span>
+                        <span className="mono">{unit}</span>
+                      </>
+                    )}
+                  </div>
+                  {synonyms && (
+                    <div style={{ marginTop: 6, fontSize: 12.5, color: "var(--ink-secondary)", lineHeight: 1.5 }}>
+                      {synonyms}
+                    </div>
+                  )}
                 </div>
-                <div className="field">
-                  <label className="field-label">{tr("业务同义词（逗号分隔）", "Synonyms (comma-separated)")}</label>
-                  <input
-                    className="input"
-                    placeholder={tr("净GMV, 有效成交额", "Net GMV, Realized Revenue")}
-                    value={mSynonyms}
-                    onChange={(e) => setMSynonyms(e.target.value)}
-                  />
+
+                <div style={{ minWidth: 0 }}>
+                  <pre className="metric-sql-pre">{String(m.sql_expression)}</pre>
+                  {live && (
+                    <div className={`metric-live-pill ${live.ok ? "is-ok" : "is-err"}`}>
+                      <span style={{ fontWeight: 600 }}>
+                        {live.ok ? tr("实时值", "Live") : tr("执行失败", "Error")}
+                      </span>
+                      <span className="mono">{live.valueText}</span>
+                      {live.latencyMs !== undefined && (
+                        <span style={{ opacity: 0.7 }}>{live.latencyMs}ms</span>
+                      )}
+                    </div>
+                  )}
                 </div>
-                <div className="field">
-                  <label className="field-label">{tr("单位（选填）", "Unit (Optional)")}</label>
-                  <input className="input mono" placeholder="CNY / % / count" value={mUnit} onChange={(e) => setMUnit(e.target.value)} />
+
+                <div style={{ display: "inline-flex", gap: 4, alignItems: "center", flexShrink: 0 }}>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    disabled={runningId === id}
+                    onClick={() => void runLiveMetric(m)}
+                  >
+                    {runningId === id ? <Loader2 size={12} className="spin" /> : <Play size={12} />}
+                    {tr("试跑", "Run")}
+                  </button>
+                  {builder && (
+                    <>
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-icon"
+                        title={tr("编辑指标", "Edit metric")}
+                        aria-label={tr("编辑指标", "Edit metric")}
+                        disabled={busy}
+                        onClick={() => openEdit(m)}
+                      >
+                        <Pencil size={14} strokeWidth={1.5} />
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-icon"
+                        title={tr("删除指标", "Delete metric")}
+                        aria-label={tr("删除指标", "Delete metric")}
+                        disabled={busy}
+                        onClick={async () => {
+                          if (
+                            !(await approve(
+                              tr(`删除指标「${String(m.name)}」`, `Delete metric "${String(m.name)}"`),
+                              tr(
+                                "删除后问答台与消费侧 Agent 将不再能直算该指标。",
+                                "This removes the metric from Ask and Agent consumption.",
+                              ),
+                              tr("确认删除", "Delete"),
+                            ))
+                          ) {
+                            return;
+                          }
+                          setBusy(true);
+                          try {
+                            await api.deleteMetric(namespaceSlug, id);
+                            await onReload();
+                            onBanner(tr(`已删除指标「${String(m.name)}」`, `Deleted metric "${String(m.name)}"`));
+                          } catch (e) {
+                            onBanner((e as Error).message);
+                          } finally {
+                            setBusy(false);
+                          }
+                        }}
+                      >
+                        <Trash2 size={14} strokeWidth={1.5} color="var(--sem-negative)" />
+                      </button>
+                    </>
+                  )}
                 </div>
               </div>
-              <div className="field">
-                <label className="field-label">{tr("只读 SQL 聚合表达式", "Read-Only SQL Expression")}</label>
-                <textarea
-                  className="textarea mono"
-                  rows={3}
-                  placeholder="SELECT SUM(total_amount_cents) / 100.0 AS net_gmv FROM orders WHERE status = 'PAID'"
-                  value={mSql}
-                  onChange={(e) => setMSql(e.target.value)}
-                />
-              </div>
-              <div style={{ display: "flex", justifyContent: "flex-end" }}>
-                <button
-                  type="button"
-                  className="btn btn-primary"
-                  disabled={busy || !mName.trim() || !mSql.trim()}
-                  onClick={async () => {
-                    setBusy(true);
-                    try {
-                      await api.createMetric(namespaceSlug, {
-                        name: mName.trim(),
-                        synonyms: mSynonyms
-                          .split(/[,，]/)
-                          .map((s) => s.trim())
-                          .filter(Boolean),
-                        description: tr("人工补充的治理指标", "Manually defined governed metric"),
-                        sql_expression: mSql.trim(),
-                        unit: mUnit.trim(),
-                      });
-                      setMName("");
-                      setMSynonyms("");
-                      setMSql("");
-                      setMUnit("");
-                      await onReload();
-                      onBanner(tr(`已发布指标「${mName.trim()}」。`, `Published metric "${mName.trim()}".`));
-                    } catch (e) {
-                      onBanner((e as Error).message);
-                    } finally {
-                      setBusy(false);
-                    }
-                  }}
-                >
-                  <Plus size={14} /> {tr("保存并发布指标", "Save & Publish Metric")}
-                </button>
-              </div>
-            </div>
-          </Disclosure>
+            );
+          })}
         </div>
       )}
 
-      <div className="card" style={{ padding: 0, overflow: "hidden", marginBottom: 16 }}>
-        {metrics.length === 0 ? (
-          <div style={{ padding: "36px 24px", textAlign: "center", color: "var(--ink-muted)", fontSize: 13 }}>
-            {tr(
-              "暂无已发布的治理指标。执行多源挖掘后，系统会自动提取指标并在评审发布后显示在此处。",
-              "No published governed metrics yet. Run ontology mining to extract metrics and publish them here.",
-            )}
+      {/* Drawer: Create / Edit Governed Metric */}
+      <SlideOverDrawer
+        open={editorOpen}
+        title={editingId ? tr("编辑治理指标", "Edit Governed Metric") : tr("新增治理指标", "New Governed Metric")}
+        subtitle={tr("仅允许只读 SELECT / WITH 查询表达式", "Read-only SELECT / WITH SQL expressions only")}
+        size="md"
+        onClose={() => setEditorOpen(false)}
+      >
+        <form onSubmit={(e) => void handleSave(e)} style={{ display: "grid", gap: 14 }}>
+          <div className="field">
+            <label className="field-label">{tr("指标标识 (Name)", "Metric Name")}</label>
+            <input
+              required
+              className="input mono"
+              placeholder="net_gmv_cny"
+              value={formName}
+              onChange={(e) => setFormName(e.target.value)}
+            />
           </div>
-        ) : (
-          <table className="table-clean">
-            <thead>
-              <tr>
-                <th>{tr("名称与来源", "Name & Origin")}</th>
-                <th>{tr("同义词", "Synonyms")}</th>
-                <th>{tr("只读 SQL", "Read-only SQL")}</th>
-                <th style={{ width: 72 }}>{tr("单位", "Unit")}</th>
-                <th style={{ width: builder ? 185 : 88, textAlign: "right" }}>{tr("操作", "Actions")}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {metrics.map((m) => {
-                const id = String(m.id);
-                const descStr = String(m.description || "");
-                const isAgent = descStr.toLowerCase().includes("agent");
-                const isEditing = editingId === id;
-                const live = liveResults[id];
 
-                return (
-                  <Fragment key={id}>
-                    <tr>
-                      <td>
-                        <div className="mono" style={{ fontWeight: 500 }}>
-                          {String(m.name)}
-                        </div>
-                        <div style={{ marginTop: 4 }}>
-                          <span className={`tag ${isAgent ? "tag-accent" : ""}`}>
-                            {isAgent ? tr("Agent 自动挖掘", "Agent Mined") : tr("手动补充", "Manual Entry")}
-                          </span>
-                        </div>
-                      </td>
-                      <td style={{ color: "var(--ink-secondary)" }}>
-                        {((m.synonyms as string[]) || []).join(sep) || "-"}
-                      </td>
-                      <td className="mono" style={{ fontSize: 12, color: "var(--ink-secondary)" }}>
-                        {String(m.sql_expression)}
-                        {live && (
-                          <div
-                            style={{
-                              marginTop: 6,
-                              padding: "5px 8px",
-                              borderRadius: 6,
-                              fontSize: 12,
-                              background: live.ok ? "rgba(5,150,105,0.08)" : "rgba(220,38,38,0.08)",
-                              color: live.ok ? "var(--sem-positive)" : "var(--sem-negative)",
-                            }}
-                          >
-                            <strong>{live.ok ? tr("实时值：", "Live: ") : tr("试跑失败：", "Error: ")}</strong>
-                            {live.valueText}
-                            {live.latencyMs !== undefined && (
-                              <span style={{ marginLeft: 8, opacity: 0.75 }}>{live.latencyMs}ms</span>
-                            )}
-                          </div>
-                        )}
-                      </td>
-                      <td className="mono">{String(m.unit || "-")}</td>
-                      <td style={{ textAlign: "right" }}>
-                        <div style={{ display: "inline-flex", gap: 6 }}>
-                          <button
-                            type="button"
-                            className="btn btn-sm"
-                            title={tr("一键试跑看实时值", "Run live preview")}
-                            disabled={runningId === id}
-                            onClick={() => void runLiveMetric(m)}
-                          >
-                            {runningId === id ? <Loader2 size={12} className="spin" /> : <Play size={12} />}
-                            {tr("试跑", "Run")}
-                          </button>
-                          {builder && (
-                            <>
-                              <button
-                                type="button"
-                                className="btn btn-sm btn-ghost"
-                                title={tr("编辑指标", "Edit metric")}
-                                disabled={busy}
-                                onClick={() => (isEditing ? setEditingId(null) : startEdit(m))}
-                              >
-                                <Pencil size={13} strokeWidth={1.5} />
-                              </button>
-                              <button
-                                type="button"
-                                className="btn btn-sm btn-ghost"
-                                title={tr("删除指标", "Delete metric")}
-                                disabled={busy}
-                                onClick={async () => {
-                                  if (
-                                    !(await approve(
-                                      tr(`删除治理指标「${String(m.name)}」`, `Delete metric "${String(m.name)}"`),
-                                      tr("删除后该指标将不再供问答台或 Agent 直算调用。", "This removes the metric from Query Desk and Agent consumption."),
-                                      tr("确认删除", "Delete"),
-                                    ))
-                                  ) {
-                                    return;
-                                  }
-                                  setBusy(true);
-                                  try {
-                                    await api.deleteMetric(namespaceSlug, id);
-                                    await onReload();
-                                    onBanner(tr(`已删除指标「${String(m.name)}」`, `Deleted metric "${String(m.name)}"`));
-                                  } catch (e) {
-                                    onBanner((e as Error).message);
-                                  } finally {
-                                    setBusy(false);
-                                  }
-                                }}
-                              >
-                                <Trash2 size={13} strokeWidth={1.5} color="var(--sem-negative)" />
-                              </button>
-                            </>
-                          )}
-                        </div>
-                      </td>
-                    </tr>
-                    {isEditing && (
-                      <tr>
-                        <td colSpan={5} style={{ background: "var(--bg-muted)", padding: 14 }}>
-                          <div style={{ display: "grid", gap: 10 }}>
-                            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 120px", gap: 8 }}>
-                              <input className="input mono" value={editName} onChange={(e) => setEditName(e.target.value)} />
-                              <input
-                                className="input"
-                                placeholder={tr("同义词（逗号分隔）", "Synonyms (comma-separated)")}
-                                value={editSynonyms}
-                                onChange={(e) => setEditSynonyms(e.target.value)}
-                              />
-                              <input
-                                className="input mono"
-                                placeholder={tr("单位", "Unit")}
-                                value={editUnit}
-                                onChange={(e) => setEditUnit(e.target.value)}
-                              />
-                            </div>
-                            <textarea
-                              className="textarea mono"
-                              rows={3}
-                              value={editSql}
-                              onChange={(e) => setEditSql(e.target.value)}
-                            />
-                            <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
-                              <button type="button" className="btn btn-sm" onClick={() => setEditingId(null)}>
-                                <X size={12} /> {tr("取消", "Cancel")}
-                              </button>
-                              <button
-                                type="button"
-                                className="btn btn-sm btn-primary"
-                                disabled={busy}
-                                onClick={() => void saveEdit(id)}
-                              >
-                                <Check size={12} /> {tr("保存修改", "Save")}
-                              </button>
-                            </div>
-                          </div>
-                        </td>
-                      </tr>
-                    )}
-                  </Fragment>
-                );
-              })}
-            </tbody>
-          </table>
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 132px", gap: 10 }}>
+            <div className="field">
+              <label className="field-label">{tr("业务同义词（逗号分隔）", "Synonyms (comma-separated)")}</label>
+              <input
+                className="input"
+                placeholder={tr("净GMV, 有效成交额", "Net GMV, Realized Revenue")}
+                value={formSynonyms}
+                onChange={(e) => setFormSynonyms(e.target.value)}
+              />
+            </div>
+            <div className="field">
+              <label className="field-label">{tr("单位（选填）", "Unit")}</label>
+              <input
+                className="input mono"
+                placeholder="CNY / %"
+                value={formUnit}
+                onChange={(e) => setFormUnit(e.target.value)}
+              />
+            </div>
+          </div>
+
+          <div className="field">
+            <label className="field-label">{tr("只读 SQL 聚合表达式", "Read-Only SQL Expression")}</label>
+            <textarea
+              required
+              className="textarea mono"
+              rows={6}
+              style={{ minHeight: 150, fontSize: 12.5, lineHeight: 1.6 }}
+              placeholder="SELECT ROUND(SUM(total_amount_cents) / 100.0, 2) AS net_gmv FROM orders WHERE status = 'PAID'"
+              value={formSql}
+              onChange={(e) => setFormSql(e.target.value)}
+            />
+          </div>
+
+          <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, paddingTop: 4 }}>
+            <button type="button" className="btn" onClick={() => setEditorOpen(false)}>
+              {tr("取消", "Cancel")}
+            </button>
+            <button type="submit" className="btn btn-primary" disabled={busy || !formName.trim() || !formSql.trim()}>
+              <Check size={14} /> {editingId ? tr("保存修改", "Save Changes") : tr("保存并发布", "Save & Publish")}
+            </button>
+          </div>
+        </form>
+      </SlideOverDrawer>
+
+      {/* Drawer: Cross-Source Execution Recipes */}
+      <SlideOverDrawer
+        open={recipesDrawerOpen}
+        title={tr(`跨源计算方案 (${experiences.length})`, `Cross-Source Recipes (${experiences.length})`)}
+        subtitle={tr(
+          "沉淀经验证的跨源复用路径，命中后一步直出结果；上游结构漂移时自动标为过期",
+          "Verified multi-source execution paths for fast-path reuse; auto-invalidated on schema drift",
         )}
-      </div>
-
-      {/* Multi-Protocol Historical Experience Registry */}
-      <div className="card" style={{ padding: 0, overflow: "hidden" }}>
-        <div
-          style={{
-            padding: "14px 18px",
-            borderBottom: "1px solid var(--border-hairline)",
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "space-between",
-            gap: 12,
-          }}
-        >
-          <div>
-            <div style={{ fontWeight: 500, fontSize: 14 }}>
-              {tr(
-                `多协议历史经验库（快路径复用 · ${experiences.length}）`,
-                `Multi-Protocol Recipe Registry (Fast-Path Reuse · ${experiences.length})`,
-              )}
-            </div>
-            <div style={{ fontSize: 12, color: "var(--ink-muted)", marginTop: 2 }}>
-              {tr(
-                "沉淀经验证的跨源计算路径，命中后 1 步直出结果；上游漂移时自动标记失效。",
-                "Verified cross-source execution paths for 1-step agent execution; automatically invalidated on schema drift.",
-              )}
-            </div>
-          </div>
-          <span className="tag mono tabular">
-            {tr(
-              `已认证 ${experiences.filter((e) => e.trust_status === "verified").length} / ${experiences.length}`,
-              `Verified ${experiences.filter((e) => e.trust_status === "verified").length} / ${experiences.length}`,
-            )}
-          </span>
-        </div>
+        size="lg"
+        onClose={() => setRecipesDrawerOpen(false)}
+      >
         {experiences.length === 0 ? (
-          <div style={{ padding: "28px 24px", textAlign: "center", color: "var(--ink-muted)", fontSize: 13 }}>
-            {tr("暂无已沉淀的历史经验。消费侧 Agent 通过 ", "No saved recipes yet. Paths reported via ")}
+          <div className="panel" style={{ padding: "36px 20px", textAlign: "center", color: "var(--ink-muted)", fontSize: 13 }}>
+            {tr("暂无沉淀的跨源计算方案。消费侧通过 ", "No saved recipes yet. Paths reported via ")}
             <code className="mono">ontopulse exec feedback</code>
-            {tr(" 或 ", " or ")}
-            <code className="mono">onto_report_trace</code>
             {tr(" 回传成功路径后将自动入库。", " are captured automatically.")}
           </div>
         ) : (
-          <table className="table-clean">
-            <thead>
-              <tr>
-                <th>{tr("经验名称与问法", "Recipe & Question Patterns")}</th>
-                <th style={{ width: 140 }}>{tr("覆盖协议", "Protocols")}</th>
-                <th style={{ width: 100 }}>{tr("状态", "Status")}</th>
-                <th style={{ width: 84 }}>{tr("复用次数", "Hits")}</th>
-                <th style={{ width: 128, textAlign: "right" }}>{tr("操作", "Actions")}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {experiences.map((exp) => {
-                const trustMeta = RECIPE_TRUST_META[exp.trust_status];
-                const trust = trustMeta
-                  ? { label: tr(trustMeta.labelZh, trustMeta.labelEn), cls: trustMeta.cls }
-                  : { label: exp.trust_status, cls: "" };
-                return (
-                  <tr key={exp.id}>
-                    <td>
-                      <div style={{ fontWeight: 500, color: "var(--ink-primary)" }}>{exp.name}</div>
-                      <div style={{ fontSize: 12, color: "var(--ink-secondary)", marginTop: 2 }}>
-                        {(exp.question_patterns || []).slice(0, 3).join(" / ") || exp.summary || "-"}
-                      </div>
-                    </td>
-                    <td>
-                      <div style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>
-                        {(exp.protocol_kinds || []).map((pk) => (
-                          <span key={pk} className="tag" style={{ fontSize: 11 }}>
-                            {RECIPE_PROTOCOL_LABEL[pk] ? tr(RECIPE_PROTOCOL_LABEL[pk][0], RECIPE_PROTOCOL_LABEL[pk][1]) : pk}
-                          </span>
-                        ))}
-                      </div>
-                    </td>
-                    <td>
-                      <span className={`tag ${trust.cls}`}>{trust.label}</span>
-                    </td>
-                    <td className="mono tabular" style={{ color: "var(--ink-secondary)" }}>
-                      {exp.success_count}
-                    </td>
-                    <td style={{ textAlign: "right" }}>
-                      <div style={{ display: "inline-flex", gap: 6 }}>
-                        {exp.trust_status !== "verified" && !exp.ontology_id && (
+          <div className="panel" style={{ padding: 0, overflow: "hidden" }}>
+            <table className="table-clean">
+              <thead>
+                <tr>
+                  <th>{tr("方案与问法", "Recipe")}</th>
+                  <th style={{ width: 120 }}>{tr("协议", "Protocols")}</th>
+                  <th style={{ width: 92 }}>{tr("状态", "Status")}</th>
+                  <th style={{ width: 64 }}>{tr("复用", "Hits")}</th>
+                  <th style={{ width: 112, textAlign: "right" }}>{tr("操作", "Actions")}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {experiences.map((exp) => {
+                  const trustMeta = RECIPE_TRUST_META[exp.trust_status];
+                  const trust = trustMeta
+                    ? { label: tr(trustMeta.labelZh, trustMeta.labelEn), cls: trustMeta.cls }
+                    : { label: exp.trust_status, cls: "" };
+                  return (
+                    <tr key={exp.id}>
+                      <td>
+                        <div style={{ fontWeight: 500, color: "var(--ink-primary)" }}>{exp.name}</div>
+                        <div style={{ fontSize: 12, color: "var(--ink-muted)", marginTop: 2 }}>
+                          {(exp.question_patterns || []).slice(0, 3).join(" / ") || exp.summary || "—"}
+                        </div>
+                      </td>
+                      <td style={{ fontSize: 12, color: "var(--ink-secondary)" }}>
+                        {(exp.protocol_kinds || [])
+                          .map((pk) =>
+                            RECIPE_PROTOCOL_LABEL[pk] ? tr(RECIPE_PROTOCOL_LABEL[pk][0], RECIPE_PROTOCOL_LABEL[pk][1]) : pk,
+                          )
+                          .join(" · ") || "—"}
+                      </td>
+                      <td>
+                        <span className={`tag ${trust.cls}`}>{trust.label}</span>
+                      </td>
+                      <td className="mono tabular" style={{ color: "var(--ink-secondary)" }}>
+                        {exp.success_count}
+                      </td>
+                      <td style={{ textAlign: "right" }}>
+                        <div style={{ display: "inline-flex", gap: 6 }}>
+                          {exp.trust_status !== "verified" && !exp.ontology_id && (
+                            <button
+                              type="button"
+                              className="btn btn-sm"
+                              disabled={busy}
+                              onClick={async () => {
+                                setBusy(true);
+                                try {
+                                  await api.verifyExperience(namespaceSlug, exp.id);
+                                  await onReload();
+                                  onBanner(tr(`方案「${exp.name}」已提交评审`, `Recipe "${exp.name}" submitted for review`));
+                                } finally {
+                                  setBusy(false);
+                                }
+                              }}
+                            >
+                              {tr("提审", "Review")}
+                            </button>
+                          )}
                           <button
                             type="button"
-                            className="btn btn-sm"
+                            className="btn btn-ghost btn-icon"
+                            hidden={Boolean(exp.ontology_id)}
+                            title={tr("删除方案", "Delete recipe")}
                             disabled={busy}
                             onClick={async () => {
+                              if (
+                                !(await approve(
+                                  tr(`删除方案「${exp.name}」`, `Delete recipe "${exp.name}"`),
+                                  tr("删除后问答台将不再复用该跨源路径。", "This removes the saved execution path."),
+                                  tr("确认删除", "Delete"),
+                                ))
+                              ) {
+                                return;
+                              }
                               setBusy(true);
                               try {
-                                await api.verifyExperience(namespaceSlug, exp.id);
+                                await api.deleteExperience(namespaceSlug, exp.id);
                                 await onReload();
-                                onBanner(
-                                  tr(
-                                    `经验「${exp.name}」已提交评审，试算并发布后即可复用。`,
-                                    `Recipe "${exp.name}" submitted for review.`,
-                                  ),
-                                );
+                                onBanner(tr(`已删除方案「${exp.name}」`, `Deleted recipe "${exp.name}"`));
                               } finally {
                                 setBusy(false);
                               }
                             }}
                           >
-                            {tr("提交评审", "Submit Review")}
+                            <Trash2 size={13} strokeWidth={1.5} color="var(--sem-negative)" />
                           </button>
-                        )}
-                        <button
-                          type="button"
-                          className="btn btn-sm"
-                          hidden={Boolean(exp.ontology_id)}
-                          title={tr("删除经验", "Delete recipe")}
-                          disabled={busy}
-                          onClick={async () => {
-                            if (
-                              !(await approve(
-                                tr(`删除计算方案「${exp.name}」`, `Delete recipe "${exp.name}"`),
-                                tr("删除后问答台将不再复用该跨源计算路径。", "This removes the saved cross-source execution path."),
-                                tr("确认删除", "Delete"),
-                              ))
-                            ) {
-                              return;
-                            }
-                            setBusy(true);
-                            try {
-                              await api.deleteExperience(namespaceSlug, exp.id);
-                              await onReload();
-                              onBanner(tr(`已删除经验「${exp.name}」。`, `Deleted recipe "${exp.name}".`));
-                            } finally {
-                              setBusy(false);
-                            }
-                          }}
-                        >
-                          <Trash2 size={13} strokeWidth={1.5} />
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
         )}
-      </div>
+      </SlideOverDrawer>
     </>
   );
 }

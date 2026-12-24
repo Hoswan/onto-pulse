@@ -127,7 +127,7 @@ export function CommandPalette({
       { kind: "view", id: "inbox", label: tr("我的待办", "My Inbox"), meta: tr("页面", "View") },
       { kind: "view", id: "live", label: tr("本体资产 · 探索器", "Ontology Assets · Explorer"), meta: tr("页面", "View") },
       { kind: "view", id: "metrics", label: tr("本体资产 · 指标口径", "Ontology Assets · Metrics"), meta: tr("页面", "View") },
-      { kind: "view", id: "playbooks", label: tr("本体资产 · 场景手册", "Ontology Assets · Playbooks"), meta: tr("页面", "View") },
+      { kind: "view", id: "playbooks", label: tr("本体 · 知识库", "Ontology · Knowledge"), meta: tr("页面", "View") },
       { kind: "view", id: "ontologies", label: tr("本体资产 · 版本与视图", "Ontology Assets · Versions & Views"), meta: tr("页面", "View") },
       ...(isBuilder
         ? [

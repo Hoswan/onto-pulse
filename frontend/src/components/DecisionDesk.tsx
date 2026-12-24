@@ -490,54 +490,63 @@ ${goal}`,
       <div className="desk-inner">
         {mining && <h1>{tr("本体挖掘", "Ontology Mining")}</h1>}
         <div className="desk-line">
-          {reader ? (
-            <span className="desk-kicker">
-              {tr("按当前账号的授权范围查询", "Querying within your account's authorized scope")}
-            </span>
-          ) : (
-            <span className="desk-kicker">
-              <span className={ready === sources.length && ready ? "dot-on" : "dot-off"} />
-              {sources.length
-                ? tr(`${ready} / ${sources.length} 个来源已就绪`, `${ready} / ${sources.length} sources ready`)
-                : tr("尚未接入数据", "No sources connected")}
-            </span>
-          )}
-          {builder && sources.length > 0 && (
-            <span className="runtime-state" title={online?.display_name}>
-              {online
-                ? tr(
-                    `${online.display_name || online.provider} 在线`,
-                    `${online.display_name || online.provider} online`,
-                  )
-                : agents.some((a) => a.status === "busy")
-                  ? tr("助手正在处理任务", "Assistant busy")
-                  : tr("本地助手离线", "Local assistant offline")}
-            </span>
-          )}
-          {domains.length > 1 && (
-            <select
-              disabled={blocked}
-              aria-label={tr("业务域", "Business domain")}
-              value={domain}
-              onChange={(e) => {
-                setAnswer(undefined);
-                setQuestion("");
-                setSelectedDomain(e.target.value);
-                setTrial(undefined);
-              }}
-            >
-              {domains.map((o) => (
-                <option key={o.id} value={o.slug}>
-                  {o.name}
-                </option>
-              ))}
-            </select>
-          )}
-          {builder && sources.length > 0 && (
-            <button className="btn btn-ghost" onClick={add} disabled={blocked}>
-              {tr("接入数据", "Add Source")}
-            </button>
-          )}
+          <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
+            {reader ? (
+              <span className="desk-kicker">
+                {tr("按当前账号的授权范围查询", "Querying within your account's authorized scope")}
+              </span>
+            ) : (
+              <span className="desk-kicker">
+                <span className={ready === sources.length && ready ? "dot-on" : "dot-off"} />
+                {sources.length
+                  ? tr(`${ready} / ${sources.length} 个来源已就绪`, `${ready} / ${sources.length} sources ready`)
+                  : tr("尚未接入数据", "No sources connected")}
+              </span>
+            )}
+            {builder && sources.length > 0 && (
+              <>
+                <span style={{ color: "var(--ink-muted)", opacity: 0.45 }}>·</span>
+                <span className="runtime-state" title={online?.display_name}>
+                  {online
+                    ? tr(
+                        `${online.display_name || online.provider} 在线`,
+                        `${online.display_name || online.provider} online`,
+                      )
+                    : agents.some((a) => a.status === "busy")
+                      ? tr("助手正在处理任务", "Assistant busy")
+                      : tr("本地助手离线", "Local assistant offline")}
+                </span>
+              </>
+            )}
+          </div>
+          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+            {domains.length > 1 && (
+              <select
+                className="ns-select"
+                style={{ width: "auto", height: 30, fontSize: 12.5 }}
+                disabled={blocked}
+                aria-label={tr("业务域", "Business domain")}
+                value={domain}
+                onChange={(e) => {
+                  setAnswer(undefined);
+                  setQuestion("");
+                  setSelectedDomain(e.target.value);
+                  setTrial(undefined);
+                }}
+              >
+                {domains.map((o) => (
+                  <option key={o.id} value={o.slug}>
+                    {o.name}
+                  </option>
+                ))}
+              </select>
+            )}
+            {builder && sources.length > 0 && (
+              <button type="button" className="btn btn-sm" onClick={add} disabled={blocked}>
+                {tr("添加数据源", "Add Source")}
+              </button>
+            )}
+          </div>
         </div>
         {!reader && !live && (mining || !sources.length) && (
           <ol className="desk-flow" aria-label={tr("首次接入进度", "Onboarding progress")}>

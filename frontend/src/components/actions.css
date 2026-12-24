@@ -28,8 +28,9 @@
   border-color: currentColor;
 }
 .action-page {
-  max-width: 1040px;
-  margin: 0 auto;
+  width: 100%;
+  max-width: 1560px;
+  margin: 0;
 }
 .action-page h2 {
   margin: 28px 0 12px;

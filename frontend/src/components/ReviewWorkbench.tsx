@@ -1238,36 +1238,59 @@ export function ReviewWorkbench({
                   </div>
                 )}
 
-                {selectedItem.entity_kind === "conflict" && (
-                  <div className="decision-section">
-                    <div className="decision-sec-title">
-                      {tr("变更内容 · 冲突详情与涉及来源", "Change Details · Conflict Details & Sources")}
-                    </div>
-                    {Boolean(selectedItem.payload_json.description) && (
-                      <p className="decision-body-text">
-                        {renderInlineRichText(String(selectedItem.payload_json.description))}
-                      </p>
-                    )}
-                    {Array.isArray(selectedItem.payload_json.involved_refs) &&
-                      (selectedItem.payload_json.involved_refs as Array<Record<string, unknown>>).length > 0 && (
-                        <div className="decision-evidence-grid" style={{ marginTop: 8 }}>
-                          {(selectedItem.payload_json.involved_refs as Array<Record<string, unknown>>).map((ref, idx) => (
-                            <div key={idx} className="decision-evidence-card">
-                              <div className="decision-evidence-head">
-                                <span className="tag">{String(ref.source || ref.type || `Source #${idx + 1}`)}</span>
-                                <span className="mono" style={{ fontSize: 11.5, color: "var(--ink-muted)" }}>
-                                  {String(ref.ref || ref.location || "")}
-                                </span>
+                {selectedItem.entity_kind === "conflict" && (() => {
+                  const descText = String(selectedItem.payload_json.description || "").trim();
+                  const showDesc =
+                    Boolean(descText) &&
+                    descText.replace(/[`'"\s]/g, "") !== confirmQuestion.replace(/[`'"\s]/g, "");
+                  const refs = Array.isArray(selectedItem.payload_json.involved_refs)
+                    ? (selectedItem.payload_json.involved_refs as Array<Record<string, unknown>>)
+                    : [];
+                  if (!showDesc && refs.length === 0) return null;
+                  const kindLabel = (k: string) => {
+                    if (k === "column" || k === "table" || k === "db" || k.startsWith("db_")) return tr("数据库", "Database");
+                    if (k === "code_enum" || k === "enum") return tr("代码枚举", "Code Enum");
+                    if (k === "code" || k === "ast" || k.startsWith("code_")) return tr("代码定义", "Code");
+                    if (k === "doc" || k === "document" || k.startsWith("doc_")) return tr("业务文档", "Document");
+                    return k || tr("来源", "Source");
+                  };
+                  return (
+                    <div className="decision-section">
+                      <div className="decision-sec-title">
+                        {tr("涉及来源与口径对照", "Involved Sources")}
+                      </div>
+                      {showDesc && (
+                        <p className="decision-body-text">
+                          {renderInlineRichText(descText)}
+                        </p>
+                      )}
+                      {refs.length > 0 && (
+                        <div className="decision-evidence-grid" style={{ marginTop: showDesc ? 8 : 0 }}>
+                          {refs.map((ref, idx) => {
+                            const kind = String(ref.kind || ref.source || ref.type || "");
+                            const anchor = String(ref.anchor || ref.ref || ref.location || "");
+                            const detail = String(ref.value || ref.definition || ref.summary || "");
+                            return (
+                              <div key={idx} className="decision-evidence-card">
+                                <div className="decision-evidence-head">
+                                  <span style={{ fontSize: 12, fontWeight: 500, color: "var(--ink-secondary)" }}>
+                                    {kindLabel(kind)}
+                                  </span>
+                                  {anchor && (
+                                    <span className="mono" style={{ fontSize: 12, color: "var(--ink-primary)" }}>
+                                      {anchor}
+                                    </span>
+                                  )}
+                                </div>
+                                {detail && <div className="decision-evidence-summary">{detail}</div>}
                               </div>
-                              <div className="decision-evidence-summary">
-                                {String(ref.value || ref.definition || ref.summary || JSON.stringify(ref))}
-                              </div>
-                            </div>
-                          ))}
+                            );
+                          })}
                         </div>
                       )}
-                  </div>
-                )}
+                    </div>
+                  );
+                })()}
 
                 {selectedItem.entity_kind === "recipe" && (
                   <div className="decision-section">

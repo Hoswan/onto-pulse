@@ -79,9 +79,9 @@ const VIEW_META: Record<
   playground: { group: "问答", groupEn: "Ask", label: "问答", labelEn: "Ask" },
   inbox: { group: "待办", groupEn: "Inbox", label: "待办", labelEn: "Inbox" },
   actions: { group: "待办", groupEn: "Inbox", label: "待办", labelEn: "Inbox" },
-  live: { group: "本体", groupEn: "Ontology", label: "对象图谱", labelEn: "Explorer" },
-  metrics: { group: "本体", groupEn: "Ontology", label: "指标口径", labelEn: "Metrics" },
-  playbooks: { group: "本体", groupEn: "Ontology", label: "场景手册", labelEn: "Playbooks" },
+  live: { group: "本体", groupEn: "Ontology", label: "对象图谱", labelEn: "Graph" },
+  metrics: { group: "本体", groupEn: "Ontology", label: "指标", labelEn: "Metrics" },
+  playbooks: { group: "本体", groupEn: "Ontology", label: "知识库", labelEn: "Knowledge" },
   ontologies: { group: "本体", groupEn: "Ontology", label: "对象图谱", labelEn: "Explorer" },
   sources: { group: "数据源", groupEn: "Sources", label: "数据源", labelEn: "Sources" },
   mine: { group: "数据源", groupEn: "Sources", label: "数据源", labelEn: "Sources" },
@@ -720,8 +720,8 @@ export function App() {
       {(
         [
           ["live", tr("对象图谱", "Graph")],
-          ["metrics", tr("指标口径", "Metrics")],
-          ["playbooks", tr("场景手册", "Playbooks")],
+          ["metrics", tr("指标", "Metrics")],
+          ["playbooks", tr("知识库", "Knowledge")],
         ] as const
       ).map(([k, label]) => (
         <button
@@ -1227,16 +1227,16 @@ export function App() {
                       )}
                     </p>
                   </div>
-                  <div style={{ display: "flex", gap: 8 }}>
+                  <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
                     {admin && !sources.length && (
-                      <button className="btn" disabled={busy} onClick={handleBootstrapDemo}>
+                      <button className="btn btn-sm" disabled={busy} onClick={handleBootstrapDemo}>
                         {tr("用订单示例体验", "Try OMS Demo")}
                       </button>
                     )}
                     {sources.length > 0 && (
-                      <button className="btn btn-primary" disabled={busy} onClick={() => setMiningDrawerOpen(true)}>
-                        <ScanSearch size={15} /> {tr("发起本体挖掘", "Start Ontology Mining")}
-                      </button>
+                      <span className="tabular" style={{ fontSize: 12.5, color: "var(--ink-muted)" }}>
+                        {tr(`共 ${sources.length} 个数据源`, `${sources.length} sources`)}
+                      </span>
                     )}
                   </div>
                 </div>

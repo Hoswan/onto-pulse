@@ -292,33 +292,29 @@ export function WorkflowGuideDrawer({ open, activeView, namespaceSlug, onClose, 
 
             {chapter === "assets" && (
               <div className="guide-section">
-                <h3>{tr("本体资产、场景手册（Playbook）与概念 Wiki", "Ontology Assets, Playbooks & Concept Wikis")}</h3>
+                <h3>{tr("本体图谱、指标与知识库", "Ontology Graph, Metrics & Knowledge")}</h3>
                 <p>
                   {tr(
-                    "「本体资产」面向全员开放（非管理员可只读查阅），统一收敛了图谱探索、指标词典、非结构化知识与语义视图：",
-                    "Ontology Assets is accessible to all workspace roles (read-only for consumers) and unifies the Explorer, Metrics, Playbooks/Wikis, and Semantic Views:",
+                    "「本体」面向全员开放（非管理员可只读查阅），统一整合对象图谱、治理指标与知识库：",
+                    "Ontology is accessible to all workspace roles (read-only for consumers) and brings together the Graph, Metrics, and Knowledge Library:",
                   )}
                 </p>
                 <ul className="guide-list">
                   <li>
-                    <strong>{tr("大规模三视图探索器：", "3-Mode Explorer: ")}</strong>
-                    {tr("支持「1 跳/2 跳焦点子图」「可搜索对象目录表」「域聚类与邻接矩阵」三种视图，上百个本体也不卡顿；右侧属性面板点「在问答台试查」会自动带入查询语句。", "Switch between Ego Focus Graph, Searchable Catalog Table, and Domain Matrix; click Test in Query Desk to jump with a prefilled query.")}
+                    <strong>{tr("全幅图谱与抽屉详情：", "Full-Bleed Graph & Drawer Inspector: ")}</strong>
+                    {tr("支持全图/1 跳/2 跳焦点图谱、对象目录与域矩阵，点击任意节点或连线右侧滑出详情抽屉，版本回滚与语义视图收在右上角「版本与视图」抽屉。", "Switch between Graph, Catalog, and Domain Matrix; click any node or edge to slide out details, and manage versions/views from the top-right drawer.")}
                   </li>
                   <li>
-                    <strong>{tr("整篇场景手册（绝不切块）：", "Whole-Doc Playbooks (Never Chunked): ")}</strong>
-                    {tr("把排障 SOP、合规排查流程整篇沉淀并绑定业务对象，消费侧 Agent 检索到后可一次读全，也支持从真实成功轨迹一键蒸馏生成提案。", "Store end-to-end SOPs whole so agents never lose critical steps to naive RAG chunking, or distill playbooks from successful traces.")}
-                  </li>
-                  <li>
-                    <strong>{tr("5 原语概念 Wiki：", "5-Primitive Concept Wikis: ")}</strong>
-                    {tr("每个对象、关系、算子、指标、动作均可挂载人机共读的业务释义文档，并支持在侧栏直接在线编辑和人工锁定。", "Attach human-and-agent readable Concept Wikis to objects, relations, operators, metrics, and actions with inline editing and human pinning.")}
+                    <strong>{tr("知识库（操作手册 + 概念词典）：", "Knowledge Library (Playbooks + Wikis): ")}</strong>
+                    {tr("操作手册整篇保留业务步骤与护栏，供消费 Agent 一次读全；概念词典挂载到每个对象、关系、算子、指标与动作，支持在线编辑与锁定。", "Store full operational Playbooks without chunking, and attach human-and-agent Concept Wikis to every ontology primitive.")}
                   </li>
                 </ul>
                 <div className="guide-actions-row">
                   <button type="button" className="btn btn-primary btn-sm" onClick={() => jump("live")}>
-                    {tr("进入本体探索器", "Open Ontology Explorer")} <ArrowRight size={13} />
+                    {tr("打开本体图谱", "Open Ontology Graph")} <ArrowRight size={13} />
                   </button>
                   <button type="button" className="btn btn-sm" onClick={() => jump("playbooks")}>
-                    {tr("查看场景手册", "Browse Playbooks")}
+                    {tr("打开知识库", "Open Knowledge")}
                   </button>
                 </div>
               </div>

@@ -2,14 +2,10 @@ import { useCallback, useEffect, useState } from "react";
 import {
   AlertTriangle,
   BookOpen,
-  Bot,
   Check,
-  FileText,
   Lock,
   Plus,
-  RefreshCw,
   Search,
-  Sparkles,
   Trash2,
   Unlock,
 } from "lucide-react";
@@ -27,17 +23,17 @@ interface Props {
   onBanner: (msg: string) => void;
 }
 
-const ORIGIN_LABEL: Record<string, { zh: string; en: string; color: string }> = {
-  extracted: { zh: "文档提炼", en: "Extracted", color: "#2563eb" },
-  synthesized: { zh: "自动生成", en: "Synthesized", color: "#7c3aed" },
-  trace_mined: { zh: "轨迹沉淀", en: "Trace Distilled", color: "#059669" },
-  manual: { zh: "人工维护", en: "Manual", color: "#334155" },
+const ORIGIN_LABEL: Record<string, { zh: string; en: string }> = {
+  extracted: { zh: "文档提炼", en: "Extracted" },
+  synthesized: { zh: "自动生成", en: "Synthesized" },
+  trace_mined: { zh: "轨迹沉淀", en: "Trace Distilled" },
+  manual: { zh: "人工维护", en: "Manual" },
 };
 
 const TARGET_KIND_LABEL: Record<string, { zh: string; en: string }> = {
   object: { zh: "对象", en: "Object" },
   relation: { zh: "关系", en: "Relation" },
-  operator: { zh: "查询算子", en: "Operator" },
+  operator: { zh: "算子", en: "Operator" },
   metric: { zh: "指标", en: "Metric" },
   action: { zh: "动作", en: "Action" },
 };
@@ -77,7 +73,6 @@ export function PlaybooksView({ namespaceSlug, initialSlug, onSelectSlug, onJump
   const [staleOnly, setStaleOnly] = useState(false);
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [copiedPrompt, setCopiedPrompt] = useState(false);
 
   // Published targets for zero-typo Wiki binding picker
   const [bindingOptions, setBindingOptions] = useState<
@@ -331,516 +326,454 @@ export function PlaybooksView({ namespaceSlug, initialSlug, onSelectSlug, onJump
   };
 
   return (
-    <div className="page-scroll">
-      <div className="page-container" style={{ maxWidth: 1280 }}>
-        <div className="page-header">
-          <div>
-            <h1 className="page-title">{tr("场景手册与概念 Wiki", "Playbooks & Concept Wikis")}</h1>
-            <p className="page-subtitle">
-              {tr(
-                "场景手册（Playbook）整篇保留业务步骤与护栏，供消费 Agent 入口自动匹配；概念 Wiki 挂载到对象、关系、查询算子、指标与动作，人机共读",
-                "Whole-document Playbooks preserve full multi-step procedures and guardrails for consumer Agents; Concept Wikis attach to objects, relations, query operators, metrics, and actions for both humans and Agents.",
-              )}
-            </p>
-          </div>
-          <div style={{ display: "flex", gap: 8, flexShrink: 0, alignItems: "center" }}>
+    <div className="kb-shell">
+      {/* Left Quiet Document Navigation Rail */}
+      <aside className="kb-sidebar">
+        <div className="kb-sidebar-head">
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+            <div className="segmented-control" style={{ flex: 1 }}>
+              <button
+                type="button"
+                className={`seg-btn ${mode === "playbook" ? "active" : ""}`}
+                style={{ flex: 1 }}
+                onClick={() => {
+                  setMode("playbook");
+                  setCreating(false);
+                  setEditing(false);
+                }}
+              >
+                {tr(`操作手册 (${playbooks.length})`, `Playbooks (${playbooks.length})`)}
+              </button>
+              <button
+                type="button"
+                className={`seg-btn ${mode === "wiki" ? "active" : ""}`}
+                style={{ flex: 1 }}
+                onClick={() => {
+                  setMode("wiki");
+                  setCreating(false);
+                  setEditing(false);
+                }}
+              >
+                {tr(`概念词典 (${wikis.length})`, `Wikis (${wikis.length})`)}
+              </button>
+            </div>
             <button
               type="button"
-              className="btn btn-primary"
-              onClick={() => {
-                const prompt =
-                  lang === "en"
-                    ? `Use onto-mine in workspace "${namespaceSlug}": extract whole-document Scenario Playbooks (entity_kind="playbook") from Runbooks/SOP docs and generate/upgrade Concept Wikis (entity_kind="wiki") bound to published objects, relations, operators, metrics, and actions, then submit via ontopulse proposal submit.`
-                    : `请使用 onto-mine 技能针对工作空间 "${namespaceSlug}"，结合已接入的业务文档与代码库自动提炼整篇场景手册（entity_kind="playbook"）及各对象/关系/算子/指标的概念 Wiki（entity_kind="wiki"），通过 ontopulse proposal submit 提交到变更评审，无需人工手写。`;
-                void navigator.clipboard?.writeText(prompt);
-                setCopiedPrompt(true);
-                window.setTimeout(() => setCopiedPrompt(false), 1800);
-              }}
+              className="btn btn-primary btn-icon"
+              disabled={busy}
+              onClick={startCreate}
+              title={mode === "playbook" ? tr("新建操作手册", "New playbook") : tr("新建概念词典", "New wiki")}
+              aria-label={tr("新建文档", "New document")}
             >
-              {copiedPrompt ? <Check size={14} strokeWidth={1.8} /> : <Bot size={14} strokeWidth={1.6} />}
-              {copiedPrompt
-                ? tr("已复制 Agent 提炼提示词", "Copied Agent Prompt")
-                : tr("复制 Agent 提炼提示词", "Copy Agent Mining Prompt")}
-            </button>
-            <button className="btn" disabled={busy} onClick={handleDistill}>
-              <Sparkles size={14} strokeWidth={1.6} /> {tr("从成功轨迹提炼", "Distill from Traces")}
-            </button>
-            <button className="btn" disabled={busy} onClick={startCreate}>
-              <Plus size={14} strokeWidth={1.6} />{" "}
-              {mode === "playbook" ? tr("手动新建手册", "Manual Playbook") : tr("手动新建 Wiki", "Manual Wiki")}
-            </button>
-          </div>
-        </div>
-
-        {/* Mode switch + filter bar */}
-        <div
-          className="card"
-          style={{
-            padding: "10px 14px",
-            marginBottom: 14,
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "space-between",
-            gap: 12,
-            flexWrap: "wrap",
-          }}
-        >
-          <div style={{ display: "flex", gap: 6 }}>
-            <button
-              className={`btn ${mode === "playbook" ? "btn-primary" : ""}`}
-              onClick={() => {
-                setMode("playbook");
-                setCreating(false);
-                setEditing(false);
-              }}
-            >
-              <BookOpen size={14} /> {tr(`场景手册（Playbook · ${playbooks.length}）`, `Playbooks (${playbooks.length})`)}
-            </button>
-            <button
-              className={`btn ${mode === "wiki" ? "btn-primary" : ""}`}
-              onClick={() => {
-                setMode("wiki");
-                setCreating(false);
-                setEditing(false);
-              }}
-            >
-              <FileText size={14} /> {tr(`概念 Wiki 总览（${wikis.length}）`, `Concept Wikis (${wikis.length})`)}
+              <Plus size={15} strokeWidth={1.7} />
             </button>
           </div>
 
-          <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-            <div style={{ position: "relative" }}>
-              <Search
-                size={13}
-                style={{
-                  position: "absolute",
-                  left: 10,
-                  top: "50%",
-                  transform: "translateY(-50%)",
-                  color: "var(--ink-muted)",
-                }}
-              />
-              <input
-                className="input"
-                style={{ paddingLeft: 28, width: 220, height: 32, fontSize: 12.5 }}
-                placeholder={
-                  mode === "playbook"
-                    ? tr("搜索场景、触发词或标题…", "Search playbooks, triggers, or titles…")
-                    : tr("搜索对象、算子或 Wiki…", "Search objects, operators, or wikis…")
-                }
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-              />
-            </div>
+          <div className="kb-search-box">
+            <Search size={14} strokeWidth={1.5} />
+            <input
+              placeholder={tr("搜索标题或内容", "Search documents")}
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+            />
+          </div>
+
+          <div className="kb-filter-row">
             <select
-              className="input"
-              style={{ height: 32, fontSize: 12.5, width: 132 }}
+              className="ns-select"
+              style={{ height: 28, fontSize: 12, flex: 1 }}
               value={originFilter}
               onChange={(e) => setOriginFilter(e.target.value)}
+              aria-label={tr("按来源筛选", "Filter by origin")}
             >
               <option value="">{tr("全部来源", "All origins")}</option>
               <option value="extracted">{tr("文档提炼", "Extracted")}</option>
               <option value="synthesized">{tr("自动生成", "Synthesized")}</option>
-              <option value="trace_mined">{tr("轨迹沉淀", "Trace Distilled")}</option>
+              <option value="trace_mined">{tr("轨迹沉淀", "Trace distilled")}</option>
               <option value="manual">{tr("人工维护", "Manual")}</option>
             </select>
-            <label style={{ display: "flex", alignItems: "center", gap: 4, fontSize: 12.5, color: "var(--ink-secondary)" }}>
-              <input
-                type="checkbox"
-                checked={staleOnly}
-                onChange={(e) => setStaleOnly(e.target.checked)}
-              />
-              {tr("仅看过期", "Stale only")}
+            <label
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                gap: 5,
+                fontSize: 12,
+                color: "var(--ink-muted)",
+                cursor: "pointer",
+                whiteSpace: "nowrap",
+              }}
+            >
+              <input type="checkbox" checked={staleOnly} onChange={(e) => setStaleOnly(e.target.checked)} />
+              {tr("仅待复核", "Stale")}
             </label>
-            <button className="btn btn-ghost btn-icon" onClick={() => void loadData()} title={tr("刷新", "Refresh")}>
-              <RefreshCw size={14} />
-            </button>
           </div>
         </div>
 
-        {/* Split Master-Detail layout */}
-        <div style={{ display: "grid", gridTemplateColumns: "330px 1fr", gap: 16, alignItems: "start" }}>
-          {/* Left list */}
-          <div className="card" style={{ padding: 8, maxHeight: "70vh", overflowY: "auto" }}>
-            {loading && activeList.length === 0 ? (
-              <div style={{ padding: 24, textAlign: "center", color: "var(--ink-muted)", fontSize: 13 }}>
-                {tr("正在加载…", "Loading…")}
-              </div>
-            ) : activeList.length === 0 ? (
-              <div style={{ padding: 24, textAlign: "center", color: "var(--ink-muted)", fontSize: 13 }}>
-                {mode === "playbook"
-                  ? tr(
-                      "暂无场景手册。可接入 Runbook/排查文档重新挖掘、从成功轨迹提炼，或点击右上角手动新建。",
-                      "No playbooks yet. Connect Runbook/procedure docs and mine, distill from verified traces, or create one manually.",
-                    )
-                  : tr(
-                      "暂无概念 Wiki。运行一次本体挖掘后，系统会为每个对象、关系、算子与指标自动生成人机可读 Wiki。",
-                      "No concept wikis yet. Run ontology mining to auto-synthesize wikis for every object, relation, operator, and metric.",
-                    )}
-              </div>
-            ) : (
-              <div style={{ display: "grid", gap: 6 }}>
-                {activeList.map((item) => {
-                  const orig = ORIGIN_LABEL[item.origin] || ORIGIN_LABEL.manual;
-                  const active = !creating && item.slug === selectedSlug;
-                  return (
-                    <button
-                      key={item.slug}
-                      onClick={() => {
-                        setCreating(false);
-                        setEditing(false);
-                        setSelectedSlug(item.slug);
-                      }}
-                      style={{
-                        textAlign: "left",
-                        padding: "10px 12px",
-                        borderRadius: 8,
-                        border: active ? "1px solid var(--accent)" : "1px solid var(--border-subtle)",
-                        background: active ? "rgba(37,99,235,0.06)" : "var(--bg-surface)",
-                        cursor: "pointer",
-                      }}
-                    >
-                      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 6 }}>
-                        <strong style={{ fontSize: 13, color: "var(--ink-primary)", lineHeight: 1.35 }}>
-                          {item.title}
-                        </strong>
-                        {item.human_pinned && <Lock size={12} color="var(--ink-muted)" />}
-                      </div>
-                      <div style={{ display: "flex", gap: 5, flexWrap: "wrap", marginTop: 6 }}>
-                        <span
-                          className="tag"
-                          style={{ fontSize: 10.5, color: orig.color, borderColor: `${orig.color}33` }}
-                        >
-                          {originText(item.origin)}
-                        </span>
-                        {item.is_stale && (
-                          <span className="tag" style={{ fontSize: 10.5, color: "#b45309", borderColor: "#f59e0b55" }}>
-                            {tr("待复核", "Stale")}
-                          </span>
-                        )}
-                        {item.bindings.slice(0, 2).map((b, i) => (
-                          <span key={i} className="tag mono" style={{ fontSize: 10.5 }}>
-                            {targetKindText(b.target_kind)}:{b.target_name}
-                          </span>
-                        ))}
-                      </div>
-                      {item.summary && (
-                        <div
-                          style={{
-                            fontSize: 12,
-                            color: "var(--ink-secondary)",
-                            marginTop: 5,
-                            display: "-webkit-box",
-                            WebkitLineClamp: 2,
-                            WebkitBoxOrient: "vertical",
-                            overflow: "hidden",
-                          }}
-                        >
-                          {item.summary}
-                        </div>
-                      )}
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-
-          {/* Right detail / editor */}
-          <div className="card" style={{ padding: 20 }}>
-            {editing ? (
-              <div style={{ display: "grid", gap: 12 }}>
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                  <h2 style={{ margin: 0, fontSize: 16 }}>
-                    {creating
-                      ? mode === "playbook"
-                        ? tr("新建场景手册（Playbook）", "New Playbook")
-                        : tr("新建概念 Wiki", "New Concept Wiki")
-                      : tr(`编辑：${detail?.title}`, `Edit: ${detail?.title}`)}
-                  </h2>
-                  <div style={{ display: "flex", gap: 8 }}>
-                    <button
-                      className="btn"
-                      onClick={() => {
-                        setEditing(false);
-                        setCreating(false);
-                      }}
-                    >
-                      {tr("取消", "Cancel")}
-                    </button>
-                    <button className="btn btn-primary" disabled={busy} onClick={handleSave}>
-                      <Check size={14} /> {tr("保存", "Save")}
-                    </button>
-                  </div>
-                </div>
-                <input
-                  className="input"
-                  placeholder={tr("标题", "Title")}
-                  value={draftTitle}
-                  onChange={(e) => setDraftTitle(e.target.value)}
-                />
-                <input
-                  className="input"
-                  placeholder={tr("一句话摘要（用于列表和轻量披露）", "One-line summary for compact discovery")}
-                  value={draftSummary}
-                  onChange={(e) => setDraftSummary(e.target.value)}
-                />
-                {mode === "playbook" ? (
-                  <>
-                    <input
-                      className="input"
-                      placeholder={tr("适用场景说明（when_to_use）", "When to use this playbook")}
-                      value={draftWhen}
-                      onChange={(e) => setDraftWhen(e.target.value)}
-                    />
-                    <input
-                      className="input"
-                      placeholder={tr("典型触发问法（用逗号分隔）", "Trigger phrases (comma-separated)")}
-                      value={draftTriggers}
-                      onChange={(e) => setDraftTriggers(e.target.value)}
-                    />
-                  </>
-                ) : (
-                  creating && (
-                    <div style={{ display: "flex", gap: 8 }}>
-                      <select
-                        className="input"
-                        style={{ width: 150 }}
-                        value={draftTargetKind}
-                        onChange={(e) => {
-                          setDraftTargetKind(
-                            e.target.value as "object" | "relation" | "operator" | "metric" | "action",
-                          );
-                          setDraftTargetName("");
-                        }}
-                      >
-                        <option value="object">{tr("业务对象", "Business Object")}</option>
-                        <option value="relation">{tr("对象关系", "Relation")}</option>
-                        <option value="operator">{tr("查询算子", "Query Operator")}</option>
-                        <option value="metric">{tr("治理指标", "Governed Metric")}</option>
-                        <option value="action">{tr("业务动作", "Write Action")}</option>
-                      </select>
-                      {(bindingOptions[draftTargetKind] || []).length > 0 ? (
-                        <select
-                          className="input mono"
-                          style={{ flex: 1 }}
-                          value={draftTargetName}
-                          onChange={(e) => {
-                            const val = e.target.value;
-                            setDraftTargetName(val);
-                            if (val && !draftTitle.trim()) {
-                              setDraftTitle(tr(`${val} 概念说明`, `${val} Concept Wiki`));
-                            }
-                          }}
-                        >
-                          <option value="">
-                            {tr("选择要挂载的已发布目标…", "Select published target to bind…")}
-                          </option>
-                          {(bindingOptions[draftTargetKind] || []).map((opt) => (
-                            <option key={opt.name} value={opt.name}>
-                              {opt.label}
-                            </option>
-                          ))}
-                        </select>
-                      ) : (
-                        <input
-                          className="input"
-                          style={{ flex: 1 }}
-                          placeholder={tr(
-                            "暂无该类型已发布资产，可手动输入目标名称",
-                            "No published targets of this kind yet — enter target name",
-                          )}
-                          value={draftTargetName}
-                          onChange={(e) => setDraftTargetName(e.target.value)}
-                        />
-                      )}
-                    </div>
-                  )
-                )}
-                <textarea
-                  className="textarea mono"
-                  rows={14}
-                  style={{ minHeight: 360, fontSize: 13, lineHeight: 1.6 }}
-                  value={draftMarkdown}
-                  onChange={(e) => setDraftMarkdown(e.target.value)}
-                />
-              </div>
-            ) : detail ? (
-              <div style={{ display: "grid", gap: 14 }}>
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 12 }}>
-                  <div>
-                    <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 6 }}>
-                      <span className="tag">
-                        {detail.kind === "playbook" ? tr("场景手册", "Playbook") : tr("概念 Wiki", "Concept Wiki")}
-                      </span>
-                      <span className="tag">{originText(detail.origin)}</span>
-                      <span className="tag mono">{detail.slug}</span>
-                      {detail.human_pinned && <span className="tag">{tr("已人工锁定", "Pinned")}</span>}
-                    </div>
-                    <h2 style={{ margin: 0, fontSize: 18 }}>{detail.title}</h2>
-                    {detail.summary && (
-                      <p style={{ margin: "6px 0 0", fontSize: 13, color: "var(--ink-secondary)" }}>
-                        {detail.summary}
-                      </p>
-                    )}
-                  </div>
-                  <div style={{ display: "flex", gap: 6, flexShrink: 0 }}>
-                    <button className="btn" disabled={busy} onClick={() => void handleTogglePin(detail)}>
-                      {detail.human_pinned ? <Unlock size={13} /> : <Lock size={13} />}
-                      {detail.human_pinned ? tr("解除锁定", "Unpin") : tr("人工锁定", "Pin")}
-                    </button>
-                    <button className="btn btn-primary" disabled={busy} onClick={() => startEdit(detail)}>
-                      {tr("编辑内容", "Edit")}
-                    </button>
-                    <button
-                      className="btn"
-                      style={{ color: "var(--sem-negative)" }}
-                      disabled={busy}
-                      title={tr("删除文档", "Delete document")}
-                      onClick={() =>
-                        void (async () => {
-                          if (
-                            !(await approve(
-                              tr(`删除「${detail.title}」`, `Delete "${detail.title}"`),
-                              tr(
-                                "删除后将解除该文档与所有本体资产的关联，且不可恢复。",
-                                "This removes the document and unbinds all linked ontology elements permanently.",
-                              ),
-                              tr("确认删除", "Delete"),
-                            ))
-                          ) {
-                            return;
-                          }
-                          setBusy(true);
-                          try {
-                            await api.deleteKnowledgeDoc(namespaceSlug, detail.slug);
-                            setSelectedSlug("");
-                            setDetail(null);
-                            onBanner(tr(`已删除「${detail.title}」`, `Deleted "${detail.title}"`));
-                            await loadData();
-                          } catch (e) {
-                            onBanner((e as Error).message);
-                          } finally {
-                            setBusy(false);
-                          }
-                        })()
-                      }
-                    >
-                      <Trash2 size={13} />
-                      {tr("删除", "Delete")}
-                    </button>
-                  </div>
-                </div>
-
-                {detail.is_stale && (
-                  <div
-                    style={{
-                      display: "flex",
-                      alignItems: "center",
-                      justifyContent: "space-between",
-                      gap: 10,
-                      padding: "10px 12px",
-                      borderRadius: 8,
-                      background: "rgba(245,158,11,0.1)",
-                      border: "1px solid rgba(245,158,11,0.3)",
-                      fontSize: 12.5,
-                      color: "#92400e",
-                    }}
-                  >
-                    <span style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                      <AlertTriangle size={14} />{" "}
-                      {detail.stale_reason || tr("关联的底层资产或本体已变化，请复核", "Bound source or ontology element drifted — review required")}
-                    </span>
-                    <button className="btn" disabled={busy} onClick={() => void handleClearStale(detail)}>
-                      {tr("标记已复核", "Mark Reviewed")}
-                    </button>
-                  </div>
-                )}
-
-                {detail.when_to_use && (
-                  <div style={{ padding: "10px 12px", borderRadius: 8, background: "var(--bg-muted)", fontSize: 12.5 }}>
-                    <strong>{tr("适用场景：", "When to use: ")}</strong>
-                    {detail.when_to_use}
-                    {detail.triggers.length > 0 && (
-                      <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 6 }}>
-                        {detail.triggers.map((t, i) => (
-                          <span key={i} className="tag" style={{ fontSize: 11 }}>
-                            {t}
-                          </span>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                )}
-
-                {detail.bindings.length > 0 && (
-                  <div>
-                    <div style={{ fontSize: 12, fontWeight: 600, color: "var(--ink-muted)", marginBottom: 6 }}>
-                      {tr(`关联本体资产（${detail.bindings.length}）`, `Bound Ontology Elements (${detail.bindings.length})`)}
-                    </div>
-                    <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-                      {detail.bindings.map((b, i) => (
-                        <span key={i} className="tag mono" style={{ fontSize: 11.5 }}>
-                          {targetKindText(b.target_kind)} · {b.target_name}
-                        </span>
-                      ))}
-                    </div>
-                  </div>
-                )}
-
-                <div>
-                  <div style={{ fontSize: 12, fontWeight: 600, color: "var(--ink-muted)", marginBottom: 6 }}>
-                    {tr("完整正文（人机共读，消费侧绝不切块截断）", "Full Document (Human & Agent readable — never truncated on consumption)")}
-                  </div>
-                  <div
-                    className="panel"
-                    style={{
-                      padding: "16px 20px",
-                      maxHeight: "52vh",
-                      overflowY: "auto",
-                      background: "var(--bg-surface)",
-                    }}
-                  >
-                    <MarkdownText content={detail.content_markdown} />
-                  </div>
-                </div>
-
-                {detail.source_anchors.length > 0 && (
-                  <div style={{ fontSize: 11.5, color: "var(--ink-muted)" }}>
-                    {tr("证据锚点：", "Evidence anchors:")}
-                    {detail.source_anchors.map((a, i) => (
-                      <span key={i} className="mono" style={{ marginLeft: 8 }}>
-                        {a}
-                      </span>
-                    ))}
-                  </div>
-                )}
-
-                <div
-                  className="mono"
-                  style={{
-                    fontSize: 11.5,
-                    color: "var(--ink-muted)",
-                    paddingTop: 8,
-                    borderTop: "1px solid var(--border-subtle)",
+        <div className="kb-list">
+          {loading && activeList.length === 0 ? (
+            <div style={{ padding: 24, textAlign: "center", color: "var(--ink-muted)", fontSize: 13 }}>
+              {tr("加载中…", "Loading…")}
+            </div>
+          ) : activeList.length === 0 ? (
+            <div style={{ padding: "28px 16px", textAlign: "center", color: "var(--ink-muted)", fontSize: 13, lineHeight: 1.65 }}>
+              {mode === "playbook"
+                ? tr("暂无操作手册。可接入文档运行挖掘，或点击右上角 + 新建。", "No playbooks yet. Connect docs and mine, or click + above.")
+                : tr("暂无概念词典。本体挖掘后会自动为对象、关系与指标生成说明。", "No concept wikis yet. Run ontology mining to synthesize them.")}
+            </div>
+          ) : (
+            activeList.map((item) => {
+              const active = !creating && item.slug === selectedSlug;
+              const boundPreview = item.bindings
+                .slice(0, 2)
+                .map((b) => b.target_name)
+                .join(", ");
+              return (
+                <button
+                  key={item.slug}
+                  type="button"
+                  className={`kb-item ${active ? "is-active" : ""}`}
+                  onClick={() => {
+                    setCreating(false);
+                    setEditing(false);
+                    setSelectedSlug(item.slug);
                   }}
                 >
-                  {tr("CLI 读取：", "CLI: ")}
-                  {detail.kind === "playbook"
-                    ? `ontopulse playbook show ${detail.slug}`
-                    : detail.bindings[0]
-                      ? `ontopulse schema wiki ${detail.bindings[0].target_name}`
-                      : `ontopulse schema wiki ${detail.slug}`}
-                </div>
+                  <div className="kb-item-title">
+                    <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                      {item.title}
+                    </span>
+                    <span style={{ display: "inline-flex", alignItems: "center", gap: 5, flexShrink: 0 }}>
+                      {item.is_stale && <span className="status-dot warning" title={tr("待复核", "Stale")} />}
+                      {item.human_pinned && <Lock size={12} color="var(--ink-muted)" />}
+                    </span>
+                  </div>
+                  <div className="kb-item-meta">
+                    <span>{originText(item.origin)}</span>
+                    {boundPreview && (
+                      <>
+                        <span>·</span>
+                        <span className="mono">{boundPreview}</span>
+                      </>
+                    )}
+                  </div>
+                </button>
+              );
+            })
+          )}
+        </div>
+
+        <div
+          style={{
+            padding: "10px 12px",
+            borderTop: "1px solid var(--border-hairline)",
+            display: "flex",
+            justifyContent: "space-between",
+            alignItems: "center",
+            gap: 8,
+          }}
+        >
+          <button
+            type="button"
+            className="btn btn-ghost btn-sm"
+            style={{ width: "100%", justifyContent: "center" }}
+            disabled={busy}
+            onClick={handleDistill}
+          >
+            {tr("从成功轨迹提炼手册", "Distill from verified traces")}
+          </button>
+        </div>
+      </aside>
+
+      {/* Right Full-Height Editorial Reading & Editing Canvas */}
+      <main className="kb-reader">
+        {editing ? (
+          <div className="kb-article" style={{ display: "grid", gap: 14 }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12 }}>
+              <h2 style={{ margin: 0, fontSize: 18 }}>
+                {creating
+                  ? mode === "playbook"
+                    ? tr("新建操作手册", "New Playbook")
+                    : tr("新建概念词典", "New Concept Wiki")
+                  : tr(`编辑：${detail?.title}`, `Edit: ${detail?.title}`)}
+              </h2>
+              <div style={{ display: "flex", gap: 8 }}>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() => {
+                    setEditing(false);
+                    setCreating(false);
+                  }}
+                >
+                  {tr("取消", "Cancel")}
+                </button>
+                <button type="button" className="btn btn-primary btn-sm" disabled={busy} onClick={handleSave}>
+                  <Check size={14} /> {tr("保存", "Save")}
+                </button>
+              </div>
+            </div>
+
+            <input
+              className="input"
+              placeholder={tr("文档标题", "Document title")}
+              value={draftTitle}
+              onChange={(e) => setDraftTitle(e.target.value)}
+            />
+            <input
+              className="input"
+              placeholder={tr("一句话摘要", "One-line summary")}
+              value={draftSummary}
+              onChange={(e) => setDraftSummary(e.target.value)}
+            />
+
+            {mode === "playbook" ? (
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
+                <input
+                  className="input"
+                  placeholder={tr("适用场景说明", "When to use")}
+                  value={draftWhen}
+                  onChange={(e) => setDraftWhen(e.target.value)}
+                />
+                <input
+                  className="input"
+                  placeholder={tr("触发问法（逗号分隔）", "Trigger phrases (comma-separated)")}
+                  value={draftTriggers}
+                  onChange={(e) => setDraftTriggers(e.target.value)}
+                />
               </div>
             ) : (
-              <div style={{ padding: 36, textAlign: "center", color: "var(--ink-muted)", fontSize: 13 }}>
-                {tr("从左侧选择一份场景手册或概念 Wiki 查看完整内容，或点击右上角新建。", "Select a Playbook or Concept Wiki on the left, or click New in the top right.")}
+              creating && (
+                <div style={{ display: "flex", gap: 8 }}>
+                  <select
+                    className="input"
+                    style={{ width: 148 }}
+                    value={draftTargetKind}
+                    onChange={(e) => {
+                      setDraftTargetKind(
+                        e.target.value as "object" | "relation" | "operator" | "metric" | "action",
+                      );
+                      setDraftTargetName("");
+                    }}
+                  >
+                    <option value="object">{tr("业务对象", "Business Object")}</option>
+                    <option value="relation">{tr("对象关系", "Relation")}</option>
+                    <option value="operator">{tr("查询算子", "Query Operator")}</option>
+                    <option value="metric">{tr("治理指标", "Governed Metric")}</option>
+                    <option value="action">{tr("业务动作", "Write Action")}</option>
+                  </select>
+                  {(bindingOptions[draftTargetKind] || []).length > 0 ? (
+                    <select
+                      className="input mono"
+                      style={{ flex: 1 }}
+                      value={draftTargetName}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setDraftTargetName(val);
+                        if (val && !draftTitle.trim()) {
+                          setDraftTitle(tr(`${val} 概念说明`, `${val} Concept Wiki`));
+                        }
+                      }}
+                    >
+                      <option value="">{tr("选择关联对象…", "Select target to bind…")}</option>
+                      {(bindingOptions[draftTargetKind] || []).map((opt) => (
+                        <option key={opt.name} value={opt.name}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    <input
+                      className="input"
+                      style={{ flex: 1 }}
+                      placeholder={tr("输入关联目标名称", "Enter target name")}
+                      value={draftTargetName}
+                      onChange={(e) => setDraftTargetName(e.target.value)}
+                    />
+                  )}
+                </div>
+              )
+            )}
+
+            <textarea
+              className="textarea mono"
+              rows={16}
+              style={{ minHeight: 420, fontSize: 13.5, lineHeight: 1.65 }}
+              value={draftMarkdown}
+              onChange={(e) => setDraftMarkdown(e.target.value)}
+            />
+          </div>
+        ) : detail ? (
+          <article className="kb-article">
+            <header className="kb-article-header">
+              <div style={{ minWidth: 0 }}>
+                <h1 className="kb-article-title">{detail.title}</h1>
+                {/* Single calm editorial metadata line — zero badge soup */}
+                <div className="kb-article-meta">
+                  <span>{detail.kind === "playbook" ? tr("操作手册", "Playbook") : tr("概念词典", "Concept Wiki")}</span>
+                  <span className="kb-meta-sep">·</span>
+                  <span>{originText(detail.origin)}</span>
+                  {detail.bindings.length > 0 && (
+                    <>
+                      <span className="kb-meta-sep">·</span>
+                      <span className="mono">
+                        {detail.bindings.map((b) => `${targetKindText(b.target_kind)}:${b.target_name}`).join("  ")}
+                      </span>
+                    </>
+                  )}
+                  {detail.human_pinned && (
+                    <>
+                      <span className="kb-meta-sep">·</span>
+                      <span>{tr("已锁定", "Pinned")}</span>
+                    </>
+                  )}
+                </div>
+                {detail.summary && <p className="kb-article-summary">{detail.summary}</p>}
+              </div>
+
+              <div style={{ display: "flex", gap: 6, flexShrink: 0 }}>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  disabled={busy}
+                  onClick={() => void handleTogglePin(detail)}
+                  title={detail.human_pinned ? tr("解除锁定", "Unpin") : tr("人工锁定，防止自动覆盖", "Pin to prevent overwrite")}
+                >
+                  {detail.human_pinned ? <Unlock size={13} /> : <Lock size={13} />}
+                  {detail.human_pinned ? tr("解锁", "Unpin") : tr("锁定", "Pin")}
+                </button>
+                <button type="button" className="btn btn-sm" disabled={busy} onClick={() => startEdit(detail)}>
+                  {tr("编辑", "Edit")}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-icon"
+                  disabled={busy}
+                  title={tr("删除文档", "Delete document")}
+                  aria-label={tr("删除文档", "Delete document")}
+                  onClick={() =>
+                    void (async () => {
+                      if (
+                        !(await approve(
+                          tr(`删除「${detail.title}」`, `Delete "${detail.title}"`),
+                          tr(
+                            "删除后将解除该文档与所有本体资产的关联，且不可恢复。",
+                            "This removes the document and unbinds all linked ontology elements permanently.",
+                          ),
+                          tr("确认删除", "Delete"),
+                        ))
+                      ) {
+                        return;
+                      }
+                      setBusy(true);
+                      try {
+                        await api.deleteKnowledgeDoc(namespaceSlug, detail.slug);
+                        setSelectedSlug("");
+                        setDetail(null);
+                        onBanner(tr(`已删除「${detail.title}」`, `Deleted "${detail.title}"`));
+                        await loadData();
+                      } catch (e) {
+                        onBanner((e as Error).message);
+                      } finally {
+                        setBusy(false);
+                      }
+                    })()
+                  }
+                >
+                  <Trash2 size={14} color="var(--sem-negative)" />
+                </button>
+              </div>
+            </header>
+
+            {detail.is_stale && (
+              <div
+                style={{
+                  marginTop: 16,
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  gap: 12,
+                  padding: "10px 14px",
+                  borderRadius: 8,
+                  background: "var(--sem-warning-bg)",
+                  color: "var(--sem-warning)",
+                  fontSize: 13,
+                }}
+              >
+                <span style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                  <AlertTriangle size={14} />
+                  {detail.stale_reason || tr("关联底层结构已变更，请核对正文内容", "Bound schema changed — please review")}
+                </span>
+                <button type="button" className="btn btn-sm" disabled={busy} onClick={() => void handleClearStale(detail)}>
+                  {tr("标记已复核", "Mark Reviewed")}
+                </button>
               </div>
             )}
+
+            {detail.when_to_use && (
+              <div className="kb-context-note">
+                <div>
+                  <strong style={{ color: "var(--ink-primary)" }}>{tr("适用场景：", "When to use: ")}</strong>
+                  {detail.when_to_use}
+                </div>
+                {detail.triggers.length > 0 && (
+                  <div style={{ marginTop: 4, fontSize: 12.5, color: "var(--ink-muted)" }}>
+                    {tr("常见触发问法：", "Typical triggers: ")}
+                    {detail.triggers.join(tr("、", ", "))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Clean Editorial Markdown — No Nested Card Wrapper */}
+            <div className="kb-prose">
+              <MarkdownText content={detail.content_markdown} />
+            </div>
+
+            <footer
+              style={{
+                marginTop: 32,
+                paddingTop: 14,
+                borderTop: "1px solid var(--border-hairline)",
+                display: "flex",
+                flexWrap: "wrap",
+                justifyContent: "space-between",
+                gap: 12,
+                fontSize: 12,
+                color: "var(--ink-muted)",
+              }}
+            >
+              <span className="mono">
+                {detail.kind === "playbook"
+                  ? `ontopulse playbook show ${detail.slug}`
+                  : detail.bindings[0]
+                    ? `ontopulse schema wiki ${detail.bindings[0].target_name}`
+                    : `ontopulse schema wiki ${detail.slug}`}
+              </span>
+              {detail.source_anchors.length > 0 && (
+                <span className="mono">{detail.source_anchors.join(" · ")}</span>
+              )}
+            </footer>
+          </article>
+        ) : (
+          <div className="kb-empty">
+            <BookOpen size={24} strokeWidth={1.4} color="var(--ink-muted)" />
+            <div style={{ fontSize: 15, fontWeight: 500, color: "var(--ink-primary)" }}>
+              {tr("知识库文档", "Knowledge Library")}
+            </div>
+            <p style={{ margin: 0, maxWidth: 420, fontSize: 13, lineHeight: 1.65 }}>
+              {tr(
+                "统一沉淀面向人与 Agent 共读的操作手册与概念词典。从左侧选择文档阅读，或点击下方按钮新建。",
+                "Centralize Playbooks and Concept Wikis for both humans and Agents. Select a document on the left or create a new one.",
+              )}
+            </p>
+            <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
+              <button type="button" className="btn btn-primary btn-sm" disabled={busy} onClick={startCreate}>
+                <Plus size={14} /> {mode === "playbook" ? tr("新建操作手册", "New Playbook") : tr("新建概念词典", "New Wiki")}
+              </button>
+            </div>
           </div>
-        </div>
-      </div>
+        )}
+      </main>
     </div>
   );
 }
