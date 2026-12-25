@@ -11,12 +11,14 @@ from pathlib import Path
 
 import httpx
 import pytest
+from sqlalchemy import select
 
 from ontopulse.core.config import get_settings
-from ontopulse.core.database import dispose_engine
+from ontopulse.core.database import dispose_engine, get_session_factory
 from ontopulse.main import app
 from ontopulse.mining.adventure import verify_structure
 from ontopulse.mining.joins import join_pairs
+from ontopulse.models.orm import Changeset, DataSource, Namespace
 
 SAMPLE = Path(__file__).resolve().parents[2] / "examples/adventure_works"
 
@@ -286,9 +288,30 @@ async def test_manufacturing_release_trace_and_dual_control(monkeypatch):
     monkeypatch.setattr(get_settings(), "admin_token", token)
     slug = "factory-" + token[:8]
     root = "/api/v1/namespaces/" + slug
+
+    async def check_visibility(scope, receive, send):
+        # ASGITransport normally waits for dependency cleanup, unlike an HTTP client.
+        # Verify visibility on a second connection as soon as we announce success.
+        async def on_send(message):
+            if message["type"] == "http.response.start" and message["status"] == 201:
+                path = scope["path"]
+                if path in (root + "/demo/bootstrap", root + "-raw/demo/bootstrap"):
+                    space = path.split("/")[-3]
+                    model = DataSource if space == slug + "-raw" else Changeset
+                    async with get_session_factory()() as session:
+                        visible = await session.scalar(
+                            select(model.id)
+                            .join(Namespace, model.namespace_id == Namespace.id)
+                            .where(Namespace.slug == space)
+                        )
+                        assert visible is not None, "Sample import returned before commit"
+            await send(message)
+
+        await app(scope, receive, on_send)
+
     try:
         async with httpx.AsyncClient(
-            transport=httpx.ASGITransport(app=app),
+            transport=httpx.ASGITransport(app=check_visibility),
             base_url="http://test",
             headers={"X-Admin-Token": token},
         ) as client:

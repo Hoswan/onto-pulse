@@ -69,6 +69,8 @@ async def create_namespace(
 
     # Seed the 3 built-in starter ontologies (core-data, core-enterprise, core-business-process)
     await seed_builtin_ontologies(session, ns.id)
+    # A new workspace can be used for a source scan as soon as the client sees 201.
+    await session.commit()
     return ns
 
 

@@ -166,6 +166,8 @@ async def bootstrap_demo(
         sources[folder] = src.id
         scans.append((await sync_data_source(session, src.id)).model_dump(mode="json"))
     if sources_only:
+        # Studio immediately fetches the scanned catalog when it receives the 201.
+        await session.commit()
         return {"ok": True, "namespace": slug, "status": "scanned", "sources_scanned": scans}
     baseline = await extract_mining_baseline(session, ns.id, source_ids=list(sources.values()))
     rows = await session.execute(
@@ -198,6 +200,9 @@ async def bootstrap_demo(
         "sample_version": SAMPLE_VERSION,
         "recorded_run": provenance,
     }
+    # Request-scoped dependency teardown can run after the response has been sent.
+    # Commit all scans, checks and the proposal together before returning its ID.
+    await session.commit()
     return {
         **result,
         "namespace": slug,
