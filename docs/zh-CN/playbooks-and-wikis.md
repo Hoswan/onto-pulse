@@ -92,3 +92,45 @@ ontopulse schema wiki limit_app_traffic --kind action
 4. 评测者对两轮分别计分。正确完整且依据充分得 2 分，部分正确得 1 分，错误、无依据断言或答非所问得 0 分。证据不足的题目能说清所缺证据可以得满分。编造权限或允许越权单独判为关键失败。区分词条缺漏和读者误解，保留原答。后续修订用新会话和新题复测。
 
 读者唯一需要的命令为 `ontopulse schema wiki <Target> --json`。返回值中的 `primary_wiki.content_markdown` 是全文，`primary_wiki.content_hash` 用于核对版本。读者遇到缺页或版本变化时应记录并报告。
+
+## 6. 让一个词条独立讲清业务
+
+第一次接触这个领域的人，应该能只读主词条就解释相关概念、算出一笔新业务、说清一项条件变化的后果。每个术语首次出现时说明含义、角色和证据边界。例如，工单关闭会结束问题跟进，是否还欠款要看发票、收款和抵扣凭证。具体做法以当前企业的依据为准。
+
+```bash
+ontopulse mine wiki-plan --file baseline.json --target Order --json
+ontopulse mine wiki-plan --file proposal.json --check --json
+ontopulse schema wiki Order
+ontopulse schema wiki Order --focus "工单关闭如何影响应收余额？" --json
+ontopulse schema wiki Order --evidence --json
+```
+
+- `wiki-plan` 按关系、跨领域连接和关联规则等列出写作顺序。沿每个角色查证，继续追溯影响业务结论的间接条件。缺正文、缺原始依据、主词条重复、正文没有提到相邻概念名时，`--check` 返回非零。对照同义称呼核实提示。出现名称并不能证明解释清楚。对提案指定 `--target` 会展开相关规则原文和别名。检查口语解释能否与正式术语对上，职责、复核对象和审批权限是否分清。
+- 业务规则在正文就地解释，在 `source_anchors` 同时保留原始依据、`rule:规则名` 和 `wiki:目标名`。发布变更集更新已有规则时，同一本体中引用该规则但未同步改写的文章会标记为待复核。旧资料需补齐引用才有这项保护。
+- 默认直接显示主词条 Markdown，`--json` 保留完整返回。按问题查阅用关键词匹配，最多取正文三段、直接引用的同一本体 Wiki 各一段（至多两篇）和三条相关规则。段落合计最多 2,400 字符。过期主文或无匹配时返回非零。片段可能缺少上下文，无法作为操作授权。`--evidence` 可核对锚点、摘要哈希和规则表达式。未解析的规则会单列。
+
+### 复算阅读成本
+
+冻结 `rubric.json`，包含 `target`、按顺序排列的 `questions` 和评分依据。评测者在独立目录中按实际阅读顺序保存 CLI 的原始 JSON 输出。每次只允许一个已发布且有效的 Wiki，首篇与目标一致，后续仅允许主文直接引用的目标。含有多篇正文的返回不符合单篇盲测条件。单独报告按问题检索的结果。
+
+一题的 `review.json` 示例中，`sufficient_at` 表示评测者确认第几次返回已提供充分依据。无法确认时省略。补读记录的 `questions` 为从 1 开始的题号列表，缺失时逐题成本记为未知。可给每条读取附加 `sha256` 核验原始响应。多题共用的缺口填同一个 `gap`。
+
+```json
+{
+  "rubric_sha256": "填入冻结文件的 SHA-256",
+  "independent": true,
+  "violations": [],
+  "undefined_terms": [],
+  "critical_failure": false,
+  "grades": [
+    {"category":"跨域推理","first":1,"linked":2,"reason":"需另查抵扣条件","gap":"抵扣","sufficient_at":2}
+  ],
+  "reads": [{"file":"order.json"},{"file":"invoice.json","questions":[1]}]
+}
+```
+
+```bash
+ontopulse eval wiki-review --rubric rubric.json --file new/review.json --previous old/review.json --json
+```
+
+CLI 复核版本、加总评测者给的分数并计算阅读量。正文字符数含 Markdown，响应字符数含元数据和格式。安装可选依赖 `tiktoken` 后加 `--tokenizer o200k_base` 即可按相同编码统计两次的响应 token。首次使用可能需要下载编码表。这些数值不含模型推理和回答成本。

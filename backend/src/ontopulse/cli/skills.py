@@ -35,7 +35,9 @@ Use the local `ontopulse` (alias `opulse`) CLI as the single governed source of 
 
 ## Core Rules (Fast-Path First, Progressive Disclosure)
 
-1. **Always start with `ontopulse resolve "<question>" --compact`**:
+For a known concept, read its primary article directly with `ontopulse schema wiki <Target>`. For a blind test, follow only the assigned reader protocol. Reserve business queries and procedures for operational requests.
+
+1. **For business questions start with `ontopulse resolve "<question>" --compact`**:
    - If `incomplete` is true, report the missing dependency and stop.
    - If `resolution` is `metric_hit` or `recipe_hit`, you already have the live, governed answer in 1 step. Return it immediately without further schema crawling.
    - If `matched_playbooks` is non-empty, IMMEDIATELY read the top Playbook in full (`ontopulse playbook show <slug>`) before exploring blindly so you follow all required steps, branches, and safety checks.
@@ -46,7 +48,7 @@ Use the local `ontopulse` (alias `opulse`) CLI as the single governed source of 
    - L1 whole-doc Playbook search/read: `ontopulse playbook search "<symptom/scenario>"` -> `ontopulse playbook show <slug>`
    - L2 object hub (properties + `query_contract` + executable relations + bound `operators` + `actions` + `wiki` pointers): `ontopulse schema show <Object> --hops 1 --compact`
    - L2 read-only operator / write action contracts: `ontopulse schema operator <Object.op | op>` / `ontopulse schema action <Action>`
-   - L2 full Concept Wiki (on demand when you see `wiki` pointers or need edge-case definitions/state machines): `ontopulse schema wiki <Object | Relation | Obj.op | Metric | Action>`
+   - L2 self-contained business article: `ontopulse schema wiki <Target>`. Start here for definitions. Read the primary article once, reuse it and stop if it resolves the decision. In a decision, state who checks what and what approval or missing evidence still prevents action. Keep the wording of regulated operations and distinguish unfamiliar terms from proven synonyms. Do not traverse every linked object. For a specific unresolved question, use `ontopulse schema wiki <Target> --focus "<question>"`. Read the matched passages with their target, heading and limitations. A partial passage cannot grant authority. Check the full article if ambiguous. When proof is needed, request `--evidence` for the exact anchors. Never treat missing, stale or conflicting evidence as permission. Retrieve operational steps only for an actual procedure. Keep track of missing facts, pages and why each extra read was needed.
 3. **Read data strictly via `query` subcommands (always read-only, zero side effects)**:
    - Query business object instances (11 operators: `eq`, `ne`, `in`, `contains`, `starts_with`, `like`, `gt`, `gte`, `lt`, `lte`, `is_null`):
      `ontopulse query object <Object> --<field>:eq <value> --limit 20 --compact`
@@ -122,6 +124,8 @@ Probe documents with `ontopulse source sample <id> search_text --query "<term>" 
 """ + WIKI_WRITING_GUIDE + "\n\n" + PLAYBOOK_WRITING_GUIDE + """
 
 ### Stage 3: Merge & Submit ONE Unified Changeset
+Use `ontopulse mine wiki-plan --file baseline.json --json` to rank articles and inspect `--target <Object>` for its roles and vocabulary. Use the targeted proposal plan to compare the original terms in `rule_wording` and `aliases` with the article. Repeat against proposal.json with `--check` before submission. Resolve missing articles, terms and evidence. Check names outside this file against the published catalog. Review each explanation manually, as a structural check cannot prove comprehension. Use only the short operator name in `name` and bindings. The CLI identifies it as `bound_class_name.name`.
+
 Merge Stage 1 baseline items + Stage 2 enrichments/additions into a single `proposal.json` with:
 - `"title"` (required, 1–256 characters) describing the business scope of the changeset,
 - `"ontology_slug"`: reuse existing domain `ontology_slug` (never invent a new one unless explicitly asked with `create_ontology: true`),

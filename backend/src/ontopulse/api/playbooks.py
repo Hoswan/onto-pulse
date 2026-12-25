@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -21,6 +21,7 @@ from ontopulse.retrieval.playbooks import (
     show_playbook,
     upsert_doc,
 )
+from ontopulse.retrieval.wiki_reading import read_wiki
 
 router = APIRouter(tags=["playbooks-and-wikis"])
 
@@ -244,8 +245,13 @@ async def api_schema_wiki(
     slug: str,
     target_ref: str,
     kind: str = "auto",
+    focus: str | None = Query(default=None, min_length=1, max_length=512),
+    evidence: bool = False,
     session: AsyncSession = Depends(get_db_session),
 ) -> dict[str, Any]:
     """Read complete, untruncated Concept Wiki bound to an Object, Relation, Operator, Metric, or Action."""
     ns = await get_namespace_or_404(session, slug)
-    return await get_wiki_full_for_target(session, ns.id, target_ref, target_kind=kind)
+    page = await get_wiki_full_for_target(session, ns.id, target_ref, target_kind=kind)
+    if focus is None and not evidence:
+        return page
+    return await read_wiki(session, ns.id, page, focus=focus, evidence=evidence)

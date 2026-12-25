@@ -38,6 +38,8 @@ ontopulse [--profile <name>] [--server-url <url>] [--workspace <slug>] \
 | `ontopulse schema show <Object>` | `onto_schema_show` | Inspect full schema, properties, relations, attached operators, and wiki availability for an object |
 | `ontopulse schema operator <Object.op>` | `onto_schema_operator` | Inspect required inputs, input groups (`any_of` / `exactly_one_of`), and probe health for a read-only operator |
 | `ontopulse schema wiki <name> [--kind object\|relation\|operator\|metric\|action]` | `onto_schema_wiki` | Read the full human- & Agent-readable Concept Wiki Markdown bound to a primitive |
+| `ontopulse mine wiki-plan --file proposal.json --check` | CLI | Inspect primary articles, vocabulary, sources and rule references offline. See the [author and reviewer guide](playbooks-and-wikis.md). |
+| `ontopulse eval wiki-review --rubric rubric.json --file review.json` | CLI | Audit reviewer scores and CLI reading costs offline |
 
 ### Live Query & Traversal
 
@@ -124,6 +126,8 @@ ontopulse schema discover --view sre-rca --compact
 # 3. Inspect schema or Concept Wiki on demand
 ontopulse schema show AlertEvent --compact
 ontopulse schema wiki AlertEvent --kind object
+ontopulse schema wiki AlertEvent --focus "Who reviews alerts?" --json
+ontopulse schema wiki AlertEvent --evidence --json
 
 # 4. Query instances, traverse relations, and invoke read-only operators
 ontopulse query object AlertEvent --id:eq AL-20261221-01 --compact

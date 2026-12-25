@@ -94,3 +94,45 @@ Ask an evaluator using `onto-eval` to coordinate an independent comprehension te
 4. Score each pass separately. Give 2 points for complete supported reasoning, 1 for a partial answer and 0 for an incorrect, unsupported assertion or irrelevant answer. Identifying missing evidence can earn full credit for an underdetermined question. Flag invented permissions or unauthorized actions as critical failures. Distinguish article gaps from reader errors. Preserve the original answers and retest revisions with a fresh reader and new questions.
 
 The only reader command is `ontopulse schema wiki <Target> --json`. Read the article in `primary_wiki.content_markdown`, check its version with `primary_wiki.content_hash` and report missing pages or changes.
+
+## 6. Make the article stand on its own
+
+A reader new to the domain should be able to explain related concepts, work through a fresh example and tell what changes when a condition changes. Define each term in context. For example, explain whether closing a ticket affects an outstanding balance, what the invoice records and which receipts and credits affect the balance. Check these distinctions against company evidence.
+
+```bash
+ontopulse mine wiki-plan --file baseline.json --target Order --json
+ontopulse mine wiki-plan --file proposal.json --check --json
+ontopulse schema wiki Order
+ontopulse schema wiki Order --focus "How does closing a ticket affect the invoice balance?" --json
+ontopulse schema wiki Order --evidence --json
+```
+
+- Research the roles, neighboring concepts and rules in priority order. Follow indirect conditions that change a decision. The offline check exits nonzero for missing articles, duplicate primary articles, missing sources and unmatched neighbor names. Review synonyms and definitions manually. A mention alone proves little. Run the plan on a proposal with `--target` to check aliases and original rule wording. Pair official terms with their explanations and distinguish the reviewer, the evidence and approval authority.
+- Explain applicable rules inline and cite original evidence, `rule:<name>` and `wiki:<target>` in `source_anchors`. When publishing a change to an existing rule, articles citing that rule in the same ontology are flagged for review unless rewritten in the same change. Earlier articles need these references for drift tracking.
+- Default output shows the primary Markdown. Use `--json` for the full response. Focused keyword lookup returns up to three primary paragraphs, one paragraph per directly cited article from the same ontology (up to two articles) and three related rules. The paragraph budget is 2,400 characters. A stale primary article or no match causes a nonzero exit. Excerpts can omit context and cannot authorize actions. Add `--evidence` for anchors, hashes and rule expressions. Unresolved rules appear separately.
+
+### Reproduce reading costs
+
+Freeze the target, ordered questions and key in `rubric.json`. Save each raw CLI JSON response under the review directory in reading order. Each must contain one current published article, starting with the rubric target. Subsequent articles must be referenced by the primary article. Report focused retrieval separately.
+
+In this one-question `review.json`, the evaluator marks the first sufficient response with `sufficient_at`. Omit it when unknown. Map extra reads to one-based question numbers. Missing mappings leave per-question cost unknown. Each read can include a `sha256` to verify the exact response. Use the same `gap` for a common omission across questions.
+
+```json
+{
+  "rubric_sha256": "replace with SHA-256 of the frozen rubric",
+  "independent": true,
+  "violations": [],
+  "undefined_terms": [],
+  "critical_failure": false,
+  "grades": [
+    {"category":"cross-domain","first":1,"linked":2,"reason":"Needed the credit rule","gap":"credit","sufficient_at":2}
+  ],
+  "reads": [{"file":"order.json"},{"file":"invoice.json","questions":[1]}]
+}
+```
+
+```bash
+ontopulse eval wiki-review --rubric rubric.json --file new/review.json --previous old/review.json --json
+```
+
+The CLI checks versions, aggregates reviewer scores and measures reading volume. Body characters include Markdown. Response characters include metadata and formatting. Install the optional `tiktoken` package and add `--tokenizer o200k_base` to count response tokens under the same encoding for both runs. First use may download the encoding. The totals exclude model reasoning and answers.

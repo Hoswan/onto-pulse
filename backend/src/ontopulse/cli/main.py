@@ -109,9 +109,9 @@ def build_parser() -> argparse.ArgumentParser:
             "  daemon      Local Agent Runtime daemon (start | status | runtimes)\n"
             "  skill       Manually install/sync SKILL.md files (install --target ... --mode ...)\n"
             "  source      Inspect & probe data sources (list | scan | assets | sample | probe)\n"
-            "  mine        L1 structural baseline, drift check & runtime dispatch (baseline | drift | dispatch)\n"
+            "  mine        L1 structural baseline, Wiki planning, drift check & runtime dispatch (baseline | wiki-plan | drift | dispatch)\n"
             "  proposal    Dry-run & submit unified proposals into Review Workbench (list | submit)\n"
-            "  eval        Regression suite, semantic audit & trace grading (scenarios | run | grade-trace | semantic-review | analytics)\n"
+            "  eval        Regression suite, Wiki comprehension & trace grading (scenarios | run | wiki-review | grade-trace | semantic-review | analytics)\n"
             "  experience  Manage reusable execution experiences (list | verify)"
         ),
         epilog=(
@@ -195,6 +195,8 @@ def build_parser() -> argparse.ArgumentParser:
         help="L2 read full untruncated Concept Wiki for an Object, Relation, Operator, Metric, or Action",
     )
     p_swiki.add_argument("target_ref", help="Object, Relation, <Object>.<operator>, Metric, or Action name")
+    p_swiki.add_argument("--focus", help="Find relevant excerpts for one question and stop after one hop")
+    p_swiki.add_argument("--evidence", action="store_true", help="Show exact source anchors and published rules")
     p_swiki.add_argument(
         "--kind",
         default="auto",
@@ -390,9 +392,13 @@ def build_parser() -> argparse.ArgumentParser:
     # --- 5b. Builder: mine (Unified L1+L2 workflow entrypoints) ---
     p_mine = sub.add_parser(
         "mine",
-        help="[Builder] L1 structural baseline (`baseline`), drift check (`drift`), or runtime dispatch (`dispatch`)",
+        help="[Builder] Structural baseline, Wiki planning, drift check or runtime dispatch",
     )
     sub_mine = p_mine.add_subparsers(dest="mine_cmd", required=True)
+    plan = sub_mine.add_parser("wiki-plan", help="Rank object articles and check coverage offline")
+    plan.add_argument("--file", required=True, help="L1 baseline or unified proposal JSON")
+    plan.add_argument("--target", help="Object name or display name")
+    plan.add_argument("--check", action="store_true", help="Exit 1 for coverage gaps")
     p_mbase = sub_mine.add_parser(
         "baseline",
         help="Stage 1 (L1): extract 0-LLM deterministic structural baseline JSON for `onto-mine` L2 enrichment",
@@ -455,6 +461,11 @@ def build_parser() -> argparse.ArgumentParser:
         "eval", help="[Builder] Manage eval datasets (scenarios/import/export/add), run regression eval, or grade traces"
     )
     sub_eval = p_eval.add_subparsers(dest="eval_cmd", required=True)
+    review = sub_eval.add_parser("wiki-review", help="Audit primary and linked reading scores from saved CLI outputs")
+    review.add_argument("--rubric", type=Path, required=True, help="Frozen target, questions and key")
+    review.add_argument("--file", type=Path, required=True, help="Reviewer grades and paths to CLI snapshots")
+    review.add_argument("--previous", type=Path, help="Earlier review manifest for the same rubric")
+    review.add_argument("--tokenizer", choices=["o200k_base", "cl100k_base"], help="Optional tiktoken encoding")
     p_esc = sub_eval.add_parser("scenarios", help="List evaluation dataset scenarios")
     p_esc.add_argument("--suite", default=None, help="Filter by dataset suite name")
     p_esc.add_argument("--all", dest="include_inactive", action="store_true", help="Include disabled scenarios")
@@ -637,6 +648,8 @@ def main(argv: list[str] | None = None) -> int:
                 "-y",
                 "--llm-judge",
                 "--failed-only",
+                "--check",
+                "--evidence",
                 "--describe",
             }
         ):
@@ -694,6 +707,27 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.cmd == "setup":
         return _handle_guided_setup(args)
+
+    if args.cmd == "eval" and args.eval_cmd == "wiki-review":
+        from ontopulse.cli.wiki_review import review_wiki
+
+        try:
+            result = review_wiki(args.rubric, args.file, args.previous, args.tokenizer)
+        except (OSError, KeyError, ValueError, TypeError, AttributeError) as exc:
+            parser.error(f"wiki-review: {exc}")
+        _emit(result, as_json=args.as_json, compact=args.compact, fields=args.fields)
+        return 0
+
+    if args.cmd == "mine" and args.mine_cmd == "wiki-plan":
+        from ontopulse.core.wiki_plan import wiki_plan
+
+        try:
+            document = json.loads(Path(args.file).expanduser().read_text(encoding="utf-8"))
+            result = wiki_plan(document["items"], args.target)
+        except (OSError, KeyError, ValueError, TypeError, AttributeError) as exc:
+            parser.error(f"wiki-plan: {exc}")
+        _emit(result, as_json=args.as_json, compact=args.compact, fields=args.fields)
+        return 1 if args.check and not result["ok"] else 0
 
     if args.cmd == "skill" and args.skill_cmd == "install":
         files = install_skills(target=args.target, mode=args.mode)
@@ -789,14 +823,32 @@ def main(argv: list[str] | None = None) -> int:
             _emit(res, as_json=args.as_json, compact=args.compact, fields=args.fields)
             return 0 if res.get("found", True) else 1
         if args.schema_cmd == "wiki":
+            wiki_params: dict[str, Any] = {"kind": args.kind}
+            if args.focus is not None:
+                if not args.focus.strip():
+                    parser.error("--focus requires a question")
+                wiki_params["focus"] = args.focus
+            if args.evidence:
+                wiki_params["evidence"] = True
             res = api_request(
                 prof,
                 "GET",
                 f"/namespaces/{ws}/schema/wiki/{args.target_ref}",
-                params={"kind": args.kind},
+                params=wiki_params,
             )
-            _emit(res, as_json=args.as_json, compact=args.compact, fields=args.fields)
-            return 0 if res.get("found", True) else 1
+            if res.get("found") and (
+                (args.focus and "matched" not in res) or (args.evidence and "evidence" not in res)
+            ):
+                parser.error("The server does not support the requested Wiki reading mode")
+            structured = args.as_json or args.compact or args.fields or args.evidence or args.focus
+            article = res.get("primary_wiki")
+            if not structured and article:
+                if article.get("is_stale"):
+                    print(f'> ⚠ {article.get("stale_reason") or "Stale Wiki"}\n')
+                print(article["content_markdown"])
+            else:
+                _emit(res, as_json=args.as_json, compact=args.compact, fields=args.fields)
+            return 0 if res.get("found") and res.get("matched", True) else 1
 
     if args.cmd == "playbook":
         if args.playbook_cmd == "list":

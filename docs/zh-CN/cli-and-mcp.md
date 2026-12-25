@@ -38,6 +38,8 @@ ontopulse [--profile <name>] [--server-url <url>] [--workspace <slug>] \
 | `ontopulse schema show <Object>` | `onto_schema_show` | 查看对象的属性、主键、关系、挂载的查询算子与 Wiki 索引 |
 | `ontopulse schema operator <Object.op>` | `onto_schema_operator` | 查看只读查询算子的必填输入组（`any_of` / `exactly_one_of`）与能力探测状态 |
 | `ontopulse schema wiki <name> [--kind object\|relation\|operator\|metric\|action]` | `onto_schema_wiki` | 阅读指定原语的完整概念 Wiki（Markdown 全文） |
+| `ontopulse mine wiki-plan --file proposal.json --check` | CLI | 离线核对主词条、关联术语、来源及规则引用，见[写作和评测指南](playbooks-and-wikis.md) |
+| `ontopulse eval wiki-review --rubric rubric.json --file review.json` | CLI | 离线核对读者评分和 CLI 阅读成本 |
 
 ### 实时查询与图遍历（Query）
 
@@ -124,6 +126,8 @@ ontopulse schema discover --view sre-rca --compact
 # 3. 按需查阅对象定义与概念 Wiki 全文
 ontopulse schema show AlertEvent --compact
 ontopulse schema wiki AlertEvent --kind object
+ontopulse schema wiki AlertEvent --focus "谁负责复核告警？" --json
+ontopulse schema wiki AlertEvent --evidence --json
 
 # 4. 查询实例、沿关系多跳遍历、调用只读查询算子
 ontopulse query object AlertEvent --id:eq AL-20261221-01 --compact

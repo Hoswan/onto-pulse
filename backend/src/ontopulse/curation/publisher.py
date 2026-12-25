@@ -234,6 +234,7 @@ async def _apply_changeset(
     classes_published = 0
     relations_published = 0
     rules_published = 0
+    changed_rules: set[str] = set()
     metrics_published = 0
     operators_published = 0
     playbooks_published = 0
@@ -477,13 +478,10 @@ async def _apply_changeset(
             if prior_rule:
                 if prior_rule.human_pinned and not pinned:
                     continue
-                for field in (
-                    "target_class_id",
-                    "rule_type",
-                    "description",
-                    "expression",
-                    "human_pinned",
-                ):
+                meaning = ("target_class_id", "rule_type", "description", "expression")
+                if any(getattr(prior_rule, f) != getattr(rule, f) for f in meaning):
+                    changed_rules.add(rule.name)
+                for field in (*meaning, "human_pinned"):
                     setattr(prior_rule, field, getattr(rule, field))
                 rule = prior_rule
             session.add(rule)
@@ -664,9 +662,11 @@ async def _apply_changeset(
         VALID_DOC_ORIGINS,
         _normalize_bindings,
         doc_content_hash,
+        mark_drifted_docs_stale,
         slugify_doc_name,
     )
 
+    refreshed: set[uuid.UUID] = set()
     for it in actionable:
         if it.entity_kind not in ("playbook", "wiki"):
             continue
@@ -694,6 +694,7 @@ async def _apply_changeset(
             )
         )
         digest_val = doc_content_hash(content_md, title=title, summary=summary)
+        rewritten = prior_doc is None or prior_doc.content_markdown != content_md
         if prior_doc is None:
             doc_row = KnowledgeDoc(
                 namespace_id=cs.namespace_id,
@@ -745,12 +746,15 @@ async def _apply_changeset(
                         str(a).strip() for a in (p.get("source_anchors") or []) if str(a).strip()
                     ]
                 doc_row.content_hash = digest_val
-                doc_row.is_stale = False
-                doc_row.stale_reason = ""
+                if rewritten or it.decision_status == DecisionStatus.AMENDED:
+                    doc_row.is_stale = False
+                    doc_row.stale_reason = ""
                 doc_row.human_pinned = pinned or bool(doc_row.human_pinned)
                 doc_row.status = LifecycleStatus.PUBLISHED
         await session.flush()
 
+        if rewritten and doc_row.content_markdown == content_md:
+            refreshed.add(doc_row.id)
         raw_bindings = p.get("bindings")
         if raw_bindings is not None:
             default_role = "playbook_uses" if doc_kind == "playbook" else "primary_wiki"
@@ -775,6 +779,11 @@ async def _apply_changeset(
             wikis_published += 1
 
     await session.flush()
+    if changed_rules:
+        await mark_drifted_docs_stale(
+            session, cs.namespace_id, set(), changed_rules=changed_rules,
+            ontology_id=onto.id, refreshed_ids=refreshed, reason="引用的业务规则已变更，请复核正文",
+        )
     samples = []
     for it in actionable:
         if it.entity_kind == "recipe":

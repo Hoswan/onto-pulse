@@ -14,10 +14,11 @@ import re
 import uuid
 from typing import Any
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from ontopulse.core.wiki_links import cited
 from ontopulse.models.enums import (
     DocBindingRole,
     DocKind,
@@ -328,6 +329,7 @@ async def get_wiki_full_for_target(
             .where(
                 KnowledgeDoc.namespace_id == namespace_id,
                 KnowledgeDoc.slug == target_ref.strip(),
+                KnowledgeDoc.status == LifecycleStatus.PUBLISHED,
                 KnowledgeDoc.kind == DocKind.WIKI,
             )
             .options(selectinload(KnowledgeDoc.bindings))
@@ -357,7 +359,9 @@ async def get_wiki_full_for_target(
         .join(KnowledgeDoc, KnowledgeDoc.id == KnowledgeBinding.doc_id)
         .where(
             KnowledgeBinding.namespace_id == namespace_id,
+            KnowledgeDoc.namespace_id == namespace_id,
             KnowledgeBinding.target_kind == tk,
+            func.lower(KnowledgeBinding.target_name).in_(low_keys),
             KnowledgeDoc.kind == DocKind.WIKI,
             KnowledgeDoc.status == LifecycleStatus.PUBLISHED,
         )
@@ -879,6 +883,9 @@ async def mark_drifted_docs_stale(
     inactive_asset_ids: set[str],
     affected_targets: set[tuple[str, str]] | None = None,
     *,
+    changed_rules: set[str] | None = None,
+    ontology_id: uuid.UUID | None = None,
+    refreshed_ids: set[uuid.UUID] | None = None,
     reason: str = "关联的底层数据资产或本体元素已发生漂移或下线，请复核内容",
 ) -> int:
     """Automatically flag Playbooks & Concept Wikis as stale when their source assets or bound targets drift."""
@@ -896,9 +903,15 @@ async def mark_drifted_docs_stale(
         ).all()
     )
     norm_targets = {(tk.lower(), tn.lower()) for tk, tn in (affected_targets or set())}
+    linked_names = {tn for _, tn in norm_targets}
     marked = 0
     for doc in docs:
-        hit = False
+        if (ontology_id and doc.ontology_id != ontology_id) or (refreshed_ids and doc.id in refreshed_ids):
+            continue
+        anchors = doc.source_anchors or []
+        hit = bool(changed_rules and changed_rules.intersection(cited(anchors, "rule")))
+        if linked_names and any(name.lower() in linked_names for name in cited(anchors, "wiki")):
+            hit = True
         if doc.source_asset_id and str(doc.source_asset_id) in inactive_asset_ids:
             hit = True
         if not hit and norm_targets:
