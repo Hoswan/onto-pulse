@@ -19,7 +19,7 @@ interface Props {
   admin:boolean;
   namespaceSlug: string;
   initialSlug?: string | null;
-  onSelectSlug?: (docSlug: string) => void;
+  onSelectSlug: (docSlug: string) => void;
   onJumpToReview: (changesetId?: string) => void;
   onBanner: (msg: string) => void;
 }
@@ -39,6 +39,20 @@ const TARGET_KIND_LABEL: Record<string, { zh: string; en: string }> = {
   action: { zh: "动作", en: "Action" },
 };
 
+type DocumentTab = "playbook" | "wiki";
+
+// Resolve deep links against both lists before choosing the first item in a tab.
+export function documentTab(
+  slug: string | null | undefined,
+  playbooks: { slug: string }[],
+  wikis: { slug: string }[],
+  fallback: DocumentTab | null,
+): DocumentTab {
+  if (slug && playbooks.some((doc) => doc.slug === slug)) return "playbook";
+  if (slug && wikis.some((doc) => doc.slug === slug)) return "wiki";
+  return fallback ?? (!playbooks.length && wikis.length ? "wiki" : "playbook");
+}
+
 export function PlaybooksView({ admin,namespaceSlug, initialSlug, onSelectSlug, onJumpToReview, onBanner }: Props) {
   const { lang, tr } = useI18n();
   const originText = (origin: string) => {
@@ -49,26 +63,19 @@ export function PlaybooksView({ admin,namespaceSlug, initialSlug, onSelectSlug, 
     const entry = TARGET_KIND_LABEL[tk];
     return entry ? (lang === "en" ? entry.en : entry.zh) : tk;
   };
-  const [mode, setMode] = useState<"playbook" | "wiki">("playbook");
+  const [tab, setTab] = useState<DocumentTab | null>(null);
   const [playbooks, setPlaybooks] = useState<KnowledgeDocDetail[]>([]);
   const [wikis, setWikis] = useState<KnowledgeDocDetail[]>([]);
-  const [selectedSlug, setSelectedSlug] = useState<string>(initialSlug || "");
+  const selectedSlug = initialSlug ?? "";
+  const mode = documentTab(selectedSlug, playbooks, wikis, tab);
   const [detail, setDetail] = useState<KnowledgeDocDetail | null>(null);
 
-  useEffect(() => {
-    if (initialSlug) {
-      setSelectedSlug(initialSlug);
-      if (wikis.some((w) => w.slug === initialSlug) && !playbooks.some((p) => p.slug === initialSlug)) {
-        setMode("wiki");
-      }
-    }
-  }, [initialSlug, wikis, playbooks]);
-
-  useEffect(() => {
-    if (selectedSlug && onSelectSlug) {
-      onSelectSlug(selectedSlug);
-    }
-  }, [selectedSlug, onSelectSlug]);
+  const switchTab = (next: DocumentTab) => {
+    if (next !== mode) onSelectSlug("");
+    setTab(next);
+    setCreating(false);
+    setEditing(false);
+  };
   const [searchQuery, setSearchQuery] = useState("");
   const [originFilter, setOriginFilter] = useState("");
   const [staleOnly, setStaleOnly] = useState(false);
@@ -107,7 +114,6 @@ export function PlaybooksView({ admin,namespaceSlug, initialSlug, onSelectSlug, 
       ]);
       setPlaybooks(pbRes.playbooks);
       setWikis(wikiRes.wikis);
-      if(!initialSlug&&!originFilter&&!searchQuery&&!staleOnly&&!pbRes.playbooks.length&&wikiRes.wikis.length)setMode("wiki");
 
       const objs = (lgRes?.classes || []).map((c) => ({
         name: c.name,
@@ -167,25 +173,36 @@ export function PlaybooksView({ admin,namespaceSlug, initialSlug, onSelectSlug, 
     return true;
   });
 
+  const next = activeList.find((doc) => doc.slug === selectedSlug) ?? activeList[0];
+  useEffect(() => {
+    if (!creating && next && next.slug !== selectedSlug) onSelectSlug(next.slug);
+  }, [creating, next, selectedSlug, onSelectSlug]);
+
   useEffect(() => {
     if (creating) return;
-    if (!activeList.length) {
-      setSelectedSlug("");
+    if (!next) {
       setDetail(null);
       return;
     }
-    const stillThere = activeList.find((d) => d.slug === selectedSlug);
-    const next = stillThere || activeList[0];
-    setSelectedSlug(next.slug);
-    if (mode === "playbook") {
-      void api
-        .getPlaybook(namespaceSlug, next.slug)
-        .then((res) => setDetail(res.playbook || next))
-        .catch(() => setDetail(next));
-    } else {
+    setTab(mode);
+    if (mode === "wiki") {
       setDetail(next);
+      return;
     }
-  }, [activeList, selectedSlug, mode, namespaceSlug, creating]);
+    // Playbook list entries lack a body. Never render or edit them as full documents.
+    setDetail(null);
+    let current = true;
+    void api.getPlaybook(namespaceSlug, next.slug)
+      .then(({ playbook }) => {
+        if (!current) return;
+        if (playbook) setDetail(playbook);
+        else onBanner(tr("找不到这份手册", "Playbook not found"));
+      })
+      .catch(() => {
+        if (current) onBanner(tr("加载手册正文失败", "Failed to load playbook"));
+      });
+    return () => { current = false; };
+  }, [next, mode, namespaceSlug, creating, onBanner, tr]);
 
   const startEdit = (doc: KnowledgeDocDetail) => {
     setCreating(false);
@@ -246,9 +263,10 @@ export function PlaybooksView({ admin,namespaceSlug, initialSlug, onSelectSlug, 
           bindings,
           human_pinned: true,
         });
+        await loadData();
         setCreating(false);
         setEditing(false);
-        setSelectedSlug(res.doc.slug);
+        onSelectSlug(res.doc.slug);
         setDetail(res.doc);
         onBanner(tr(`已保存「${res.doc.title}」`, `Saved "${res.doc.title}"`));
       } else if (detail) {
@@ -263,7 +281,7 @@ export function PlaybooksView({ admin,namespaceSlug, initialSlug, onSelectSlug, 
         setDetail(res.doc);
         onBanner(tr(`已更新「${res.doc.title}」`, `Updated "${res.doc.title}"`));
       }
-      await loadData();
+      if (!creating) await loadData();
     } catch (err) {
       onBanner(err instanceof Error ? err.message : tr("保存失败", "Save failed"));
     } finally {
@@ -340,11 +358,7 @@ export function PlaybooksView({ admin,namespaceSlug, initialSlug, onSelectSlug, 
                 type="button"
                 className={`seg-btn ${mode === "playbook" ? "active" : ""}`}
                 style={{ flex: 1 }}
-                onClick={() => {
-                  setMode("playbook");
-                  setCreating(false);
-                  setEditing(false);
-                }}
+                onClick={() => switchTab("playbook")}
               >
                 {tr(`操作手册 (${playbooks.length})`, `Playbooks (${playbooks.length})`)}
               </button>
@@ -352,11 +366,7 @@ export function PlaybooksView({ admin,namespaceSlug, initialSlug, onSelectSlug, 
                 type="button"
                 className={`seg-btn ${mode === "wiki" ? "active" : ""}`}
                 style={{ flex: 1 }}
-                onClick={() => {
-                  setMode("wiki");
-                  setCreating(false);
-                  setEditing(false);
-                }}
+                onClick={() => switchTab("wiki")}
               >
                 {tr(`概念词典 (${wikis.length})`, `Wikis (${wikis.length})`)}
               </button>
@@ -439,7 +449,7 @@ export function PlaybooksView({ admin,namespaceSlug, initialSlug, onSelectSlug, 
                   onClick={() => {
                     setCreating(false);
                     setEditing(false);
-                    setSelectedSlug(item.slug);
+                    onSelectSlug(item.slug);
                   }}
                 >
                   <div className="kb-item-title">
@@ -671,10 +681,10 @@ export function PlaybooksView({ admin,namespaceSlug, initialSlug, onSelectSlug, 
                       setBusy(true);
                       try {
                         await api.deleteKnowledgeDoc(namespaceSlug, detail.slug);
-                        setSelectedSlug("");
+                        await loadData();
+                        onSelectSlug("");
                         setDetail(null);
                         onBanner(tr(`已删除「${detail.title}」`, `Deleted "${detail.title}"`));
-                        await loadData();
                       } catch (e) {
                         onBanner((e as Error).message);
                       } finally {

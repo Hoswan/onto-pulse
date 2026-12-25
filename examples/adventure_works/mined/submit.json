@@ -1,911 +1,31 @@
 {
   "ok": true,
-  "changeset_id": "61b0be6b-f9e6-4042-a551-cf68d95cd613",
+  "changeset_id": "50de2550-a243-484e-88af-8bcbc1200a15",
   "ontology_slug": "enterprise-domain",
-  "title": "AdventureWorks 制造集团｜经销订单、零件质量、应收复核与消息运维",
+  "title": "AdventureWorks 制造集团业务本体与跨部门核查手册",
   "status": "in_review",
   "mining_mode": "agent_l1_l2",
-  "items_count": 394,
-  "requires_human_approval_count": 10,
+  "items_count": 398,
+  "requires_human_approval_count": 12,
   "items": [
-    {
-      "entity_kind": "class",
-      "name": "AccountPlan",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "class",
-      "name": "Payment",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "class",
-      "name": "Inspection",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "class",
-      "name": "Employee",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "class",
-      "name": "Dealer",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "class",
-      "name": "Carrier",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "class",
-      "name": "Customer",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "class",
-      "name": "Stock",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "class",
-      "name": "Revision",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "class",
-      "name": "Facility",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "class",
-      "name": "DeliveryEvent",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "class",
-      "name": "SalesOrder",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "class",
-      "name": "Quotation",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "class",
-      "name": "Incident",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "class",
-      "name": "OrderSync",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "class",
-      "name": "ServiceBinding",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "class",
-      "name": "Operation",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "class",
-      "name": "WorkOrder",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "class",
-      "name": "Topic",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "class",
-      "name": "Project",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "class",
-      "name": "Budget",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "class",
-      "name": "PurchaseLine",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "class",
-      "name": "ScrapReason",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "class",
-      "name": "Visit",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "class",
-      "name": "SalesLine",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "class",
-      "name": "PurchaseOrder",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "class",
-      "name": "Entitlement",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "class",
-      "name": "ComputeNode",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "class",
-      "name": "StorageVolume",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "class",
-      "name": "SupplyContract",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "class",
-      "name": "AlertEvent",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "class",
-      "name": "ComputeCluster",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "class",
-      "name": "Shipment",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "class",
-      "name": "Product",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "class",
-      "name": "Invoice",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "class",
-      "name": "Assignment",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "class",
-      "name": "DutyRoster",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "class",
-      "name": "Parcel",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "class",
-      "name": "Payable",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "class",
-      "name": "AppService",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "class",
-      "name": "Enrollment",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "class",
-      "name": "ServiceTicket",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "class",
-      "name": "Supplier",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "class",
-      "name": "QualityCase",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "class",
-      "name": "ChangeRequest",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "class",
-      "name": "ServiceEndpoint",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "class",
-      "name": "Territory",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "class",
-      "name": "ReturnRequest",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "class",
-      "name": "Subscription",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "class",
-      "name": "Middleware",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "class",
-      "name": "Subcategory",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "class",
-      "name": "Department",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "class",
-      "name": "WorkShift",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "class",
-      "name": "SupplierAudit",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "class",
-      "name": "Category",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "class",
-      "name": "Application",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "class",
-      "name": "CostCenter",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "class",
-      "name": "Campaign",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "class",
-      "name": "Remediation",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "class",
-      "name": "Zone",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "class",
-      "name": "Deployment",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "class",
-      "name": "Equipment",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "class",
-      "name": "AssemblyPart",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "class",
-      "name": "Repair",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "class",
-      "name": "CreditNote",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "class",
-      "name": "Maintenance",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "relation",
-      "name": "RemediationReferencesEmployee",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "relation",
-      "name": "QualityCasePurchaseLinePurchaseLine",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "relation",
-      "name": "PurchaseLineReferencesProduct",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "relation",
-      "name": "VisitReferencesEmployee",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "relation",
-      "name": "QuotationSalesOrderSalesOrder",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "relation",
-      "name": "RevisionReferencesProduct",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "relation",
-      "name": "DeploymentAppServiceAppService",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "relation",
-      "name": "InvoiceSalesOrderSalesOrder",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "relation",
-      "name": "InvoiceCostCenterCostCenter",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "relation",
-      "name": "QuotationReferencesCustomer",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "relation",
-      "name": "WorkOrderScrapReasonScrapReason",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "relation",
-      "name": "DealerOwnerEmployee",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "relation",
-      "name": "ReturnRequestServiceTicketServiceTicket",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "relation",
-      "name": "EntitlementReferencesEmployee",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "relation",
-      "name": "OperationReferencesFacility",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "relation",
-      "name": "SalesLineReferencesProduct",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "relation",
-      "name": "ServiceBindingReferencesMiddleware",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "relation",
-      "name": "ComputeClusterReferencesZone",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "relation",
-      "name": "SubscriptionReferencesTopic",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "relation",
-      "name": "OperationWorkOrderWorkOrder",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "relation",
-      "name": "StockReferencesFacility",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "relation",
-      "name": "CreditNoteReferencesInvoice",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "relation",
-      "name": "CustomerReferencesDealer",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "relation",
-      "name": "ServiceBindingAppServiceAppService",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "relation",
-      "name": "SupplierAuditReferencesEmployee",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "relation",
-      "name": "DeploymentComputeNodeComputeNode",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "relation",
-      "name": "ComputeNodeComputeClusterComputeCluster",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "relation",
-      "name": "CustomerReferencesTerritory",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "relation",
-      "name": "SalesOrderReferencesTerritory",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "relation",
-      "name": "SalesOrderReferencesCustomer",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "relation",
-      "name": "IncidentAlertEventAlertEvent",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "relation",
-      "name": "ServiceEndpointAppServiceAppService",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "relation",
-      "name": "InvoiceReferencesEmployee",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "relation",
-      "name": "InspectionReferencesEmployee",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "relation",
-      "name": "IncidentReferencesApplication",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "relation",
-      "name": "ChangeRequestReferencesRevision",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "relation",
-      "name": "SupplierAuditReferencesSupplier",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "relation",
-      "name": "AssignmentReferencesEmployee",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "relation",
-      "name": "RepairReferencesMaintenance",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "relation",
-      "name": "SubscriptionAppServiceAppService",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "relation",
-      "name": "ProductReferencesSubcategory",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "relation",
-      "name": "IncidentReferencesEmployee",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "relation",
-      "name": "OrderSyncReferencesDeployment",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "relation",
-      "name": "OrderSyncSalesOrderSalesOrder",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "relation",
-      "name": "VisitServiceTicketServiceTicket",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "relation",
-      "name": "EntitlementReferencesApplication",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "relation",
-      "name": "RepairCostCenterCostCenter",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "relation",
-      "name": "ServiceTicketReferencesShipment",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "relation",
-      "name": "ApplicationReferencesEmployee",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "relation",
-      "name": "StockReferencesProduct",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "relation",
-      "name": "ProjectReferencesDepartment",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "relation",
-      "name": "AppServiceReferencesEmployee",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "relation",
-      "name": "SupplyContractReferencesSupplier",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "relation",
-      "name": "StorageVolumeComputeNodeComputeNode",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "relation",
-      "name": "SupplyContractReferencesProduct",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "relation",
-      "name": "AccountPlanReferencesEmployee",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "relation",
-      "name": "ShipmentReferencesFacility",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "relation",
-      "name": "OrderSyncReferencesTopic",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "relation",
-      "name": "AlertEventReferencesMiddleware",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "relation",
-      "name": "CreditNoteReturnRequestReturnRequest",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "relation",
-      "name": "PayableCostCenterCostCenter",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "relation",
-      "name": "RemediationReferencesDeployment",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "relation",
-      "name": "EnrollmentReferencesCampaign",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "relation",
-      "name": "CostCenterReferencesDepartment",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "relation",
-      "name": "PurchaseOrderReferencesSupplier",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "relation",
-      "name": "ProjectReferencesEmployee",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "relation",
-      "name": "BudgetCostCenterCostCenter",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "relation",
-      "name": "ServiceTicketSalesLineSalesLine",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "relation",
-      "name": "EnrollmentReferencesDealer",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "relation",
-      "name": "ProjectReferencesCategory",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "relation",
-      "name": "MiddlewareComputeNodeComputeNode",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "relation",
-      "name": "EquipmentReferencesFacility",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "relation",
-      "name": "InspectionReferencesEquipment",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "relation",
-      "name": "AccountPlanReferencesDealer",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "relation",
-      "name": "ChangeRequestReferencesEmployee",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "relation",
-      "name": "ShipmentReferencesCarrier",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "relation",
-      "name": "SubcategoryReferencesCategory",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "relation",
-      "name": "SalesOrderReferencesCarrier",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "relation",
-      "name": "AssignmentReferencesDepartment",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "relation",
-      "name": "RemediationReferencesIncident",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "relation",
-      "name": "ParcelSalesLineSalesLine",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "relation",
-      "name": "QuotationReferencesEmployee",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "relation",
-      "name": "WorkOrderReferencesProduct",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "relation",
-      "name": "ShipmentSalesOrderSalesOrder",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "relation",
-      "name": "AssignmentWorkShiftWorkShift",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "relation",
-      "name": "TopicReferencesMiddleware",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "relation",
-      "name": "InspectionReferencesOperation",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "relation",
-      "name": "DeliveryEventReferencesShipment",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "relation",
-      "name": "ParcelReferencesShipment",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "relation",
-      "name": "RevisionReferencesProject",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "relation",
-      "name": "MaintenanceReferencesEquipment",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "relation",
-      "name": "ServiceTicketReferencesEmployee",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "relation",
-      "name": "BudgetReferencesEmployee",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "relation",
-      "name": "EquipmentReferencesDepartment",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "relation",
-      "name": "PayableReferencesEmployee",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "relation",
-      "name": "DutyRosterReferencesEmployee",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "relation",
-      "name": "PayablePurchaseOrderPurchaseOrder",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "relation",
-      "name": "CampaignReferencesTerritory",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "relation",
-      "name": "MaintenanceReferencesEmployee",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "relation",
-      "name": "PurchaseOrderReferencesCarrier",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "relation",
-      "name": "PaymentReferencesInvoice",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "relation",
-      "name": "ApplicationReferencesDepartment",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "relation",
-      "name": "CampaignReferencesEmployee",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "relation",
-      "name": "QualityCaseOwnerEmployee",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "relation",
-      "name": "PurchaseLinePurchaseOrderPurchaseOrder",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "relation",
-      "name": "AppServiceReferencesApplication",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "relation",
-      "name": "ReturnRequestReferencesFacility",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "relation",
-      "name": "SalesLineSalesOrderSalesOrder",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "relation",
-      "name": "AlertEventDutyRosterDutyRoster",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "relation",
-      "name": "PurchaseOrderBuyerEmployee",
-      "triage_bucket": "p2_batch"
-    },
-    {
-      "entity_kind": "relation",
-      "name": "AssemblyPartComponentProduct",
-      "triage_bucket": "p2_batch"
-    },
-    {
-      "entity_kind": "relation",
-      "name": "AssemblyPartAssemblyProduct",
-      "triage_bucket": "p2_batch"
-    },
-    {
-      "entity_kind": "relation",
-      "name": "SalesOrderSellerEmployee",
-      "triage_bucket": "p2_batch"
-    },
     {
       "entity_kind": "rule",
       "name": "default_filter_exposure",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "rule",
+      "name": "quality_sales_grain",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "rule",
+      "name": "order_sales_owner",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "rule",
+      "name": "batch_contact_approval",
       "triage_bucket": "p1_core"
     },
     {
@@ -915,108 +35,48 @@
     },
     {
       "entity_kind": "rule",
+      "name": "invoice_netting",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "rule",
+      "name": "joint_review_limits",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "rule",
       "name": "default_filter_impact",
       "triage_bucket": "p1_core"
     },
     {
-      "entity_kind": "playbook",
-      "name": "零件质量异常的影响核查",
+      "entity_kind": "rule",
+      "name": "sync_order_grain",
       "triage_bucket": "p1_core"
     },
     {
-      "entity_kind": "playbook",
-      "name": "消息积压时核查订单同步",
+      "entity_kind": "rule",
+      "name": "restore_approval",
       "triage_bucket": "p1_core"
     },
     {
-      "entity_kind": "playbook",
-      "name": "已签收订单的应收复核",
+      "entity_kind": "conflict",
+      "name": "assembly_currency_gap",
+      "triage_bucket": "p0_conflict"
+    },
+    {
+      "entity_kind": "conflict",
+      "name": "subscription_check_gap",
+      "triage_bucket": "p0_conflict"
+    },
+    {
+      "entity_kind": "conflict",
+      "name": "impact_reconciliation_gap",
+      "triage_bucket": "p0_conflict"
+    },
+    {
+      "entity_kind": "class",
+      "name": "WorkOrder",
       "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "wiki",
-      "name": "经销商跟进计划",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "wiki",
-      "name": "收款记录",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "wiki",
-      "name": "工序检验",
-      "triage_bucket": "p2_batch"
-    },
-    {
-      "entity_kind": "wiki",
-      "name": "员工",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "wiki",
-      "name": "经销商",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "wiki",
-      "name": "承运商",
-      "triage_bucket": "p2_batch"
-    },
-    {
-      "entity_kind": "wiki",
-      "name": "客户账户",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "wiki",
-      "name": "库位库存",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "wiki",
-      "name": "产品设计版本",
-      "triage_bucket": "p2_batch"
-    },
-    {
-      "entity_kind": "wiki",
-      "name": "作业地点",
-      "triage_bucket": "p2_batch"
-    },
-    {
-      "entity_kind": "wiki",
-      "name": "配送事件",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "wiki",
-      "name": "销售订单",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "wiki",
-      "name": "销售报价",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "wiki",
-      "name": "运行故障",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "wiki",
-      "name": "订单同步记录",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "wiki",
-      "name": "服务依赖关系",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "wiki",
-      "name": "生产工序",
-      "triage_bucket": "p2_batch"
     },
     {
       "entity_kind": "wiki",
@@ -1024,178 +84,8 @@
       "triage_bucket": "p1_core"
     },
     {
-      "entity_kind": "wiki",
-      "name": "消息主题",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "wiki",
-      "name": "产品设计项目",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "wiki",
-      "name": "年度预算",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "wiki",
-      "name": "采购明细",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "wiki",
-      "name": "报废原因",
-      "triage_bucket": "p2_batch"
-    },
-    {
-      "entity_kind": "wiki",
-      "name": "服务跟进记录",
-      "triage_bucket": "p2_batch"
-    },
-    {
-      "entity_kind": "wiki",
-      "name": "销售明细",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "wiki",
-      "name": "采购订单",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "wiki",
-      "name": "应用访问授权记录",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "wiki",
-      "name": "计算节点",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "wiki",
-      "name": "存储卷",
-      "triage_bucket": "p2_batch"
-    },
-    {
-      "entity_kind": "wiki",
-      "name": "供应约定",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "wiki",
-      "name": "监控告警",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "wiki",
-      "name": "计算集群",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "wiki",
-      "name": "发运单",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "wiki",
-      "name": "产品与物料",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "wiki",
-      "name": "应收发票",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "wiki",
-      "name": "员工任职",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "wiki",
-      "name": "运维值班表",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "wiki",
-      "name": "包裹装载明细",
-      "triage_bucket": "p2_batch"
-    },
-    {
-      "entity_kind": "wiki",
-      "name": "采购应付记录",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "wiki",
-      "name": "应用服务",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "wiki",
-      "name": "经销商活动登记",
-      "triage_bucket": "p2_batch"
-    },
-    {
-      "entity_kind": "wiki",
-      "name": "服务工单",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "wiki",
-      "name": "供应商",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "wiki",
-      "name": "质量事件",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "wiki",
-      "name": "设计变更申请",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "wiki",
-      "name": "服务接口",
-      "triage_bucket": "p2_batch"
-    },
-    {
-      "entity_kind": "wiki",
-      "name": "销售区域",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "wiki",
-      "name": "退货申请",
-      "triage_bucket": "p2_batch"
-    },
-    {
-      "entity_kind": "wiki",
-      "name": "消息订阅",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "wiki",
-      "name": "中间件实例",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "wiki",
-      "name": "产品子类",
-      "triage_bucket": "p2_batch"
-    },
-    {
-      "entity_kind": "wiki",
-      "name": "部门",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "wiki",
-      "name": "工作班次",
+      "entity_kind": "class",
+      "name": "SupplierAudit",
       "triage_bucket": "p1_core"
     },
     {
@@ -1204,28 +94,248 @@
       "triage_bucket": "p1_core"
     },
     {
-      "entity_kind": "wiki",
-      "name": "产品大类",
-      "triage_bucket": "p2_batch"
-    },
-    {
-      "entity_kind": "wiki",
-      "name": "业务应用",
+      "entity_kind": "class",
+      "name": "Shipment",
       "triage_bucket": "p1_core"
     },
     {
       "entity_kind": "wiki",
-      "name": "成本中心",
-      "triage_bucket": "p2_batch"
+      "name": "发运单",
+      "triage_bucket": "p1_core"
     },
     {
-      "entity_kind": "wiki",
-      "name": "市场活动",
+      "entity_kind": "class",
+      "name": "Dealer",
       "triage_bucket": "p1_core"
     },
     {
       "entity_kind": "wiki",
-      "name": "故障处置记录",
+      "name": "经销商",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "class",
+      "name": "ServiceTicket",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "wiki",
+      "name": "服务工单",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "class",
+      "name": "AppService",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "wiki",
+      "name": "应用服务",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "class",
+      "name": "DutyRoster",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "wiki",
+      "name": "值班排班",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "class",
+      "name": "Stock",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "wiki",
+      "name": "库存",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "class",
+      "name": "ComputeCluster",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "wiki",
+      "name": "计算集群",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "class",
+      "name": "Facility",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "wiki",
+      "name": "作业场所",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "class",
+      "name": "ServiceBinding",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "wiki",
+      "name": "中间件绑定",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "class",
+      "name": "Remediation",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "wiki",
+      "name": "故障处置",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "class",
+      "name": "Maintenance",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "wiki",
+      "name": "设备维护",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "class",
+      "name": "Repair",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "wiki",
+      "name": "维修费用",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "class",
+      "name": "Revision",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "wiki",
+      "name": "设计修订",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "class",
+      "name": "Incident",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "wiki",
+      "name": "系统故障",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "class",
+      "name": "SalesOrder",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "wiki",
+      "name": "销售订单",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "class",
+      "name": "ReturnRequest",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "wiki",
+      "name": "退货申请",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "class",
+      "name": "QualityCase",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "wiki",
+      "name": "质量事件",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "class",
+      "name": "Budget",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "wiki",
+      "name": "年度预算",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "class",
+      "name": "Supplier",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "wiki",
+      "name": "供应商",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "class",
+      "name": "Visit",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "wiki",
+      "name": "回访记录",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "class",
+      "name": "Carrier",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "wiki",
+      "name": "承运方式",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "class",
+      "name": "AlertEvent",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "wiki",
+      "name": "告警事件",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "class",
+      "name": "Middleware",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "wiki",
+      "name": "中间件实例",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "class",
+      "name": "SupplyContract",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "wiki",
+      "name": "供货合同",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "class",
+      "name": "Zone",
       "triage_bucket": "p1_core"
     },
     {
@@ -1234,24 +344,359 @@
       "triage_bucket": "p1_core"
     },
     {
+      "entity_kind": "class",
+      "name": "Project",
+      "triage_bucket": "p1_core"
+    },
+    {
       "entity_kind": "wiki",
-      "name": "服务部署",
+      "name": "研发项目",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "class",
+      "name": "ServiceEndpoint",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "wiki",
+      "name": "服务接口",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "class",
+      "name": "AssemblyPart",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "wiki",
+      "name": "直接装配关系",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "class",
+      "name": "StorageVolume",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "wiki",
+      "name": "存储卷",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "class",
+      "name": "Subscription",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "wiki",
+      "name": "消息订阅",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "class",
+      "name": "Employee",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "wiki",
+      "name": "员工",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "class",
+      "name": "Subcategory",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "wiki",
+      "name": "产品子类",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "class",
+      "name": "Payable",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "wiki",
+      "name": "采购应付单",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "class",
+      "name": "SalesLine",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "wiki",
+      "name": "销售明细",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "class",
+      "name": "Operation",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "wiki",
+      "name": "工序",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "class",
+      "name": "Topic",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "wiki",
+      "name": "消息主题",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "class",
+      "name": "ScrapReason",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "wiki",
+      "name": "报废原因",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "class",
+      "name": "Campaign",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "wiki",
+      "name": "市场活动",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "class",
+      "name": "Equipment",
       "triage_bucket": "p1_core"
     },
     {
       "entity_kind": "wiki",
       "name": "生产设备",
-      "triage_bucket": "p2_batch"
+      "triage_bucket": "p1_core"
     },
     {
-      "entity_kind": "wiki",
-      "name": "装配用料明细",
+      "entity_kind": "class",
+      "name": "Application",
       "triage_bucket": "p1_core"
     },
     {
       "entity_kind": "wiki",
-      "name": "维修费用记录",
-      "triage_bucket": "p2_batch"
+      "name": "业务应用",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "class",
+      "name": "Product",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "wiki",
+      "name": "产品",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "class",
+      "name": "Department",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "wiki",
+      "name": "部门",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "class",
+      "name": "Inspection",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "wiki",
+      "name": "工序检验",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "class",
+      "name": "Territory",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "wiki",
+      "name": "销售区域",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "class",
+      "name": "Parcel",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "wiki",
+      "name": "包裹明细",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "class",
+      "name": "WorkShift",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "wiki",
+      "name": "工作班次",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "class",
+      "name": "Deployment",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "wiki",
+      "name": "服务部署",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "class",
+      "name": "Category",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "wiki",
+      "name": "产品大类",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "class",
+      "name": "DeliveryEvent",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "wiki",
+      "name": "配送事件",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "class",
+      "name": "PurchaseLine",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "wiki",
+      "name": "采购明细",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "class",
+      "name": "Quotation",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "wiki",
+      "name": "报价单",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "class",
+      "name": "Payment",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "wiki",
+      "name": "收款",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "class",
+      "name": "Invoice",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "wiki",
+      "name": "应收发票",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "class",
+      "name": "Enrollment",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "wiki",
+      "name": "活动报名",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "class",
+      "name": "ComputeNode",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "wiki",
+      "name": "计算节点",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "class",
+      "name": "ChangeRequest",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "wiki",
+      "name": "工程变更申请",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "class",
+      "name": "Entitlement",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "wiki",
+      "name": "应用成员资格",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "class",
+      "name": "PurchaseOrder",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "wiki",
+      "name": "采购订单",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "class",
+      "name": "CostCenter",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "wiki",
+      "name": "成本中心",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "class",
+      "name": "OrderSync",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "wiki",
+      "name": "订单同步",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "class",
+      "name": "CreditNote",
+      "triage_bucket": "p1_core"
     },
     {
       "entity_kind": "wiki",
@@ -1259,64 +704,649 @@
       "triage_bucket": "p1_core"
     },
     {
-      "entity_kind": "wiki",
-      "name": "设备维护计划",
-      "triage_bucket": "p2_batch"
+      "entity_kind": "class",
+      "name": "AccountPlan",
+      "triage_bucket": "p1_core"
     },
     {
       "entity_kind": "wiki",
-      "name": "处置记录关联员工",
-      "triage_bucket": "p2_batch"
+      "name": "客户维护计划",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "class",
+      "name": "Assignment",
+      "triage_bucket": "p1_core"
     },
     {
       "entity_kind": "wiki",
-      "name": "质量事件指向的采购行",
-      "triage_bucket": "p2_batch"
+      "name": "任职记录",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "class",
+      "name": "Customer",
+      "triage_bucket": "p1_core"
     },
     {
       "entity_kind": "wiki",
-      "name": "采购明细订购的物料",
-      "triage_bucket": "p2_batch"
+      "name": "客户账户",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "relation",
+      "name": "PurchaseLinePurchaseOrderPurchaseOrder",
+      "triage_bucket": "p1_core"
     },
     {
       "entity_kind": "wiki",
-      "name": "服务跟进关联员工",
-      "triage_bucket": "p2_batch"
+      "name": "采购明细所属订单",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "relation",
+      "name": "AppServiceReferencesEmployee",
+      "triage_bucket": "p1_core"
     },
     {
       "entity_kind": "wiki",
-      "name": "报价关联销售订单",
-      "triage_bucket": "p2_batch"
+      "name": "服务档案中的关联员工",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "relation",
+      "name": "SalesLineReferencesProduct",
+      "triage_bucket": "p1_core"
     },
     {
       "entity_kind": "wiki",
-      "name": "设计版本对应产品",
-      "triage_bucket": "p2_batch"
+      "name": "销售行成交的产品",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "relation",
+      "name": "IncidentAlertEventAlertEvent",
+      "triage_bucket": "p1_core"
     },
     {
       "entity_kind": "wiki",
-      "name": "部署运行的服务",
-      "triage_bucket": "p2_batch"
+      "name": "系统故障对应的告警",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "relation",
+      "name": "DeploymentComputeNodeComputeNode",
+      "triage_bucket": "p1_core"
     },
     {
       "entity_kind": "wiki",
-      "name": "发票对应销售订单",
-      "triage_bucket": "p2_batch"
+      "name": "服务版本运行的主机",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "relation",
+      "name": "ServiceEndpointAppServiceAppService",
+      "triage_bucket": "p1_core"
     },
     {
       "entity_kind": "wiki",
-      "name": "应收归属的成本中心",
-      "triage_bucket": "p2_batch"
+      "name": "对外提供接口的服务",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "relation",
+      "name": "OrderSyncSalesOrderSalesOrder",
+      "triage_bucket": "p1_core"
     },
     {
       "entity_kind": "wiki",
-      "name": "报价对应客户",
-      "triage_bucket": "p2_batch"
+      "name": "同步涉及的销售订单",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "relation",
+      "name": "EntitlementReferencesEmployee",
+      "triage_bucket": "p1_core"
     },
     {
       "entity_kind": "wiki",
-      "name": "工单登记报废原因",
-      "triage_bucket": "p2_batch"
+      "name": "持有应用成员资格的员工",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "relation",
+      "name": "PayableReferencesEmployee",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "wiki",
+      "name": "应付单的关联员工",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "relation",
+      "name": "CampaignReferencesEmployee",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "wiki",
+      "name": "市场活动的关联员工",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "relation",
+      "name": "MiddlewareComputeNodeComputeNode",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "wiki",
+      "name": "承载中间件的主机",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "relation",
+      "name": "SalesLineSalesOrderSalesOrder",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "wiki",
+      "name": "销售明细所属订单",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "relation",
+      "name": "TopicReferencesMiddleware",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "wiki",
+      "name": "承载主题的消息实例",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "relation",
+      "name": "StorageVolumeComputeNodeComputeNode",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "wiki",
+      "name": "存储卷所在节点",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "relation",
+      "name": "VisitServiceTicketServiceTicket",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "wiki",
+      "name": "回访对应的服务工单",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "relation",
+      "name": "QuotationSalesOrderSalesOrder",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "wiki",
+      "name": "报价关联的成交订单",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "relation",
+      "name": "ParcelReferencesShipment",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "wiki",
+      "name": "包裹所属的发运单",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "relation",
+      "name": "ReturnRequestServiceTicketServiceTicket",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "wiki",
+      "name": "引出退货申请的服务工单",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "relation",
+      "name": "InspectionReferencesEquipment",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "wiki",
+      "name": "检验涉及的生产设备",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "relation",
+      "name": "CreditNoteReturnRequestReturnRequest",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "wiki",
+      "name": "退货贷项依据的申请",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "relation",
+      "name": "IncidentReferencesEmployee",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "wiki",
+      "name": "故障登记的关联员工",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "relation",
+      "name": "OperationReferencesFacility",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "wiki",
+      "name": "工序执行地点",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "relation",
+      "name": "RemediationReferencesIncident",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "wiki",
+      "name": "处置对应的系统故障",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "relation",
+      "name": "CostCenterReferencesDepartment",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "wiki",
+      "name": "成本中心归属的部门",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "relation",
+      "name": "RevisionReferencesProject",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "wiki",
+      "name": "设计修订所属项目",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "relation",
+      "name": "ShipmentReferencesFacility",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "wiki",
+      "name": "发货作业场所",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "relation",
+      "name": "StockReferencesFacility",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "wiki",
+      "name": "库存所在场所",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "relation",
+      "name": "SubscriptionAppServiceAppService",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "wiki",
+      "name": "订阅消息的服务",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "relation",
+      "name": "InspectionReferencesEmployee",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "wiki",
+      "name": "工序检验的关联员工",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "relation",
+      "name": "RemediationReferencesDeployment",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "wiki",
+      "name": "处置针对的运行版本",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "relation",
+      "name": "PayablePurchaseOrderPurchaseOrder",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "wiki",
+      "name": "采购应付对应的订单",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "relation",
+      "name": "ParcelSalesLineSalesLine",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "wiki",
+      "name": "包裹所装的销售明细",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "relation",
+      "name": "AppServiceReferencesApplication",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "wiki",
+      "name": "应用服务归属的业务系统",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "relation",
+      "name": "CustomerReferencesTerritory",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "wiki",
+      "name": "账户档案所属区域",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "relation",
+      "name": "BudgetReferencesEmployee",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "wiki",
+      "name": "预算登记的关联员工",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "relation",
+      "name": "SalesOrderReferencesCustomer",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "wiki",
+      "name": "成交订单的客户账户",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "relation",
+      "name": "AssignmentReferencesEmployee",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "wiki",
+      "name": "接受任职安排的员工",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "relation",
+      "name": "WorkOrderReferencesProduct",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "wiki",
+      "name": "生产任务对应的产品",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "relation",
+      "name": "ServiceBindingAppServiceAppService",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "wiki",
+      "name": "使用中间件的服务",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "relation",
+      "name": "DeliveryEventReferencesShipment",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "wiki",
+      "name": "配送事件对应的发运批次",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "relation",
+      "name": "ReturnRequestReferencesFacility",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "wiki",
+      "name": "退货处理的场所",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "relation",
+      "name": "ChangeRequestReferencesEmployee",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "wiki",
+      "name": "变更申请的关联员工",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "relation",
+      "name": "MaintenanceReferencesEquipment",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "wiki",
+      "name": "计划维护的设备",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "relation",
+      "name": "EnrollmentReferencesCampaign",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "wiki",
+      "name": "报名参加的市场活动",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "relation",
+      "name": "RepairReferencesMaintenance",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "wiki",
+      "name": "维修费用对应的维护",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "relation",
+      "name": "WorkOrderScrapReasonScrapReason",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "wiki",
+      "name": "生产报废的原因",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "relation",
+      "name": "ShipmentReferencesCarrier",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "wiki",
+      "name": "发运登记的承运方式",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "relation",
+      "name": "OrderSyncReferencesTopic",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "wiki",
+      "name": "传递订单的消息主题",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "relation",
+      "name": "CustomerReferencesDealer",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "wiki",
+      "name": "客户账户背后的经销商",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "relation",
+      "name": "EntitlementReferencesApplication",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "wiki",
+      "name": "成员资格适用的应用",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "relation",
+      "name": "QuotationReferencesEmployee",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "wiki",
+      "name": "报价关联的员工",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "relation",
+      "name": "ProjectReferencesDepartment",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "wiki",
+      "name": "研发项目归属部门",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "relation",
+      "name": "ProjectReferencesCategory",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "wiki",
+      "name": "研发项目面向的大类",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "relation",
+      "name": "ServiceTicketReferencesEmployee",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "wiki",
+      "name": "客户反馈关联的员工",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "relation",
+      "name": "QuotationReferencesCustomer",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "wiki",
+      "name": "报价面向的买方",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "relation",
+      "name": "EquipmentReferencesDepartment",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "wiki",
+      "name": "设备档案归属部门",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "relation",
+      "name": "DutyRosterReferencesEmployee",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "wiki",
+      "name": "排班指定的值班人",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "relation",
+      "name": "MaintenanceReferencesEmployee",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "wiki",
+      "name": "维护安排的关联员工",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "relation",
+      "name": "PaymentReferencesInvoice",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "wiki",
+      "name": "收款冲抵的应收发票",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "relation",
+      "name": "ProductReferencesSubcategory",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "wiki",
+      "name": "产品所属子类",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "relation",
+      "name": "RepairCostCenterCostCenter",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "wiki",
+      "name": "维修费用归集中心",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "relation",
+      "name": "DealerOwnerEmployee",
+      "triage_bucket": "p1_core"
     },
     {
       "entity_kind": "wiki",
@@ -1324,334 +1354,189 @@
       "triage_bucket": "p1_core"
     },
     {
-      "entity_kind": "wiki",
-      "name": "退货涉及的服务工单",
-      "triage_bucket": "p2_batch"
-    },
-    {
-      "entity_kind": "wiki",
-      "name": "授权涉及的员工",
-      "triage_bucket": "p2_batch"
-    },
-    {
-      "entity_kind": "wiki",
-      "name": "工序作业地点",
-      "triage_bucket": "p2_batch"
-    },
-    {
-      "entity_kind": "wiki",
-      "name": "销售明细中的商品",
-      "triage_bucket": "p2_batch"
-    },
-    {
-      "entity_kind": "wiki",
-      "name": "服务依赖的中间件",
-      "triage_bucket": "p2_batch"
-    },
-    {
-      "entity_kind": "wiki",
-      "name": "集群所在可用区",
-      "triage_bucket": "p2_batch"
-    },
-    {
-      "entity_kind": "wiki",
-      "name": "订阅对应的消息主题",
-      "triage_bucket": "p2_batch"
-    },
-    {
-      "entity_kind": "wiki",
-      "name": "工序所属生产工单",
-      "triage_bucket": "p2_batch"
-    },
-    {
-      "entity_kind": "wiki",
-      "name": "库存所在作业地点",
-      "triage_bucket": "p2_batch"
-    },
-    {
-      "entity_kind": "wiki",
-      "name": "贷项冲减的发票",
-      "triage_bucket": "p2_batch"
-    },
-    {
-      "entity_kind": "wiki",
-      "name": "客户账户所属经销商",
+      "entity_kind": "relation",
+      "name": "OperationWorkOrderWorkOrder",
       "triage_bucket": "p1_core"
     },
     {
       "entity_kind": "wiki",
-      "name": "使用中间件的服务",
-      "triage_bucket": "p2_batch"
+      "name": "工序所属生产任务",
+      "triage_bucket": "p1_core"
     },
     {
-      "entity_kind": "wiki",
-      "name": "供应商审核相关员工",
-      "triage_bucket": "p2_batch"
-    },
-    {
-      "entity_kind": "wiki",
-      "name": "服务运行节点",
-      "triage_bucket": "p2_batch"
-    },
-    {
-      "entity_kind": "wiki",
-      "name": "节点所在集群",
-      "triage_bucket": "p2_batch"
-    },
-    {
-      "entity_kind": "wiki",
-      "name": "客户账户登记区域",
+      "entity_kind": "relation",
+      "name": "ComputeNodeComputeClusterComputeCluster",
       "triage_bucket": "p1_core"
     },
     {
       "entity_kind": "wiki",
-      "name": "订单所属销售区域",
-      "triage_bucket": "p2_batch"
+      "name": "计算节点加入的集群",
+      "triage_bucket": "p1_core"
     },
     {
-      "entity_kind": "wiki",
-      "name": "订单所属客户账户",
-      "triage_bucket": "p2_batch"
-    },
-    {
-      "entity_kind": "wiki",
-      "name": "故障关联的告警",
-      "triage_bucket": "p2_batch"
-    },
-    {
-      "entity_kind": "wiki",
-      "name": "提供接口的服务",
-      "triage_bucket": "p2_batch"
-    },
-    {
-      "entity_kind": "wiki",
-      "name": "发票上的应收会计",
+      "entity_kind": "relation",
+      "name": "DeploymentAppServiceAppService",
       "triage_bucket": "p1_core"
     },
     {
       "entity_kind": "wiki",
-      "name": "检验关联员工",
-      "triage_bucket": "p2_batch"
+      "name": "部署运行的应用服务",
+      "triage_bucket": "p1_core"
     },
     {
-      "entity_kind": "wiki",
-      "name": "故障限定的应用",
+      "entity_kind": "relation",
+      "name": "SupplyContractReferencesProduct",
       "triage_bucket": "p1_core"
     },
     {
       "entity_kind": "wiki",
-      "name": "申请涉及的设计版本",
-      "triage_bucket": "p2_batch"
+      "name": "供货合同列明的产品",
+      "triage_bucket": "p1_core"
     },
     {
-      "entity_kind": "wiki",
-      "name": "审核针对的供应商",
-      "triage_bucket": "p2_batch"
-    },
-    {
-      "entity_kind": "wiki",
-      "name": "任职对应员工",
+      "entity_kind": "relation",
+      "name": "AssignmentWorkShiftWorkShift",
       "triage_bucket": "p1_core"
     },
     {
       "entity_kind": "wiki",
-      "name": "费用对应的维护安排",
-      "triage_bucket": "p2_batch"
+      "name": "任职的日常班次",
+      "triage_bucket": "p1_core"
     },
     {
-      "entity_kind": "wiki",
-      "name": "订阅主题的服务",
-      "triage_bucket": "p2_batch"
-    },
-    {
-      "entity_kind": "wiki",
-      "name": "产品归属子类",
-      "triage_bucket": "p2_batch"
-    },
-    {
-      "entity_kind": "wiki",
-      "name": "故障登记的相关员工",
+      "entity_kind": "relation",
+      "name": "ProjectReferencesEmployee",
       "triage_bucket": "p1_core"
     },
     {
       "entity_kind": "wiki",
-      "name": "同步涉及的服务部署",
-      "triage_bucket": "p2_batch"
+      "name": "项目登记的关联员工",
+      "triage_bucket": "p1_core"
     },
     {
-      "entity_kind": "wiki",
-      "name": "同步对应销售订单",
-      "triage_bucket": "p2_batch"
-    },
-    {
-      "entity_kind": "wiki",
-      "name": "跟进对应的服务工单",
-      "triage_bucket": "p2_batch"
-    },
-    {
-      "entity_kind": "wiki",
-      "name": "权限适用的系统",
-      "triage_bucket": "p2_batch"
-    },
-    {
-      "entity_kind": "wiki",
-      "name": "维修费用归属的成本中心",
-      "triage_bucket": "p2_batch"
-    },
-    {
-      "entity_kind": "wiki",
-      "name": "服务工单对应的发运单",
-      "triage_bucket": "p2_batch"
-    },
-    {
-      "entity_kind": "wiki",
-      "name": "应用登记员工",
+      "entity_kind": "relation",
+      "name": "AccountPlanReferencesDealer",
       "triage_bucket": "p1_core"
     },
     {
       "entity_kind": "wiki",
-      "name": "库存对应的物料",
-      "triage_bucket": "p2_batch"
+      "name": "客户维护计划涉及的商家",
+      "triage_bucket": "p1_core"
     },
     {
-      "entity_kind": "wiki",
-      "name": "项目关联部门",
-      "triage_bucket": "p2_batch"
-    },
-    {
-      "entity_kind": "wiki",
-      "name": "服务登记员工",
-      "triage_bucket": "p2_batch"
-    },
-    {
-      "entity_kind": "wiki",
-      "name": "约定供货的供应商",
-      "triage_bucket": "p2_batch"
-    },
-    {
-      "entity_kind": "wiki",
-      "name": "存储卷所属节点",
-      "triage_bucket": "p2_batch"
-    },
-    {
-      "entity_kind": "wiki",
-      "name": "约定供应的产品",
-      "triage_bucket": "p2_batch"
-    },
-    {
-      "entity_kind": "wiki",
-      "name": "计划关联员工",
-      "triage_bucket": "p2_batch"
-    },
-    {
-      "entity_kind": "wiki",
-      "name": "发运关联地点",
-      "triage_bucket": "p2_batch"
-    },
-    {
-      "entity_kind": "wiki",
-      "name": "同步经过的消息主题",
-      "triage_bucket": "p2_batch"
-    },
-    {
-      "entity_kind": "wiki",
-      "name": "发出告警的实例",
-      "triage_bucket": "p2_batch"
-    },
-    {
-      "entity_kind": "wiki",
-      "name": "贷项对应的退货申请",
-      "triage_bucket": "p2_batch"
-    },
-    {
-      "entity_kind": "wiki",
-      "name": "应付归属的成本中心",
-      "triage_bucket": "p2_batch"
-    },
-    {
-      "entity_kind": "wiki",
-      "name": "处置涉及的部署",
-      "triage_bucket": "p2_batch"
-    },
-    {
-      "entity_kind": "wiki",
-      "name": "报名参加的活动",
-      "triage_bucket": "p2_batch"
-    },
-    {
-      "entity_kind": "wiki",
-      "name": "成本中心关联部门",
-      "triage_bucket": "p2_batch"
-    },
-    {
-      "entity_kind": "wiki",
-      "name": "采购订单供货方",
-      "triage_bucket": "p2_batch"
-    },
-    {
-      "entity_kind": "wiki",
-      "name": "项目登记员工",
-      "triage_bucket": "p2_batch"
-    },
-    {
-      "entity_kind": "wiki",
-      "name": "预算归属的成本中心",
-      "triage_bucket": "p2_batch"
-    },
-    {
-      "entity_kind": "wiki",
-      "name": "服务工单关联销售行",
-      "triage_bucket": "p2_batch"
-    },
-    {
-      "entity_kind": "wiki",
-      "name": "报名的经销商",
-      "triage_bucket": "p2_batch"
-    },
-    {
-      "entity_kind": "wiki",
-      "name": "项目关注的产品大类",
-      "triage_bucket": "p2_batch"
-    },
-    {
-      "entity_kind": "wiki",
-      "name": "中间件所在节点",
-      "triage_bucket": "p2_batch"
+      "entity_kind": "relation",
+      "name": "EquipmentReferencesFacility",
+      "triage_bucket": "p1_core"
     },
     {
       "entity_kind": "wiki",
       "name": "设备登记地点",
-      "triage_bucket": "p2_batch"
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "relation",
+      "name": "BudgetCostCenterCostCenter",
+      "triage_bucket": "p1_core"
     },
     {
       "entity_kind": "wiki",
-      "name": "检验关联设备",
-      "triage_bucket": "p2_batch"
+      "name": "预算归集的成本中心",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "relation",
+      "name": "SalesOrderReferencesTerritory",
+      "triage_bucket": "p1_core"
     },
     {
       "entity_kind": "wiki",
-      "name": "计划跟进的经销商",
-      "triage_bucket": "p2_batch"
+      "name": "成交所属的销售区域",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "relation",
+      "name": "PurchaseLineReferencesProduct",
+      "triage_bucket": "p1_core"
     },
     {
       "entity_kind": "wiki",
-      "name": "变更申请关联员工",
-      "triage_bucket": "p2_batch"
+      "name": "采购行订购的产品",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "relation",
+      "name": "QualityCaseOwnerEmployee",
+      "triage_bucket": "p1_core"
     },
     {
       "entity_kind": "wiki",
-      "name": "发运单登记承运商",
-      "triage_bucket": "p2_batch"
+      "name": "质量事件负责人",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "relation",
+      "name": "IncidentReferencesApplication",
+      "triage_bucket": "p1_core"
     },
     {
       "entity_kind": "wiki",
-      "name": "子类所属大类",
-      "triage_bucket": "p2_batch"
+      "name": "故障核查的应用",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "relation",
+      "name": "InvoiceCostCenterCostCenter",
+      "triage_bucket": "p1_core"
     },
     {
       "entity_kind": "wiki",
-      "name": "销售订单登记承运商",
-      "triage_bucket": "p2_batch"
+      "name": "应收发票的核算归属",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "relation",
+      "name": "ServiceTicketReferencesShipment",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "wiki",
+      "name": "服务工单涉及的发运单",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "relation",
+      "name": "RevisionReferencesProduct",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "wiki",
+      "name": "设计修订涉及的产品",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "relation",
+      "name": "PurchaseOrderReferencesSupplier",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "wiki",
+      "name": "采购订单的供货方",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "relation",
+      "name": "ServiceTicketSalesLineSalesLine",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "wiki",
+      "name": "服务工单涉及的商品行",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "relation",
+      "name": "AssignmentReferencesDepartment",
+      "triage_bucket": "p1_core"
     },
     {
       "entity_kind": "wiki",
@@ -1659,174 +1544,324 @@
       "triage_bucket": "p1_core"
     },
     {
-      "entity_kind": "wiki",
-      "name": "处置针对的故障",
-      "triage_bucket": "p2_batch"
-    },
-    {
-      "entity_kind": "wiki",
-      "name": "包裹涉及的销售明细",
-      "triage_bucket": "p2_batch"
-    },
-    {
-      "entity_kind": "wiki",
-      "name": "报价登记员工",
-      "triage_bucket": "p2_batch"
-    },
-    {
-      "entity_kind": "wiki",
-      "name": "生产工单涉及的产品",
-      "triage_bucket": "p2_batch"
-    },
-    {
-      "entity_kind": "wiki",
-      "name": "发运所属销售订单",
-      "triage_bucket": "p2_batch"
-    },
-    {
-      "entity_kind": "wiki",
-      "name": "任职对应班次",
-      "triage_bucket": "p2_batch"
-    },
-    {
-      "entity_kind": "wiki",
-      "name": "托管主题的消息实例",
+      "entity_kind": "relation",
+      "name": "CampaignReferencesTerritory",
       "triage_bucket": "p1_core"
     },
     {
       "entity_kind": "wiki",
-      "name": "检验对应工序",
-      "triage_bucket": "p2_batch"
+      "name": "市场活动面向的销售区域",
+      "triage_bucket": "p1_core"
     },
     {
-      "entity_kind": "wiki",
-      "name": "配送事件对应发运单",
-      "triage_bucket": "p2_batch"
-    },
-    {
-      "entity_kind": "wiki",
-      "name": "包裹所属发运单",
-      "triage_bucket": "p2_batch"
-    },
-    {
-      "entity_kind": "wiki",
-      "name": "设计版本所属项目",
-      "triage_bucket": "p2_batch"
-    },
-    {
-      "entity_kind": "wiki",
-      "name": "维护对象设备",
-      "triage_bucket": "p2_batch"
-    },
-    {
-      "entity_kind": "wiki",
-      "name": "服务工单登记员工",
-      "triage_bucket": "p2_batch"
-    },
-    {
-      "entity_kind": "wiki",
-      "name": "预算登记员工",
-      "triage_bucket": "p2_batch"
-    },
-    {
-      "entity_kind": "wiki",
-      "name": "设备登记部门",
-      "triage_bucket": "p2_batch"
-    },
-    {
-      "entity_kind": "wiki",
-      "name": "应付记录关联员工",
-      "triage_bucket": "p2_batch"
-    },
-    {
-      "entity_kind": "wiki",
-      "name": "班次值班人",
-      "triage_bucket": "p2_batch"
-    },
-    {
-      "entity_kind": "wiki",
-      "name": "应付对应采购单",
-      "triage_bucket": "p2_batch"
-    },
-    {
-      "entity_kind": "wiki",
-      "name": "活动面向的区域",
-      "triage_bucket": "p2_batch"
-    },
-    {
-      "entity_kind": "wiki",
-      "name": "维护安排关联员工",
-      "triage_bucket": "p2_batch"
-    },
-    {
-      "entity_kind": "wiki",
-      "name": "采购运输承运商",
-      "triage_bucket": "p2_batch"
-    },
-    {
-      "entity_kind": "wiki",
-      "name": "收款归入的发票",
+      "entity_kind": "relation",
+      "name": "InvoiceReferencesEmployee",
       "triage_bucket": "p1_core"
     },
     {
       "entity_kind": "wiki",
-      "name": "应用关联部门",
+      "name": "发票的应收会计",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "relation",
+      "name": "OrderSyncReferencesDeployment",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "wiki",
+      "name": "同步使用的服务部署",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "relation",
+      "name": "CreditNoteReferencesInvoice",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "wiki",
+      "name": "贷项抵减的应收发票",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "relation",
+      "name": "SubscriptionReferencesTopic",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "wiki",
+      "name": "消费组订阅的主题",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "relation",
+      "name": "ApplicationReferencesEmployee",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "wiki",
+      "name": "应用档案中的关联员工",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "relation",
+      "name": "EnrollmentReferencesDealer",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "wiki",
+      "name": "报名的经销商",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "relation",
+      "name": "AlertEventReferencesMiddleware",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "wiki",
+      "name": "发出告警的中间件",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "relation",
+      "name": "RemediationReferencesEmployee",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "wiki",
+      "name": "故障处置的关联员工",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "relation",
+      "name": "AlertEventDutyRosterDutyRoster",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "wiki",
+      "name": "告警发生时的值班安排",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "relation",
+      "name": "ShipmentSalesOrderSalesOrder",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "wiki",
+      "name": "发运对应的原订单",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "relation",
+      "name": "VisitReferencesEmployee",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "wiki",
+      "name": "回访关联的员工",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "relation",
+      "name": "StockReferencesProduct",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "wiki",
+      "name": "库存记录的产品",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "relation",
+      "name": "SupplierAuditReferencesEmployee",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "wiki",
+      "name": "审核登记的员工",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "relation",
+      "name": "SupplierAuditReferencesSupplier",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "wiki",
+      "name": "接受审核的供应商",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "relation",
+      "name": "InspectionReferencesOperation",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "wiki",
+      "name": "受检的加工工序",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "relation",
+      "name": "PurchaseOrderReferencesCarrier",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "wiki",
+      "name": "采购进货的承运方式",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "relation",
+      "name": "QualityCasePurchaseLinePurchaseLine",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "wiki",
+      "name": "质量调查起查的采购行",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "relation",
+      "name": "SalesOrderReferencesCarrier",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "wiki",
+      "name": "销售订单的承运安排",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "relation",
+      "name": "ChangeRequestReferencesRevision",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "wiki",
+      "name": "工程变更涉及的设计版本",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "relation",
+      "name": "ComputeClusterReferencesZone",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "wiki",
+      "name": "集群所在的可用区",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "relation",
+      "name": "ApplicationReferencesDepartment",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "wiki",
+      "name": "业务应用所属部门",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "relation",
+      "name": "InvoiceSalesOrderSalesOrder",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "wiki",
+      "name": "应收发票对应的销售订单",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "relation",
+      "name": "SubcategoryReferencesCategory",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "wiki",
+      "name": "子类归属的大类",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "relation",
+      "name": "ServiceBindingReferencesMiddleware",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "wiki",
+      "name": "被服务使用的中间件",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "relation",
+      "name": "AccountPlanReferencesEmployee",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "wiki",
+      "name": "维护计划的关联员工",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "relation",
+      "name": "PayableCostCenterCostCenter",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "wiki",
+      "name": "采购应付的归集中心",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "relation",
+      "name": "SupplyContractReferencesSupplier",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "wiki",
+      "name": "合同列明的供货方",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "relation",
+      "name": "PurchaseOrderBuyerEmployee",
       "triage_bucket": "p2_batch"
     },
     {
       "entity_kind": "wiki",
-      "name": "活动关联员工",
+      "name": "采购订单的采购员",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "relation",
+      "name": "AssemblyPartComponentProduct",
       "triage_bucket": "p2_batch"
     },
     {
       "entity_kind": "wiki",
-      "name": "质量事件负责人",
+      "name": "直接装入的零件",
+      "triage_bucket": "p1_core"
+    },
+    {
+      "entity_kind": "relation",
+      "name": "AssemblyPartAssemblyProduct",
       "triage_bucket": "p2_batch"
     },
     {
       "entity_kind": "wiki",
-      "name": "采购行所属采购单",
-      "triage_bucket": "p2_batch"
+      "name": "直接装配的上层产品",
+      "triage_bucket": "p1_core"
     },
     {
-      "entity_kind": "wiki",
-      "name": "服务所属应用",
-      "triage_bucket": "p2_batch"
-    },
-    {
-      "entity_kind": "wiki",
-      "name": "退货关联地点",
-      "triage_bucket": "p2_batch"
-    },
-    {
-      "entity_kind": "wiki",
-      "name": "销售明细所属订单",
-      "triage_bucket": "p2_batch"
-    },
-    {
-      "entity_kind": "wiki",
-      "name": "告警对应的值班安排",
-      "triage_bucket": "p2_batch"
-    },
-    {
-      "entity_kind": "wiki",
-      "name": "采购单上的采购员",
-      "triage_bucket": "p2_batch"
-    },
-    {
-      "entity_kind": "wiki",
-      "name": "装配所需零件",
-      "triage_bucket": "p2_batch"
-    },
-    {
-      "entity_kind": "wiki",
-      "name": "用料对应的装配品",
+      "entity_kind": "relation",
+      "name": "SalesOrderSellerEmployee",
       "triage_bucket": "p2_batch"
     },
     {
       "entity_kind": "wiki",
       "name": "订单上的销售代表",
-      "triage_bucket": "p2_batch"
+      "triage_bucket": "p1_core"
     },
     {
       "entity_kind": "operator",
@@ -1835,7 +1870,7 @@
     },
     {
       "entity_kind": "wiki",
-      "name": "按质量事件查销售明细",
+      "name": "质量事件销售影响追溯",
       "triage_bucket": "p1_core"
     },
     {
@@ -1845,7 +1880,7 @@
     },
     {
       "entity_kind": "wiki",
-      "name": "查签收未结工单的逾期发票",
+      "name": "已签收未结工单的逾期复核",
       "triage_bucket": "p1_core"
     },
     {
@@ -1855,7 +1890,7 @@
     },
     {
       "entity_kind": "wiki",
-      "name": "按故障查同步延迟订单",
+      "name": "故障窗口订单同步影响追溯",
       "triage_bucket": "p1_core"
     },
     {
@@ -1949,34 +1984,19 @@
       "triage_bucket": "p1_core"
     },
     {
-      "entity_kind": "rule",
-      "name": "quality_batch_contact",
+      "entity_kind": "playbook",
+      "name": "零件质量异常的影响核查",
       "triage_bucket": "p1_core"
     },
     {
-      "entity_kind": "rule",
-      "name": "quality_order_owner",
+      "entity_kind": "playbook",
+      "name": "已签收订单的应收复核",
       "triage_bucket": "p1_core"
     },
     {
-      "entity_kind": "rule",
-      "name": "collections_review_roles",
+      "entity_kind": "playbook",
+      "name": "消息积压时核查订单同步",
       "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "rule",
-      "name": "incident_retry_dedup",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "rule",
-      "name": "incident_recovery_approval",
-      "triage_bucket": "p1_core"
-    },
-    {
-      "entity_kind": "conflict",
-      "name": "assembly_current_validity_gap",
-      "triage_bucket": "p0_conflict"
     }
   ]
 }

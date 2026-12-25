@@ -14,7 +14,8 @@ export function articleText(title: string, summary: string, markdown: string) {
   const intro = body.split(/\n\s*\n/, 1)[0];
   // A plain-language abstract may omit the inline identifiers kept in the full text.
   const plain = (s: string) => s.replace(/（`[\w.]+`）/g, "").replace(/\s+/g, " ").trim();
-  return { body, summary: plain(intro) === plain(summary) ? "" : summary };
+  // Extracted summaries may repeat just the opening sentences of a longer paragraph.
+  return { body, summary: plain(intro).startsWith(plain(summary)) ? "" : summary };
 }
 
 function renderInline(text: string, keyPrefix: string): ReactNode[] {

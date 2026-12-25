@@ -124,6 +124,8 @@ Then pick a prompt based on what you want to do:
 4. In **Ontology Graph → Queries**, select an operator and choose **Use example values → Run query**. [Quality review](docs/images/quality-trace.png) returns 699 lines across four pages. [Finance](docs/images/receivables.png) finds 18 invoices. [Operations](docs/images/technical-impact.png) identifies 12 orders delayed during an incident. **Evaluation** checks nine metrics and 35 relationship assertions.
 5. To run your own agent, select **Create from sample data** in the workspace menu. In **Ontology mining**, configure a runtime, select sources and start mining. This imports only raw data, code and documents. [See data sources and verification steps](examples/adventure_works/README.md).
 
+Five sample articles are available in Chinese. [Sales orders](examples/adventure_works/mined/sales-order.md) trace purchases through delivery. [Invoices](examples/adventure_works/mined/invoice.md) explain the outstanding balance. [Quality cases](examples/adventure_works/mined/quality-case.md) and [work orders](examples/adventure_works/mined/work-order.md) show the limits of batch traceability. [Incidents](examples/adventure_works/mined/incident.md) explain why delayed synchronization does not prove order loss.
+
 ## Architecture
 
 ```mermaid
@@ -184,7 +186,7 @@ Full reference: [CLI & MCP Reference](docs/cli-and-mcp.md) and [Agent Integratio
 
 ## Verify AdventureWorks with the CLI
 
-Run from the repository root and set `ws` to your published sample slug. The last command reads all pages through the CLI and checks line items, owners and overlapping orders against the CSV files.
+Run from the repository root and set `ws` to your published sample slug. The last command compares the five published articles with the captured proposal, reads all query pages through the CLI and checks line items, owners and overlapping orders against the CSV files.
 
 ```bash
 ws=adventure-works

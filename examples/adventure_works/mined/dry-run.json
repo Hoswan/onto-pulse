@@ -1,19 +1,19 @@
 {
   "ok": true,
   "dry_run": true,
-  "title": "AdventureWorks 制造集团｜经销订单、零件质量、应收复核与消息运维",
+  "title": "AdventureWorks 制造集团业务本体与跨部门核查手册",
   "ontology_slug": "enterprise-domain",
   "will_create_ontology": true,
-  "items_count": 394,
-  "requires_human_approval_count": 10,
+  "items_count": 398,
+  "requires_human_approval_count": 12,
   "kinds": {
     "class": 66,
-    "conflict": 1,
+    "conflict": 3,
     "metric": 9,
     "operator": 3,
     "playbook": 3,
     "relation": 113,
-    "rule": 8,
+    "rule": 10,
     "wiki": 191
   }
 }

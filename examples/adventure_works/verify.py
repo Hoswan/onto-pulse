@@ -23,6 +23,7 @@ def verify_capture():
     for path, digest in files.items():
         if hashlib.sha256((ROOT / path).read_bytes()).hexdigest() != digest:
             raise ValueError(f"Changed input or capture: {path}")
+    return manifest
 
 
 def table(name):
@@ -60,36 +61,45 @@ def query(workspace, operator, *args):
 
 
 def verify(workspace):
-    verify_capture()
+    manifest = verify_capture()
     items = json.loads((ROOT / "mined/proposal.json").read_text(encoding="utf-8"))[
         "items"
     ]
-    (article,) = [
-        i["payload"]["content_markdown"]
-        for i in items
-        if i["entity_kind"] == "wiki"
-        and any(
-            b["target_name"] == "SalesOrder" and b["binding_role"] == "primary_wiki"
-            for b in i["payload"]["bindings"]
+    articles = {
+        binding["target_name"]: item["payload"]["content_markdown"]
+        for item in items
+        if item["entity_kind"] == "wiki"
+        for binding in item["payload"]["bindings"]
+        if binding["target_kind"] == "object"
+        and binding["binding_role"] == "primary_wiki"
+    }
+    for name, filename in manifest["articles"].items():
+        article = articles[name]
+        if (ROOT / "mined" / filename).read_text(encoding="utf-8") != article:
+            raise ValueError(f"{filename} 与归档提案不一致。")
+        page = json.loads(
+            subprocess.check_output(
+                [
+                    "ontopulse",
+                    "--workspace",
+                    workspace,
+                    "schema",
+                    "wiki",
+                    name,
+                    "--json",
+                ]
+            )
         )
-    ]
-    page = json.loads(
-        subprocess.check_output(
-            [
-                "ontopulse",
-                "--workspace",
-                workspace,
-                "schema",
-                "wiki",
-                "SalesOrder",
-                "--json",
-            ]
-        )
-    )
-    wiki = page.get("primary_wiki") or {}
-    if wiki.get("status") != "published" or wiki.get("content_markdown") != article:
-        raise ValueError("销售订单 Wiki 未发布或与归档提案不一致，请确认当前示例版本。")
-    print(f"销售订单 Wiki 与原始提案一致，共 {len(article)} 个字符")
+        wiki = page.get("primary_wiki") or {}
+        if (
+            wiki.get("status") != "published"
+            or wiki.get("is_stale")
+            or wiki.get("content_markdown") != article
+        ):
+            raise ValueError(
+                f"{name} Wiki 已过期、未发布或与归档提案不一致，请确认当前示例版本。"
+            )
+        print(f"{name} Wiki 与原始提案一致，共 {len(article)} 个字符")
     quality = query(workspace, "QualityCase.trace_exposure", "--case_code", "SIM-0524")
     bills = query(
         workspace,

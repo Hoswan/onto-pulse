@@ -124,6 +124,8 @@ onto-pulse 直连分散在数据库、湖仓文件、REST API、MCP 服务、代
 4. 在 **本体图谱 → 只读查询** 选择查询，点击 **填入示例参数 → 运行查询**。[质量核查](docs/images/quality-trace.png)有 699 行明细，可继续加载。[应收复核](docs/images/receivables.png)有 18 张发票。[系统故障](docs/images/technical-impact.png)涉及 12 笔同步延迟订单。**本体评测** 可核对 9 项指标与 35 条关系断言。
 5. 如需独立挖掘，在左上角的工作空间菜单选择 **从示例数据新建空间**，在 **本体挖掘** 中配置运行端、选择来源并开始挖掘。此入口仅接入原始数据、代码和文档。[了解来源和验证方法](examples/adventure_works/README.md)
 
+可以直接阅读五篇示例 Wiki。[销售订单](examples/adventure_works/mined/sales-order.md)串起订货与交付，[应收发票](examples/adventure_works/mined/invoice.md)解释欠款怎么算。[质量事件](examples/adventure_works/mined/quality-case.md)和[生产工单](examples/adventure_works/mined/work-order.md)帮助判断能否把售出的商品追溯到具体批次。[系统故障](examples/adventure_works/mined/incident.md)说明如何区分同步延迟和丢单。
+
 ## 系统架构
 
 ```mermaid
@@ -184,7 +186,7 @@ flowchart LR
 
 ## CLI 复核制造集团演练
 
-在仓库根目录运行，按实际空间标识修改 `ws`。最后一条命令通过 CLI 读取每页结果，用 CSV 独立核查明细、责任人和跨场景交集。
+在仓库根目录运行，按实际空间标识修改 `ws`。最后一条命令通过 CLI 比对五篇 Wiki 的发布正文与归档提案，再读取各页查询结果，用 CSV 独立核查明细、责任人和跨场景交集。
 
 ```bash
 ws=adventure-works

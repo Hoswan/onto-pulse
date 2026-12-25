@@ -2,7 +2,7 @@ import { api } from "../api";
 import type { ChangesetSummary } from "../types";
 
 const sampleId = "adventure-works";
-const edition = 6;
+const edition = 7;
 
 export function isCurrentSample(change: ChangesetSummary) {
   return change.summary_json.sample === sampleId && change.summary_json.sample_version === edition;

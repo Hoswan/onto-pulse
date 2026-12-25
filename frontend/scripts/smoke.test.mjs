@@ -155,9 +155,18 @@ test("Knowledge articles preserve distinct abstracts, omit duplicate titles and 
     esbuild: { jsx: "automatic" },
   });
   try {
+    const { documentTab } = await server.ssrLoadModule("/src/components/PlaybooksView.tsx");
+    const manuals = [{ slug: "manual" }];
+    const terms = [{ slug: "first" }, { slug: "target" }];
+    assert.equal(documentTab("target", manuals, terms, "playbook"), "wiki");
+    assert.equal(documentTab("manual", manuals, terms, "wiki"), "playbook");
+    assert.equal(documentTab("", [], terms, null), "wiki");
+    assert.equal(documentTab("target", manuals, [], "wiki"), "wiki");
+    assert.equal(documentTab("", manuals, terms, "playbook"), "playbook");
     const { MarkdownText, articleText } = await server.ssrLoadModule("/src/components/MarkdownText.tsx");
     const doc = articleText("部件", "查看型号。", "# 部件\r\n\r\n查看型号（`Part`）。\n\n~~~sql\nSELECT 1\n~~~");
     assert.equal(doc.summary, "");
+    assert.equal(articleText("部件", "查看型号。", "# 部件\n\n查看型号。再核对版本。").summary, "");
     assert.match(doc.body, /^查看型号（`Part`）/);
     const html = renderToStaticMarkup(createElement(MarkdownText, { content: doc.body }));
     assert.match(html, /<code>SELECT 1<\/code>/);
@@ -210,7 +219,8 @@ test("Published and draft maps follow the workspace, including a renamed workspa
     assert.equal(isCurrentSample(previous), false);
     assert.equal(isCurrentSample({ summary_json: { sample: "adventure-works", sample_version: 4 } }), false);
     assert.equal(isCurrentSample({ summary_json: { sample: "adventure-works", sample_version: 5 } }), false);
-    const replay = { summary_json: { sample: "adventure-works", sample_version: 6, mining_mode: "sample_replay" } };
+    assert.equal(isCurrentSample({ summary_json: { sample: "adventure-works", sample_version: 6 } }), false);
+    const replay = { summary_json: { sample: "adventure-works", sample_version: 7, mining_mode: "sample_replay" } };
     assert.equal(isCurrentSample(replay), true);
     const task = miningRequest("factory", "operations", ["a", "b"], "查找依据", zh => zh);
     assert.deepEqual(task.context.source_ids, ["a", "b"]);
@@ -219,6 +229,8 @@ test("Published and draft maps follow the workspace, including a renamed workspa
     const englishTask = miningRequest("factory", "operations", ["a"], "", (_, en) => en);
     for (const request of [task, englishTask]) {
       assert.match(request.prompt, /l2_guidance\.wiki_writing/);
+      assert.match(request.prompt, /mine wiki-plan --file baseline.json/);
+      assert.match(request.prompt, /mine wiki-plan --file proposal.json --check/);
       assert.match(request.prompt, /l2_guidance\.playbook_writing/);
     }
     assert.doesNotMatch(task.prompt, /AdventureWorks|SIM-0524|OPS-010/);

@@ -16,7 +16,7 @@ from sqlalchemy import select
 from ontopulse.core.config import get_settings
 from ontopulse.core.database import dispose_engine, get_session_factory
 from ontopulse.main import app
-from ontopulse.mining.adventure import verify_structure
+from ontopulse.mining.adventure import SAMPLE_VERSION, verify_structure
 from ontopulse.mining.joins import join_pairs
 from ontopulse.models.orm import Changeset, DataSource, Namespace
 
@@ -56,6 +56,7 @@ def test_capture_matches_receipts_and_all_wiki_bindings():
     proposal = json.loads((capture / "proposal.json").read_text())
     submitted = json.loads((capture / "submit.json").read_text())
     dry_run = json.loads((capture / "dry-run.json").read_text())
+    assert manifest["sample_version"] == SAMPLE_VERSION
     assert submitted["ok"] and dry_run["ok"]
     assert submitted["changeset_id"] == manifest["changeset_id"]
     assert submitted["mining_mode"] == proposal["mining_mode"] == "agent_l1_l2"
@@ -89,6 +90,24 @@ def test_capture_matches_receipts_and_all_wiki_bindings():
         if b["binding_role"] == "primary_wiki"
     ]
     assert len(primary) == len(targets) and set(primary) == targets
+    assert any(c[:2] == ["mine", "wiki-plan"] and "--check" in c for c in completed)
+    assert set(manifest["articles"]) == {
+        "SalesOrder",
+        "Invoice",
+        "QualityCase",
+        "Incident",
+        "WorkOrder",
+    }
+    names = {name for _, name in targets}
+    rules = {i["payload"]["name"] for i in proposal["items"] if i["entity_kind"] == "rule"}
+    for item in proposal["items"]:
+        if item["entity_kind"] != "wiki":
+            continue
+        for ref in item["payload"].get("source_anchors", []):
+            if ref.startswith("rule:"):
+                assert ref[5:] in rules
+            if ref.startswith("wiki:"):
+                assert ref[5:].split(".")[-1] in names
 
 
 async def check_standard_submission(client, slug, proposal, manifest, items, overview):
@@ -202,20 +221,21 @@ async def check_standard_submission(client, slug, proposal, manifest, items, ove
         )
 
     assert graph(current) == graph(overview)
-    article = next(
-        item["payload"]["content_markdown"]
+    articles = {
+        b["target_name"]: item["payload"]["content_markdown"]
         for item in proposal["items"]
         if item["entity_kind"] == "wiki"
-        and any(
-            b["target_name"] == "SalesOrder" and b["binding_role"] == "primary_wiki"
-            for b in item["payload"]["bindings"]
-        )
-    )
-    assert (SAMPLE / "mined/sales-order.md").read_text(encoding="utf-8") == article
-    for space in (slug, fresh):
-        wiki = (await client.get(f"/api/v1/namespaces/{space}/schema/wiki/SalesOrder")).json()
-        assert wiki["primary_wiki"]["status"] == "published"
-        assert wiki["primary_wiki"]["content_markdown"] == article
+        for b in item["payload"]["bindings"]
+        if b["target_kind"] == "object" and b["binding_role"] == "primary_wiki"
+    }
+    for target, file in manifest["articles"].items():
+        article = articles[target]
+        assert (SAMPLE / "mined" / file).read_text(encoding="utf-8") == article
+        for space in (slug, fresh):
+            wiki = (await client.get(f"/api/v1/namespaces/{space}/schema/wiki/{target}")).json()
+            assert wiki["primary_wiki"]["status"] == "published"
+            assert not wiki["primary_wiki"]["is_stale"]
+            assert wiki["primary_wiki"]["content_markdown"] == article
     for item in detail["items"]:
         if item["entity_kind"] != "operator":
             continue
@@ -354,7 +374,10 @@ async def test_manufacturing_release_trace_and_dual_control(monkeypatch):
             items = (await client.get(root + path)).json()["items"]
             check_referential_integrity(items)
             summary = proposal["mining_summary"]
-            assert summary["sample_version"] == 6 and summary["mining_mode"] == "sample_replay"
+            assert (
+                summary["sample_version"] == SAMPLE_VERSION
+                and summary["mining_mode"] == "sample_replay"
+            )
             capture = SAMPLE / "mined"
             original = (capture / "proposal.json").read_bytes()
             manifest = json.loads((capture / "run.json").read_text())
@@ -405,14 +428,29 @@ async def test_manufacturing_release_trace_and_dual_control(monkeypatch):
             )
             assert len(overview["classes"]) == 66
             assert {c["name"]: c["domain_tag"] for c in overview["classes"]} == proposed_domains
-            assert (
-                len({proposed_domains[k] for k in ("Incident", "AppService", "ComputeNode")}) == 3
-            )
-            zone = (
-                await client.get(
-                    root + "/schema/discover", params={"domain": proposed_domains["Incident"]}
-                )
-            ).json()
+            # A fresh mining run can group services, infrastructure and incidents differently.
+            # Test each real domain against the proposal, including completely disjoint scopes.
+            assert len(set(proposed_domains.values())) > 1
+            operators = [i["payload_json"] for i in items if i["entity_kind"] == "operator"]
+            metrics = [i["payload_json"] for i in items if i["entity_kind"] == "metric"]
+            by_domain = {}
+            for domain in set(proposed_domains.values()):
+                assert domain
+                scoped = (
+                    await client.get(root + "/schema/discover", params={"domain": domain})
+                ).json()
+                expected_names = {k for k, v in proposed_domains.items() if v == domain}
+                assert {o["name"] for o in scoped["objects"]} == expected_names
+                assert {o["qualified_name"] for o in scoped["operators"]} == {
+                    f"{p['bound_class_name']}.{p['name']}"
+                    for p in operators
+                    if p["bound_class_name"] in expected_names
+                }
+                assert {m["name"] for m in scoped["metrics"]} == {
+                    p["name"] for p in metrics if p["bound_class_name"] in expected_names
+                }
+                by_domain[domain] = scoped
+            zone = by_domain[proposed_domains["Incident"]]
             assert [o["qualified_name"] for o in zone["operators"]] == ["Incident.trace_impact"]
             assert {m["name"] for m in zone["metrics"]} == {
                 "delayed_order_count",
@@ -492,6 +530,16 @@ async def test_manufacturing_release_trace_and_dual_control(monkeypatch):
                     for row in bills
                 )
                 assert sum(Decimal(str(row["balance_usd"])) for row in bills) == Decimal(balance)
+            # Without historical ledger and ticket states, changing just the cutoff would
+            # return the current balance under a misleading historical date.
+            for date in ("2024-07-15", "2024-08-31"):
+                report = await post(
+                    "/query/operator",
+                    operator="Invoice.review_overdue",
+                    params={"region": "*", "as_of_date": date},
+                    limit=200,
+                )
+                assert report["ok"] and report["rows"] == [] and not report["has_more"]
             params = {"case_code": "SIM-0524"}
             rows = []
             for offset in (0, 200, 400, 600):

@@ -10,7 +10,7 @@ from uuid import UUID
 
 from ontopulse.models.orm import EvalScenario
 
-SAMPLE_VERSION = 6
+SAMPLE_VERSION = 7
 
 
 def replay(
