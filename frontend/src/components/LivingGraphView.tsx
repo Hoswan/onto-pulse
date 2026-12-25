@@ -38,7 +38,7 @@ import type {
 import { layoutOntologyGraph, type LayoutEdgeSpec, type LayoutNodeSpec } from "../utils/graphLayout";
 import { OntologyCatalogView } from "./OntologyCatalogView";
 import { OntologyDomainMatrixView } from "./OntologyDomainMatrixView";
-import { formatRelationTitle, OntologyInspector } from "./OntologyInspector";
+import { formatRelationTitle, OntologyInspector, RelatedMetrics } from "./OntologyInspector";
 import { OntologyRelationEdge, type OntologyRelationEdgeData } from "./OntologyRelationEdge";
 
 type ExplorerMode = "overview" | "focus_graph" | "catalog_table" | "domain_matrix";
@@ -309,7 +309,8 @@ interface Props {
   views: OntologyViewInfo[];
   scope: string;
   onScope: (slug: string) => void;
-  openSample?: () => void;
+  workspaceName: string;
+  loadSample?: () => void;
   initialFocusTarget?: { kind: "object" | "metric" | "operator"; name: string } | null;
   onClearInitialFocus?: () => void;
   onJumpToReview: (changesetId?: string | null) => void;
@@ -323,7 +324,7 @@ interface Props {
 
 export function LivingGraphView({
   namespaceSlug,
-  initialFocusTarget, admin,views,scope,onScope,openSample,
+  initialFocusTarget, admin,views,scope,onScope,workspaceName,loadSample,
   onClearInitialFocus,
   onJumpToReview,
   onJumpToSources,
@@ -390,6 +391,7 @@ export function LivingGraphView({
   );
 
   const handleSelectEdge = useCallback((edgeId: string) => {
+    setSelectedNodeId(null);
     setSelectedEdgeId(edgeId);
     track({ edge: edgeId, object: null, metric: null, ref: null });
   }, []);
@@ -398,7 +400,8 @@ export function LivingGraphView({
     setSelectedNodeId(null);
     setSelectedEdgeId(null);
     setInspectorExpanded(false);
-    track({ object: null, metric: null, operator: null, edge: null, ref: null });
+    setBusinessCenter(null);
+    track({ center: null, object: null, metric: null, operator: null, edge: null, ref: null });
   }, []);
 
   const pickDefaultOntologySlug = useCallback((data: LivingGraphResponse | null): string => {
@@ -828,6 +831,10 @@ export function LivingGraphView({
     [graph, selectedNodeId, selectedEdge],
   );
 
+  const relatedMetrics = useMemo(
+    () => selectedClass && graph ? graph.metrics.filter((m) => m.dependent_class_ids.includes(selectedClass.id)) : [],
+    [selectedClass, graph],
+  );
   const selectedClassRelations = useMemo(() => {
     if (!selectedClass || !graph) return [];
     const byId = new Map(graph.classes.map((c) => [c.id, c]));
@@ -976,7 +983,8 @@ export function LivingGraphView({
         <div className="empty-icon">
           <Boxes size={22} strokeWidth={1.5} />
         </div>
-        <h2>{tr("当前空间尚未发布业务本体", "No Published Domain Ontology Yet")}</h2>
+        <h2>{workspaceName}</h2>
+        <p>{tr("当前空间尚未发布业务本体", "No published ontology in this workspace yet")}</p>
         <p>
           {graph?.stats.pending_changesets
             ? tr(
@@ -992,6 +1000,9 @@ export function LivingGraphView({
           <button className="btn btn-primary" onClick={onJumpToMining}>
             <GitPullRequest size={15} strokeWidth={1.5} /> {tr("前往本体挖掘", "Go to Mining")}
           </button>
+          {loadSample && <button className="btn" onClick={loadSample}>
+            {tr("打开示例空间", "Open sample workspace")}
+          </button>}
           {builtinOnly ? (
             <button className="btn" onClick={() => setShowBuiltin(true)}>
               {tr("浏览内置本体", "View Built-in Ontologies")}
@@ -1040,8 +1051,8 @@ export function LivingGraphView({
             onChange={(e) => {setExplorerMode(e.target.value as ExplorerMode);setFilter("all");track({mode:e.target.value})}}
             aria-label={tr("展示形式", "View mode")}
           >
-            <option value="overview">{tr("业务全景","Overview")}</option>
-            <option value="focus_graph">{tr("技术映射", "Technical graph")}</option>
+            <option value="overview">{tr("全景图","Overview")}</option>
+            <option value="focus_graph">{tr("对象关系图", "Object graph")}</option>
             <option value="catalog_table">{tr("对象目录", "Object Catalog")}</option>
             <option value="domain_matrix">{tr("域与矩阵", "Domain Matrix")}</option>
           </select>}
@@ -1097,6 +1108,7 @@ export function LivingGraphView({
 
         <div className="explorer-toolbar-right">
           <div className="explorer-telemetry tabular">
+            {explorerMode!=="overview" && <>
             <span className="telemetry-item">
               <strong className="mono">{scopedClasses.length}</strong> {tr("对象", "objects")}
             </span>
@@ -1105,9 +1117,10 @@ export function LivingGraphView({
               <strong className="mono">{scopedEdges.filter((e) => e.kind === "relation").length}</strong>{" "}
               {tr("关系", "rels")}
             </span>
+            </>}
             {latestOnto && (
               <>
-                <span className="telemetry-sep">·</span>
+                {explorerMode!=="overview" && <span className="telemetry-sep">·</span>}
                 <span className="telemetry-item mono">v{latestOnto.version}</span>
               </>
             )}
@@ -1169,14 +1182,9 @@ export function LivingGraphView({
               select={handleSelectNode}
               selectEdge={handleSelectEdge}
               focus={selectedNodeId || businessCenter}
-              moveCenter={(id) => {
-                setSelectedNodeId(null);
-                setSelectedEdgeId(null);
-                setBusinessCenter(id);
-                track({ center: id, object: null, metric: null, edge: null, ref: null });
-              }}
-              ask={onJumpToPlayground}
-              openSample={openSample}
+              edgeFocus={selectedEdgeId}
+              workspaceName={workspaceName}
+              namespaceSlug={namespaceSlug}
             />
           )}
           {!graph.compact && explorerMode === "focus_graph" && (
@@ -1297,11 +1305,18 @@ export function LivingGraphView({
                     selectedEdge?.label}
                 </h2>
                 <p>{selectedClass?.description || selectedMetric?.description}</p>
+                {selectedClass?.rules.map((rule) => (
+                  <details key={rule.name}>
+                    <summary>{tr("规则 · ", "Rule · ")}{rule.description || rule.name}</summary>
+                    <code>{rule.expression}</code>
+                  </details>
+                ))}
                 {selectedEdge && (
                   <p>
                     {selectedEdge.source_display_name} → {selectedEdge.target_display_name}
                   </p>
                 )}
+                <RelatedMetrics metrics={relatedMetrics} onSelect={handleSelectNode} />
                 {selectedClassRelations.map((r) => (
                   <button key={r.id} className="task-link" onClick={() => handleSelectNode(r.peerId)}>
                     {r.displayTitle} · {r.peerDisplayName}
@@ -1325,6 +1340,7 @@ export function LivingGraphView({
           selectedEdge={selectedEdge}
           classes={graph.classes}
           selectedClassRelations={selectedClassRelations}
+          relatedMetrics={relatedMetrics}
           selectedWiki={selectedWiki}
           wikiLoading={wikiLoading}
           wikiEditing={wikiEditing}

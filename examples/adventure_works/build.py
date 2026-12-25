@@ -6,6 +6,8 @@ import hashlib
 from pathlib import Path
 from urllib.request import urlopen
 
+from simulate import simulate
+
 REV = "f0c567a6bd948c94685f3b7fbe6fedbebfe1c883"
 URL = f"https://raw.githubusercontent.com/microsoft/sql-server-samples/{REV}/samples/databases/adventure-works/oltp-install-script"
 ROOT = Path(__file__).resolve().parent
@@ -136,6 +138,7 @@ def main(source: Path | None) -> None:
         "id case_code purchase_line_id owner_id opened_at scope_start scope_end",
         [(1, "SIM-0524", 706, find_quality_owner(), "2024-06-03", "2024-05-01", "2024-06-01")],
     )
+    simulate(ROOT / "lake")
     (ROOT / "sources.sha256").write_text("\n".join(hashes) + "\n")
 
 

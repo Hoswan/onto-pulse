@@ -1,0 +1,17 @@
+id,app_service_id,path,method
+1,1,/v1/plm/events,GET
+2,3,/v1/cad/events,GET
+3,5,/v1/crm/events,GET
+4,7,/v1/campaigns/events,GET
+5,9,/v1/srm/events,GET
+6,11,/v1/lab/events,GET
+7,13,/v1/mes/events,GET
+8,15,/v1/aps/events,GET
+9,17,/v1/hr/events,GET
+10,19,/v1/erp/events,GET
+11,21,/v1/itsm/events,GET
+12,23,/v1/dms/events,GET
+13,25,/v1/qms/events,GET
+14,27,/v1/eam/events,GET
+15,29,/v1/wms/events,GET
+16,31,/v1/bi/events,GET

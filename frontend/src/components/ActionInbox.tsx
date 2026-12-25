@@ -56,6 +56,7 @@ export type Ticket = {
     version?: number;
     basis?: string;
     scope?: Row;
+    scope_labels?: Record<string, string>;
     unit?: string;
     summary?: { amount: string | number; count: number };
     items?: Row[];
@@ -308,7 +309,7 @@ function TicketRecord({
         <p>
           {tr("范围", "Scope")} ·{" "}
           {Object.entries(d.scope)
-            .map(([k, v]) => `${k === "lot" ? tr("批次", "Lot") : k} ${v}`)
+            .map(([k, v]) => `${d.scope_labels?.[k] || k} ${v}`)
             .join(sep)}
         </p>
       )}
@@ -821,12 +822,12 @@ export function ActionInbox({
               {drawerOp.op === "manual" && (
                 <div>
                   <label className="form-label">
-                    {tr("目标账本核实的回执编号 *", "Verified Target Ledger Receipt ID *")}
+                    {tr("已核实的回执编号 *", "Verified Receipt ID *")}
                   </label>
                   <input
                     className="input mono"
                     autoFocus
-                    placeholder="RCPT-2026..."
+                    placeholder={tr("填写目标系统返回的回执编号", "Receipt ID from the target system")}
                     value={drawerReceipt}
                     onChange={(e) => setDrawerReceipt(e.target.value)}
                   />

@@ -580,7 +580,7 @@ ontopulse schema discover`,
                 <input
                   className="input"
                   required
-                  placeholder={tr("例如：财务分析 Agent / 张三", "e.g. Finance Agent / Alice")}
+                  placeholder={tr("使用凭证的人员或应用名称", "Name of the person or application")}
                   value={grantName}
                   onChange={(e) => setGrantName(e.target.value)}
                 />

@@ -8,6 +8,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ontopulse.core.knowledge_guidance import PLAYBOOK_WRITING_GUIDE, WIKI_WRITING_GUIDE
 from ontopulse.core.logging import get_logger
 from ontopulse.core.security import decrypt_config
 from ontopulse.curation.revisions import basis
@@ -245,16 +246,20 @@ async def extract_mining_baseline(
                 "then perform Stage 2 (L2) deep mining on the codebase, documents, and live samples "
                 "to enrich bilingual descriptions and add state-machine/SoD rules, governed metrics, "
                 "read-only QueryOperators (with sample_params), governed write Actions (entity_kind='action'), "
-                "extracted Concept Wikis, and Playbooks. "
+                "Concept Wikis following l2_guidance.wiki_writing, and complete Scenario Playbooks "
+                "following l2_guidance.playbook_writing. "
                 "Submit ONE unified proposal with `mining_mode: \"agent_l1_l2\"`."
             ),
+            "wiki_writing": WIKI_WRITING_GUIDE,
+            "playbook_writing": PLAYBOOK_WRITING_GUIDE,
             "missing_l2_dimensions": [
                 "State machines, lifecycle transitions & authorization/SoD rules (entity_kind='rule')",
                 "Frontend vs. backend validation discrepancies (entity_kind='conflict' or 'rule')",
                 "Governed business KPIs with validated SQL (entity_kind='metric')",
                 "Parameterized read-only QueryOperators with sample_params (entity_kind='operator')",
                 "Controlled write Actions with guardrails & approval policies (entity_kind='action')",
-                "Domain-rich bilingual display_name/description & doc-grounded Concept Wikis (entity_kind='wiki')",
+                "Business names, definitions and distinctions for each concept (entity_kind='wiki')",
+                "Whole procedures with decision branches and a verifiable handoff (entity_kind='playbook')",
             ],
             "codebase_sources": codebase_sources,
             "document_sources": document_sources,

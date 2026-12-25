@@ -169,6 +169,7 @@ async def requests(
                     for k in (
                         "question",
                         "scope",
+                        "scope_labels",
                         "version",
                         "basis",
                         "recipe",

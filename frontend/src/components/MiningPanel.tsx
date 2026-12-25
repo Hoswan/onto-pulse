@@ -1,3 +1,4 @@
+import { miningRequest } from "../utils/mining";
 import { useEffect, useState } from "react";
 import { ArrowRight, Check, Copy, Cpu, ScanSearch, Terminal } from "lucide-react";
 import { useI18n } from "../i18n";
@@ -50,10 +51,15 @@ export function MiningPanel({
 
   const serverOrigin = typeof window !== "undefined" ? window.location.origin : "http://localhost:8000";
   const setupCmd = `ontopulse setup --url "${serverOrigin}" --workspace "${namespaceSlug || "<workspace>"}"\nontopulse daemon start`;
-  const skillPrompt = tr(
-    `请使用已安装的 onto-mine Skill 对工作空间 ${namespaceSlug || "<workspace>"}（ontology_slug: ${domainSlug}）执行完整 L1+L2 本体挖掘：1) 先运行 ontopulse mine baseline --out baseline.json 获取 L1 结构基线；2) 结合源码、业务文档与样本数据深挖状态机/规则/指标/只读算子与 Concept Wiki / Playbook；3) 合并为单一提案并带 mining_mode="agent_l1_l2" 通过 ontopulse proposal submit 提交。`,
-    `Use the synced onto-mine Skill to run full L1+L2 ontology mining for workspace ${namespaceSlug || "<workspace>"} (ontology_slug: ${domainSlug}): 1) run \`ontopulse mine baseline --out baseline.json\` for the deterministic L1 baseline; 2) inspect the codebase, docs, and live samples for state machines, rules, governed metrics, read-only query operators, Concept Wikis, and Playbooks; 3) merge into one proposal with \`mining_mode: "agent_l1_l2"\` and submit via \`ontopulse proposal submit\`.`,
-  );
+  const skillPrompt = selected.length
+    ? miningRequest(
+        namespaceSlug || "<workspace>",
+        domainSlug || "enterprise-domain",
+        selected.map((s) => s.id),
+        goal,
+        tr,
+      ).prompt
+    : "";
 
   async function copyText(kind: "setup" | "prompt", text: string) {
     try {
@@ -87,7 +93,7 @@ export function MiningPanel({
               style={{ fontSize: 11.5, display: "inline-flex", alignItems: "center", gap: 4 }}
             >
               <Cpu size={12} />
-              {useAgent ? tr("助手在线", "Agent online") : tr("结构扫描", "Structure scan")}
+              {useAgent ? tr("运行端在线", "Agent online") : tr("结构扫描", "Structure scan")}
             </span>
             {useAgent && selectedRuntime && (
               <span style={{ fontSize: 12, color: "var(--ink-muted)" }}>
@@ -97,17 +103,17 @@ export function MiningPanel({
           </div>
           <strong>
             {useAgent
-              ? tr("结合数据、代码与业务文档生成一份提案", "Use data, code and documents to prepare a proposal")
-              : tr("先识别对象、字段和关联关系", "Identify objects, fields and relationships")}
+              ? tr("生成本体提案", "Create an ontology proposal")
+              : tr("识别对象、字段和关系", "Identify objects, fields and relationships")}
           </strong>
           <p style={{ margin: 0 }}>
             {useAgent
               ? tr(
-                  "选择需要分析的来源。助手会给出业务定义和支持证据，由审批人核对后发布。",
+                  "根据选定的数据、代码和文档提取业务定义及依据。",
                   "Select sources. Your agent will propose business definitions and evidence for review.",
                 )
               : tr(
-                  "如需识别业务规则、指标和操作流程，请先连接本地助手。",
+                  "连接运行端后可进一步提取业务规则、指标和操作流程。",
                   "Connect a local agent for business rules, metrics and workflows.",
                 )}
           </p>
@@ -158,7 +164,7 @@ export function MiningPanel({
           {useAgent && (
             <label style={{ flex: "1 1 260px", display: "grid", gap: 4, fontSize: 12.5 }}>
               <span style={{ color: "var(--ink-muted)" }}>
-                {tr("本次深挖重点（选填）", "Mining focus (optional)")}
+                {tr("挖掘目标（选填）", "Mining focus (optional)")}
               </span>
               <input
                 type="text"
@@ -167,8 +173,8 @@ export function MiningPanel({
                 maxLength={1500}
                 onChange={(e) => setGoal(e.target.value)}
                 placeholder={tr(
-                  "例如，找出哪些客户需要核查，并说明销售负责人如何确定",
-                  "e.g., Mine state-machine constraints, core KPIs, and troubleshooting operators",
+                  "描述想解决的业务问题，以及需要核对的规则和指标",
+                  "Describe the business question, rules and metrics you want to investigate",
                 )}
               />
             </label>
@@ -177,15 +183,11 @@ export function MiningPanel({
       ) : (
         <details>
           <summary>
-            <Terminal size={14} />{" "}
-            {tr(
-              "如何连接 Codex、Claude Code、OpenCode 或 Antigravity",
-              "Connect Codex, Claude Code, OpenCode or Antigravity",
-            )}
+            <Terminal size={14} /> {tr("运行端接入说明", "Runtime setup")}
           </summary>
           <p>
             {tr(
-              "在助手所在的电脑完成初始化并启动运行端。也可复制指令，在现有对话里运行。",
+              "在运行端所在设备执行初始化命令，或将挖掘指令交给已配置的 Agent。",
               "Set up the runtime on the computer that hosts the agent, or paste the mining prompt into an existing chat.",
             )}
           </p>
@@ -194,17 +196,22 @@ export function MiningPanel({
               {copiedKey === "setup" ? <Check size={13} /> : <Copy size={13} />}
               {copiedKey === "setup"
                 ? tr("已复制初始化命令", "Copied setup & daemon commands")
-                : tr("复制 setup + daemon 命令", "Copy setup & daemon commands")}
+                : tr("复制初始化命令", "Copy setup & daemon commands")}
             </button>
-            <button type="button" className="btn btn-sm" onClick={() => void copyText("prompt", skillPrompt)}>
+            <button
+              type="button"
+              className="btn btn-sm"
+              disabled={!selected.length}
+              onClick={() => void copyText("prompt", skillPrompt)}
+            >
               {copiedKey === "prompt" ? <Check size={13} /> : <Copy size={13} />}
               {copiedKey === "prompt"
                 ? tr("已复制 Agent 挖掘指令", "Copied Agent mining prompt")
-                : tr("复制 Coding Agent 提示词", "Copy Coding Agent Prompt")}
+                : tr("复制挖掘指令", "Copy Coding Agent Prompt")}
             </button>
             {settings && (
               <button type="button" className="btn btn-ghost btn-sm" onClick={settings}>
-                {tr("配置 Agent Runtime", "Configure Agent Runtime")} <ArrowRight size={13} />
+                {tr("配置运行端", "Configure Agent Runtime")} <ArrowRight size={13} />
               </button>
             )}
           </div>
@@ -246,7 +253,7 @@ export function MiningPanel({
         </fieldset>
         <p>
           {tr(
-            "这里选择的是挖掘资料。试算与发布时仍会运行工作空间的完整验收门禁。",
+            "试算与发布将执行工作空间的全部评测。",
             "This selects mining inputs. Preview and publish will still run all workspace evaluation gates.",
           )}
         </p>

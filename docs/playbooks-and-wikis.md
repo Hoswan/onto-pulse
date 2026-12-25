@@ -13,7 +13,7 @@ onto-pulse treats both as structured, versioned knowledge assets in `knowledge_d
 | Aspect | Playbook (`kind="playbook"`) | Concept Wiki (`kind="wiki"`) |
 | --- | --- | --- |
 | **Purpose** | Whole-document operational guide / troubleshooting SOP for a specific scenario | Deep conceptual reference explaining a single domain primitive |
-| **Integrity** | Always retrieved and displayed as one complete document | Always attached to a specific primitive (`primary_wiki` or `reference`) |
+| **Integrity** | Always retrieved and displayed as one complete document | Always attached to a specific primitive (`primary_wiki` or `reference_wiki`) |
 | **Bound Targets** | Links to all involved objects, relations, operators, metrics, and actions | Bound to any of the 5 primitives: `object`, `relation`, `operator`, `metric`, `action` |
 | **Creation Paths** | 1. Extracted from runbook docs during mining<br>2. Authored/edited in Studio **Playbooks**<br>3. Auto-distilled from successful Agent execution traces | 1. Extracted from PRDs/specs during mining<br>2. Auto-synthesized from schema/samples/code when no doc exists<br>3. Edited & pinned inline in **Ontology Graph** |
 | **Agent Consumption** | `ontopulse playbook search` → `playbook show <slug>` (`onto_playbook_search` / `onto_playbook_show`) | `ontopulse schema wiki <name> [--kind <kind>]` (`onto_schema_wiki`) |
@@ -75,3 +75,22 @@ ontopulse schema wiki ServiceApp.search_logs --kind operator
 ontopulse schema wiki net_gmv_cny --kind metric
 ontopulse schema wiki limit_app_traffic --kind action
 ```
+
+## 5. Test a Concept Wiki with a new reader
+
+During mining, `onto-mine` explains the purpose, participants and meaning of one instance before discussing related concepts, rules and exceptions. Distinguish three kinds of evidence.
+
+| Content | Writing guidance |
+| --- | --- |
+| General background | Use everyday language. Mark hypothetical illustrations. Common practice alone cannot establish company policy. |
+| Enterprise facts | Cite a section, definition or code location. A foreign key alone cannot establish approval authority. |
+| Sample findings | Keep the query method, time, scope and unit. Explain selection limits and unsupported conclusions. |
+
+Ask an evaluator using `onto-eval` to coordinate an independent comprehension test with a fresh reader session. This exercise is separate from the automated checks in `eval semantic-review`.
+
+1. Freeze the version, questions and scoring key. Test plain-language explanation, distinctions, new calculations, changed conditions, missing evidence and unfamiliar terms. Keep the answer key with the evaluator.
+2. Give a fresh reader with no mining context only the **Blind reader instructions** section, CLI access, the target and the questions. Collect answers, citations and missing evidence using only the primary article.
+3. Save those answers before allowing a second pass through explicitly referenced Wikis. Log the targets, corrections and gaps. Neither pass uses source files, Playbooks or live business queries.
+4. Score each pass separately. Give 2 points for complete supported reasoning, 1 for a partial answer and 0 for an incorrect, unsupported assertion or irrelevant answer. Identifying missing evidence can earn full credit for an underdetermined question. Flag invented permissions or unauthorized actions as critical failures. Distinguish article gaps from reader errors. Preserve the original answers and retest revisions with a fresh reader and new questions.
+
+The only reader command is `ontopulse schema wiki <Target> --json`. Read the article in `primary_wiki.content_markdown`, check its version with `primary_wiki.content_hash` and report missing pages or changes.

@@ -81,7 +81,7 @@ def _generalize_text(text: str) -> str:
 
 def _generalize_arg_val(key: str, val: Any) -> str:
     k_low = key.lower()
-    if k_low in ("id", "source_id", "source_ids", "case_id", "user_id", "order_id", "alert_id", "trace_id"):
+    if k_low in {"id", "ids"} or k_low.endswith(("_id", "_ids")):
         return f"<{k_low}>"
     s = _generalize_text(str(val))
     return s if s else f"<{key}>"
@@ -163,7 +163,7 @@ def _extract_step_and_binding(
         }
         pflags = " ".join(f"--{k} {_generalize_arg_val(k, v)}" for k, v in list(op_params.items())[:5])
         cmd_hint = f"ontopulse query operator {op_ref or '<Object.op>'} {pflags}".strip()
-        guidance = f"通过只读查询算子 `{op_ref or '算子'}` 拉取实时运行态观测（如日志、时序、发布记录），核对窗口内外差异。"
+        guidance = f"通过只读查询算子 `{op_ref or '算子'}` 核实查询条件与返回结果。"
     elif low_tool_norm in ("onto_query_metric", "query_metric", "query metric"):
         metric = str(args.get("metric") or args.get("name") or "").strip()
         if metric:

@@ -1,0 +1,1543 @@
+{
+  "sample_version": 6,
+  "workspace": "aw-demo-remine",
+  "runtime_provider": "codex",
+  "submission": "independent_cli",
+  "agent_name": "codex",
+  "mining_mode": "agent_l1_l2",
+  "created_at": "2026-12-25T07:12:48.551965+00:00",
+  "completed_at": "2026-12-25T07:24:50.386326+00:00",
+  "changeset_id": "61b0be6b-f9e6-4042-a551-cf68d95cd613",
+  "scope": "从三个新扫描的数据源独立挖掘制造企业的业务对象、关系、规则与知识。为兼容已有公开查询，指定了 3 个只读算子的名称、参数与 9 个指标的中英文名称。未提供旧提案、旧 Wiki、SQL 实现或预期数值，原始来源中包含 4 份 SQL。通过 CLI 独立提交，未使用任务队列。",
+  "baseline": {
+    "class": 66,
+    "relation": 113,
+    "rule": 3,
+    "playbook": 3,
+    "wiki": 179
+  },
+  "submitted": {
+    "class": 66,
+    "relation": 113,
+    "rule": 8,
+    "playbook": 3,
+    "wiki": 191,
+    "operator": 3,
+    "metric": 9,
+    "conflict": 1
+  },
+  "skill_sha256": "9d36f9360327f904ddf8ce44d05200b080db1dcde8f94183a1468a30e3ad410a",
+  "proposal_sha256": "622c3bad6293ab7ff82a861f68cd6653df493c74d8d792bdab7222cb3e0e39d3",
+  "baseline_sha256": "c90b05c5f1c86606f9dabc6c385ffe45c47e5d22d36dbff57deed42d3d601887",
+  "cli_log_sha256": "9e4fd4dfab99c0631692883242020c146f39f4847de6f60b77db69be88609609",
+  "inputs_sha256": {
+    "codebase/collections.sql": "e6c53762a6321b15821715e57aad3e0653257f4eacfe1e65500f62b8dbf2b7df",
+    "codebase/exposure.sql": "c8dcd0b7e8c9c173d1b8d561779f7fd646abad50f17bed0c2bcda2221e07ee79",
+    "codebase/impact.sql": "2dbde3ad76148bc5c697cbcf4a7e9cfaf906a2542bbbe591533839e1b0a223d2",
+    "codebase/responsibility.sql": "2b027ee0eecdabb88e9b625f445a3a5002bebb15a4b4a946529ef7103da277ed",
+    "docs/collections.md": "446aa6682ec2c7cc6a0f8dc994d9cbb2a3c173120a8ef0b81498d4a076d5dbca",
+    "docs/operations.md": "0d8687e7fd1f1d22369dd9939b434733cc61f0ef8adc05c2ef8b81a7988e07b5",
+    "docs/quality.md": "b4061899c87697a2db7fb91cb42e9d3219839ae097bbd3aaf35be7e6b2cb1601",
+    "lake/account_plan.csv": "b48d8f83752668158c55299a78a2221e4bbcdfdf5c95fd66b31c4cdaf027d24f",
+    "lake/alert_event.csv": "ca04609c9b62a32264d8eadca1cb14b7363c69003b71bffa2ffb724e1c8d5e47",
+    "lake/app_service.csv": "2e77fc90dba1bd8c328185c9df28e0675a704de76b5695b70237914640937ea9",
+    "lake/application.csv": "19bb6fe9ee6bf872d51e670f89887e330450d19a82c8d2996ac47a8543d56681",
+    "lake/assembly_part.csv": "c40bdb4cd7e68772e9ea8fd782528ff89ca6612456935c7c947c0c2d7dd6dbe6",
+    "lake/assignment.csv": "538e07ca5659a0ad72abca6b7034af303c111fb61a7e93f91fc0e1a93900676f",
+    "lake/budget.csv": "2d4d9178c635535f3f6a3de8fd24c01050fc20117140048128beb9bc8256c285",
+    "lake/campaign.csv": "59d8d3de60dbb38f93cd5aa6acd23a9a7d9ebc123faab3129dd23b8b0be5afb4",
+    "lake/carrier.csv": "6dbe28d019d98f6739e15e89910147d408be0c390a6e627da88a8022b2d8585f",
+    "lake/category.csv": "e8823a85b79dfe9fe054706473cdecccae485828dc124effbb101d0834a75618",
+    "lake/change_request.csv": "747f48c7dc89bbb88b9c7ef9585016203314f771d3b5935c53f680d8f37760a8",
+    "lake/compute_cluster.csv": "06f800d6f56a7b31361024ab94beb4ce258de429b1bccc5bf89435f8f3331a6e",
+    "lake/compute_node.csv": "631a5a1e354f757b98f854f55b9d82002a6d7bc0bcca70174367227fbb35be0e",
+    "lake/cost_center.csv": "0d972d22425e8cbe954c2fdc22c8e8cce2f8a72d27f600103ab5feb59f7fc02c",
+    "lake/credit_note.csv": "7eb81c77f8e0260287aa95b386d5cd53c6bee6eb68365604682f6bd5e62eb01e",
+    "lake/customer.csv": "6f1c950bdd47601df0f7d7b36bef7ac84978d26b3e820636a8fc1fd5c362fd18",
+    "lake/dealer.csv": "4193010d0321db7d37d889edea65cd5a7ba5a9b9657744bcfc0720148b0594fe",
+    "lake/delivery_event.csv": "3a84c8c86181ce1702592dcc5be0cad326138725c277c5aa00f4fda129d1c6ec",
+    "lake/department.csv": "41386cbba139844a1cd2973cd3a701d9da85cdaaaae9c7358375faa456bdadd4",
+    "lake/deployment.csv": "8b362aee8986d84c87e6f0ac534292b4fd3796a2bc15fe8a7920c22738a7c267",
+    "lake/duty_roster.csv": "fb66f081a6673f18db069195b72af6a83f2ae0ce593b9f7c1b897c7c4f1eddcf",
+    "lake/employee.csv": "39a2a58d365b601681e638f35cbbba963be6df2fed811b29563affe3026f51bd",
+    "lake/enrollment.csv": "aa8d925cc1785ad1782eee5e85d9a21a5915f5ac0c8cc12baf05d8380e24d75d",
+    "lake/entitlement.csv": "cb1d1dbd94c19ce4b3ffc1655c420242fc8e8e78dbe620721cf85a237b08146d",
+    "lake/equipment.csv": "936663c3d5c8edf539300e367803072314e8e7bf457ca380c91ec8e3d8f225ea",
+    "lake/facility.csv": "371ba0c1169c1d552396961367133be10e39043ce6ad6260db9cd68e7289233b",
+    "lake/incident.csv": "c71f33abb4adc705908ccee0f0a41eb069d0da45d00015734c7b2e2029f4c736",
+    "lake/inspection.csv": "f883dc4dee24dba9b190fc3880fc433cc91933ac2dea4e9b1b47531655aaf0ce",
+    "lake/invoice.csv": "c9ff80d6acee3e1dcb7a02b5be3cd6d2dc8040ddf873d9396a0522938d4a99d2",
+    "lake/maintenance.csv": "d9ad84748d28818c5198069f02421a7eee3576ba29fff64db6ac09309cdf7d59",
+    "lake/middleware.csv": "20325d4cd478d492e9cac4c676331f8815073a4d7b106c989d40632022df5232",
+    "lake/operation.csv": "3dd290918e6113aafd213a83c2ed6033538f4968abea86ae6409c0cefd99d540",
+    "lake/order_sync.csv": "29814cb050b845c84d7818a4d926aecc715c02f6259da89af7215949b3526a06",
+    "lake/parcel.csv": "da06428e8524d67186b007ab4212e3c2bf87e21eecb172abee3347458da0ae05",
+    "lake/payable.csv": "35eea8c83b684647fc2ddee7eb005561a3cdfde798f2b6706839fc94d6e82682",
+    "lake/payment.csv": "ddabc8a537880903c06e701110a9c779a451b21a96c0d95bf9059c23e03da8c4",
+    "lake/product.csv": "bdce2417fcb86795587563e69a1cd03382bbba7b30a06336bca9d4f3925c35d7",
+    "lake/project.csv": "11220d932632f9a5849283d766277a1cea19afc2b3d3d72665e45271562fb634",
+    "lake/purchase_line.csv": "dad0b0c4535055af9c75e8f70472ec6774b9bcbf8571e1e4087a27521d6f2d0f",
+    "lake/purchase_order.csv": "a4fcbc0bc1cc35305bcc61bdd6792b9b78c6ab83b492409bd828f71236624d72",
+    "lake/quality_case.csv": "7b5f22d82ca4c9044535be671df6902b5d90f950e3ceaa2836328e9ca788f6d5",
+    "lake/quotation.csv": "249e5c44e60398aff7bd652081d008b1f7d195bf371b52107593bb1b30919ab5",
+    "lake/remediation.csv": "fe1e5bfefb75f5df52daafb770336628347b73844ffb9b15da665d78d1d2f85c",
+    "lake/repair.csv": "cc70811cf6eb964137f7ad483ad119dbdb26baef3623a65c66086b8a5c7da167",
+    "lake/return_request.csv": "1f6a56046a9daf47c1c9986c671c48e2f3b7ebf983d42eb7d176233caa1cd3e4",
+    "lake/revision.csv": "9cf0c385e2a1b39128d3cc01397f357842bc634e52504f1efd573f2e5cd755d8",
+    "lake/sales_line.csv": "359f79e8a996a4ce7571778b08a6b88b305459c462015d9809e0d67dba41a1a4",
+    "lake/sales_order.csv": "d288c592646cd131d16ab76482f513228114a309ca518a5fcca96a0172a391d7",
+    "lake/scrap_reason.csv": "e668364b708191520382da67eade8a7ada6b12e42166197fdfd31b9e3bb2b5d1",
+    "lake/service_binding.csv": "11960eb49ede068eb7343d8e79e98542eee1620c9675bd08a9e434d8ca265ab8",
+    "lake/service_endpoint.csv": "1364a8ceda231b78586f988601b11d5f0d8427347a4daa2c83d1ca00522fad06",
+    "lake/service_ticket.csv": "9c03609caf0481672eff817e6f7b9324ece2510a223c8d7df9af07835ed4418c",
+    "lake/shipment.csv": "a6cdec37998fdfe1ccc162749ab1d9ff31ded3a17acac7d49c4a46bff5ea0a3f",
+    "lake/stock.csv": "ea879590cec1a1998c972bafb775cfed41b10c7d3c82b13f989bbf15533b7e3c",
+    "lake/storage_volume.csv": "f59693b91dc00c5c98e6c0125b4ca342da5104888e9e2f0c4956b6e9c21b8d2d",
+    "lake/subcategory.csv": "8a7b09705490935e76b18d9a70d4aae1085b6c01796a4c4ecdb5dbdd16560a8d",
+    "lake/subscription.csv": "25b2e8d92fb26f8386f6fcd3fe1d2ec4df5f0ee4491f13a1a8ed9f4c2bf7a6cc",
+    "lake/supplier.csv": "aeeb32c4f059f38b4f72808d238548fb5d411a51d099998c8e44fc6bfa9ac44d",
+    "lake/supplier_audit.csv": "a0b169c439e96829e12a33c3a13a52f3cf28c7c06a96b758a0d7a2e643d9e9bf",
+    "lake/supply_contract.csv": "9b318e2c9e0b03b85d9740700c52a0dc810f4a9655d9833ea2da25f54cfc9961",
+    "lake/territory.csv": "87658f2519001859917efa7252889e2392b62ba9ebef46b44558e0febef370a6",
+    "lake/topic.csv": "fba27e42dc7b14d37f1c216435b69e404ca724242884c55c8c36b564d6aa26c5",
+    "lake/visit.csv": "757e426e7fe468c9462e8d7771c77354989aeed19ad938e443694f86c5ad5680",
+    "lake/work_order.csv": "044adb6d9d5705476550f014da41947e01c5a5fa8a3956dbf3c92ac03a41d44a",
+    "lake/work_shift.csv": "85cb1fd16ce61ed2eb6061dfa48c0dd4f54ef8d9507503c43e8091df91fb29c9",
+    "lake/zone.csv": "f44c289e02d1426661f44287209ede8284bb72cc770e1582a2849bc8ffff360e"
+  },
+  "source_ids": {
+    "lake": "c3985237-a233-4ca7-82f6-d867caab17ca",
+    "codebase": "5a014dfb-c68c-4468-b3cb-243cc5090f01",
+    "docs": "94f7626b-9bf6-445a-9ae0-7cf906320c44"
+  },
+  "assets": {
+    "e568e7de-bb35-4008-a569-8b1bc9b5ca91": [
+      "docs",
+      "doc:collections.md"
+    ],
+    "8d4350cf-62c0-4649-9daf-cd6b3916ef5f": [
+      "docs",
+      "doc:operations.md"
+    ],
+    "224f2c19-91c8-49eb-ab71-eec8cb375655": [
+      "docs",
+      "doc:quality.md"
+    ],
+    "e1af8b32-989f-4c8a-bbf0-462b1b8704dd": [
+      "lake",
+      "lake.main.account_plan.dealer_id"
+    ],
+    "bc2dfc6f-5453-4180-b3ba-c76ef5a7f4ff": [
+      "lake",
+      "lake.main.account_plan.employee_id"
+    ],
+    "5d1b3817-b55f-494c-831b-6d704f52df52": [
+      "lake",
+      "lake.main.account_plan.id"
+    ],
+    "e8581658-4003-42f4-b7cc-cbdb820ac841": [
+      "lake",
+      "lake.main.account_plan.review_due"
+    ],
+    "dbede541-073b-4bce-8341-e62fdc43ebfb": [
+      "lake",
+      "lake.main.alert_event.duty_roster_id"
+    ],
+    "1e2b94b6-c2f5-4f9b-80ad-1844e1667945": [
+      "lake",
+      "lake.main.alert_event.id"
+    ],
+    "31e2432e-bbab-47ab-8a6b-bb1eb5f132dd": [
+      "lake",
+      "lake.main.alert_event.middleware_id"
+    ],
+    "7f682282-e132-4e11-a79a-8108f487dd62": [
+      "lake",
+      "lake.main.alert_event.observed_at"
+    ],
+    "1e2a7904-83e3-476c-9438-1384458d4a24": [
+      "lake",
+      "lake.main.alert_event.signal"
+    ],
+    "a678b485-50d9-4bd3-a93d-2931d9ec76d0": [
+      "lake",
+      "lake.main.application.department_id"
+    ],
+    "d5dcbb99-d20b-4e19-b4f1-3f498ac98907": [
+      "lake",
+      "lake.main.application.employee_id"
+    ],
+    "b71f9770-0ba8-4fc8-a7a3-51cde84edd14": [
+      "lake",
+      "lake.main.application.id"
+    ],
+    "a136f9b9-a6c4-41a9-aa16-5af87968eb14": [
+      "lake",
+      "lake.main.application.title"
+    ],
+    "3c97f977-8a4f-4821-86e2-9352929b0fe0": [
+      "lake",
+      "lake.main.app_service.application_id"
+    ],
+    "2d0ea685-010e-4864-8c7c-e11b9b06fae0": [
+      "lake",
+      "lake.main.app_service.employee_id"
+    ],
+    "34598a75-3b3c-47a0-8a99-48f217e13e5c": [
+      "lake",
+      "lake.main.app_service.id"
+    ],
+    "e6136282-4537-4b77-8091-ac05de9b44c4": [
+      "lake",
+      "lake.main.app_service.title"
+    ],
+    "ba2da55b-2299-44a2-a39c-eb5cb99e13fc": [
+      "lake",
+      "lake.main.assembly_part.assembly_id"
+    ],
+    "fa33ed38-ba69-4bde-8f25-367f9987ef93": [
+      "lake",
+      "lake.main.assembly_part.component_id"
+    ],
+    "2c556d1e-1c90-498a-867e-e1ec3f852260": [
+      "lake",
+      "lake.main.assembly_part.id"
+    ],
+    "d86de49f-0169-4d7a-a6ec-2af376fb703d": [
+      "lake",
+      "lake.main.assembly_part.quantity"
+    ],
+    "5133ad5d-96d4-46c2-af05-9800f8786709": [
+      "lake",
+      "lake.main.assembly_part.valid_from"
+    ],
+    "36ee9300-3ef7-421f-bb65-21ebc907759e": [
+      "lake",
+      "lake.main.assignment.department_id"
+    ],
+    "d737af53-88d7-4e8f-ab00-41141dd00bfe": [
+      "lake",
+      "lake.main.assignment.employee_id"
+    ],
+    "80551a53-5ba1-4d06-a729-b2f8284191d3": [
+      "lake",
+      "lake.main.assignment.id"
+    ],
+    "1d62c828-0379-4a4a-88ef-e89d6798e53a": [
+      "lake",
+      "lake.main.assignment.start_date"
+    ],
+    "5d89e9b3-4678-4033-a004-f47a06ede3b3": [
+      "lake",
+      "lake.main.assignment.work_shift_id"
+    ],
+    "2faac81c-1846-4606-b123-d47fc008fa3e": [
+      "lake",
+      "lake.main.budget.amount_usd"
+    ],
+    "9811b9ef-e8da-4b2f-9143-3483ac4abf70": [
+      "lake",
+      "lake.main.budget.cost_center_id"
+    ],
+    "8a1da35a-468a-40f8-8668-7e4ca0476d35": [
+      "lake",
+      "lake.main.budget.employee_id"
+    ],
+    "75f2b0af-11ee-4843-95ea-eb6ccc166165": [
+      "lake",
+      "lake.main.budget.fiscal_year"
+    ],
+    "5b053c51-9c35-4b12-94ef-39bf942eb783": [
+      "lake",
+      "lake.main.budget.id"
+    ],
+    "410f3d00-f1c8-4409-a01d-f09646e8078f": [
+      "lake",
+      "lake.main.campaign.employee_id"
+    ],
+    "8e47c229-b401-497a-85dc-8c5672536348": [
+      "lake",
+      "lake.main.campaign.id"
+    ],
+    "f305653d-f0e7-461d-8305-168a38525f31": [
+      "lake",
+      "lake.main.campaign.territory_id"
+    ],
+    "fc38d40c-379a-4f16-bc90-a922142f6675": [
+      "lake",
+      "lake.main.campaign.title"
+    ],
+    "99167444-d410-44d4-a617-110b8aaf9644": [
+      "lake",
+      "lake.main.carrier.base_rate"
+    ],
+    "f68e1c14-9f89-4204-8f13-cb6f04cf00ca": [
+      "lake",
+      "lake.main.carrier.id"
+    ],
+    "f9c56968-6abf-4c6f-ba67-44a18831fe5e": [
+      "lake",
+      "lake.main.carrier.title"
+    ],
+    "ec02009a-977c-4c5d-b447-b960812bcd16": [
+      "lake",
+      "lake.main.category.id"
+    ],
+    "dfc198d5-da03-40aa-9236-acf4778e1c48": [
+      "lake",
+      "lake.main.category.title"
+    ],
+    "c4dbd00d-3afb-413a-bba7-411f847fa85b": [
+      "lake",
+      "lake.main.change_request.employee_id"
+    ],
+    "62e09a7e-0f17-44f2-ad69-ba5e77664d96": [
+      "lake",
+      "lake.main.change_request.id"
+    ],
+    "d2162861-1163-4dda-83ee-ad256a6093ae": [
+      "lake",
+      "lake.main.change_request.revision_id"
+    ],
+    "37b8b342-8e1f-4fec-a42c-f91c4ee7e7df": [
+      "lake",
+      "lake.main.change_request.stage"
+    ],
+    "0556a6c5-4868-4051-92ed-94b52a0a63af": [
+      "lake",
+      "lake.main.compute_cluster.id"
+    ],
+    "005dc573-d5ad-4c3f-b1bc-6ae58faf82a0": [
+      "lake",
+      "lake.main.compute_cluster.title"
+    ],
+    "8d4a92e4-87b1-4623-a909-a6aa6ec4db79": [
+      "lake",
+      "lake.main.compute_cluster.zone_id"
+    ],
+    "635d00e6-ab41-4488-92b4-8a3dc47ce64c": [
+      "lake",
+      "lake.main.compute_node.compute_cluster_id"
+    ],
+    "5f7786c7-17f0-456b-96bd-bb95de2ff9a2": [
+      "lake",
+      "lake.main.compute_node.cpu_cores"
+    ],
+    "0a757c33-6fb8-4947-9375-ad41412e1173": [
+      "lake",
+      "lake.main.compute_node.hostname"
+    ],
+    "c95b83f7-3b17-4327-8986-a6ec0d35fd87": [
+      "lake",
+      "lake.main.compute_node.id"
+    ],
+    "c1142709-a5b7-4391-bf50-cf27144077d8": [
+      "lake",
+      "lake.main.cost_center.department_id"
+    ],
+    "0a40ccd5-46cb-42c3-8b74-aa0b90839d1c": [
+      "lake",
+      "lake.main.cost_center.id"
+    ],
+    "ff18f0dd-f588-43f4-80d2-009e2e556a1e": [
+      "lake",
+      "lake.main.cost_center.ledger_code"
+    ],
+    "57a930c8-b51e-415e-9e0e-97d75d540cdb": [
+      "lake",
+      "lake.main.credit_note.amount_usd"
+    ],
+    "547a98a2-a03f-4510-aeac-f5053ff76cb2": [
+      "lake",
+      "lake.main.credit_note.id"
+    ],
+    "be362452-d486-473b-b788-b8eb60510ce1": [
+      "lake",
+      "lake.main.credit_note.invoice_id"
+    ],
+    "560dff07-ce33-49f8-af85-fbe90c6ac0a6": [
+      "lake",
+      "lake.main.credit_note.return_request_id"
+    ],
+    "b6d1eff3-6c51-4a55-97c5-316ea043607b": [
+      "lake",
+      "lake.main.customer.dealer_id"
+    ],
+    "2d7acbd0-70db-45c3-87b5-a359a86a1fcf": [
+      "lake",
+      "lake.main.customer.id"
+    ],
+    "9396e91c-f540-4266-be49-1dbbedd6c141": [
+      "lake",
+      "lake.main.customer.territory_id"
+    ],
+    "f9dbc488-8f7c-424d-8a8c-a0a7b1de3856": [
+      "lake",
+      "lake.main.dealer.id"
+    ],
+    "c82de243-262f-4216-b078-2ee229511561": [
+      "lake",
+      "lake.main.dealer.owner_id"
+    ],
+    "3b1edda0-0c98-4848-a95a-6bc6d204002b": [
+      "lake",
+      "lake.main.dealer.title"
+    ],
+    "a8e0c227-ad83-426e-93fe-afba7612bc5d": [
+      "lake",
+      "lake.main.delivery_event.event_date"
+    ],
+    "6f18c021-2e60-410f-a62a-8b66540f10b4": [
+      "lake",
+      "lake.main.delivery_event.event_type"
+    ],
+    "dda75ca3-b59b-4f85-896d-1d7e838eb5f5": [
+      "lake",
+      "lake.main.delivery_event.id"
+    ],
+    "dc30891a-a4b5-4392-99ea-b0e3b51a732b": [
+      "lake",
+      "lake.main.delivery_event.shipment_id"
+    ],
+    "e1d404fa-d3f3-4858-9d56-d76029b5d9a3": [
+      "lake",
+      "lake.main.department.division"
+    ],
+    "1c8ba606-a98e-444b-9f47-44f970af9e3a": [
+      "lake",
+      "lake.main.department.id"
+    ],
+    "865f842a-5f57-423e-9784-d0d77e45a240": [
+      "lake",
+      "lake.main.department.title"
+    ],
+    "f805d595-8579-49c4-9623-3645fc4a5fe9": [
+      "lake",
+      "lake.main.deployment.app_service_id"
+    ],
+    "9be9e690-21cf-4776-9342-caf16b2a6dac": [
+      "lake",
+      "lake.main.deployment.compute_node_id"
+    ],
+    "b80aca75-1878-4437-8753-69bf012a7cba": [
+      "lake",
+      "lake.main.deployment.id"
+    ],
+    "691d34fa-8835-49d4-acba-2fbe0b98b59f": [
+      "lake",
+      "lake.main.deployment.version"
+    ],
+    "303b3c63-5534-4abc-affb-b8f5d7fdc08a": [
+      "lake",
+      "lake.main.duty_roster.employee_id"
+    ],
+    "196884ca-7edb-4733-b60a-8d32c3f3dd88": [
+      "lake",
+      "lake.main.duty_roster.ends_at"
+    ],
+    "b0388b53-59a4-422e-9414-36242b71ba77": [
+      "lake",
+      "lake.main.duty_roster.id"
+    ],
+    "b74c52c2-ca0e-4ec5-9947-65ead8f5751e": [
+      "lake",
+      "lake.main.duty_roster.shift_name"
+    ],
+    "55d165b4-8ddc-4b4b-8c58-e92799e736c5": [
+      "lake",
+      "lake.main.duty_roster.starts_at"
+    ],
+    "c63d520d-42aa-4217-9d07-13cc484c15df": [
+      "lake",
+      "lake.main.employee.hire_date"
+    ],
+    "4084f088-4a89-440c-9440-4c1b71016704": [
+      "lake",
+      "lake.main.employee.id"
+    ],
+    "e7d2c2c5-0d85-40d7-8989-2f0b6a68c9cd": [
+      "lake",
+      "lake.main.employee.job_title"
+    ],
+    "44c62f32-c326-4903-9915-5e60992c066f": [
+      "lake",
+      "lake.main.employee.staff_code"
+    ],
+    "acd8cbec-e117-4f40-a1aa-9309de83e524": [
+      "lake",
+      "lake.main.enrollment.campaign_id"
+    ],
+    "ff3ab166-4d42-402b-bffe-6090118e3313": [
+      "lake",
+      "lake.main.enrollment.dealer_id"
+    ],
+    "c425b1e3-2159-49f2-9fbe-02cc4add64b4": [
+      "lake",
+      "lake.main.enrollment.id"
+    ],
+    "0de3474d-1a28-490d-9c3b-43de2e4e7e82": [
+      "lake",
+      "lake.main.enrollment.joined_on"
+    ],
+    "3cebd471-0529-4462-862b-eabeed9decb3": [
+      "lake",
+      "lake.main.entitlement.access_level"
+    ],
+    "30fb3d33-e95a-4e5a-8d14-25857431af3b": [
+      "lake",
+      "lake.main.entitlement.application_id"
+    ],
+    "36e9db52-746d-48b4-8ea6-8875c4789309": [
+      "lake",
+      "lake.main.entitlement.employee_id"
+    ],
+    "89378bc5-4901-44df-8c50-1e506645dd3c": [
+      "lake",
+      "lake.main.entitlement.id"
+    ],
+    "45576aa7-72c7-4af9-8e27-2c8d890a1da0": [
+      "lake",
+      "lake.main.equipment.asset_tag"
+    ],
+    "40cd48a5-15a9-42a8-87e4-37fb29b4c76b": [
+      "lake",
+      "lake.main.equipment.department_id"
+    ],
+    "e4ba1689-5219-4cd4-bf8f-a522a4acf49a": [
+      "lake",
+      "lake.main.equipment.facility_id"
+    ],
+    "0230b093-163c-4513-9e18-89a092a724e1": [
+      "lake",
+      "lake.main.equipment.id"
+    ],
+    "6b93a937-6929-4cf3-a25f-be3aa3f59249": [
+      "lake",
+      "lake.main.facility.cost_rate"
+    ],
+    "d1b65651-3f4d-42a8-ada6-3da43c93e75e": [
+      "lake",
+      "lake.main.facility.id"
+    ],
+    "b79dfa9c-9c3d-40ff-a19b-1525c59ba202": [
+      "lake",
+      "lake.main.facility.title"
+    ],
+    "5dadfb47-c864-496e-a9d2-ebb95a99586f": [
+      "lake",
+      "lake.main.incident.alert_event_id"
+    ],
+    "7c9cef05-7d72-4887-8264-59bc67ea3131": [
+      "lake",
+      "lake.main.incident.application_id"
+    ],
+    "07433b99-f90e-4eea-85ef-378a15785664": [
+      "lake",
+      "lake.main.incident.employee_id"
+    ],
+    "e2c5f48a-fb26-4b23-ab75-0bb902545964": [
+      "lake",
+      "lake.main.incident.ended_at"
+    ],
+    "e923b129-adca-4a4d-869b-c9e8d327f271": [
+      "lake",
+      "lake.main.incident.id"
+    ],
+    "59202e5e-fc43-4fce-9500-e5a30303bf25": [
+      "lake",
+      "lake.main.incident.incident_code"
+    ],
+    "46328ff2-6393-4837-a3c8-39d05ca08414": [
+      "lake",
+      "lake.main.incident.severity"
+    ],
+    "740f02b4-0e7f-4049-ab53-f3b155de0b05": [
+      "lake",
+      "lake.main.incident.started_at"
+    ],
+    "bd327412-cf8d-40e8-a2ce-a30586373c5d": [
+      "lake",
+      "lake.main.inspection.employee_id"
+    ],
+    "6e07e81d-b8db-4c00-b11f-2fcc5b31fad5": [
+      "lake",
+      "lake.main.inspection.equipment_id"
+    ],
+    "e2b51e96-b4c8-4d23-8a33-4c1a4e56baf6": [
+      "lake",
+      "lake.main.inspection.id"
+    ],
+    "9ea1ce34-796f-4c4e-a051-bb668e1a6427": [
+      "lake",
+      "lake.main.inspection.inspected_units"
+    ],
+    "43643e05-39f3-4963-9e43-e702ce5ce5e8": [
+      "lake",
+      "lake.main.inspection.operation_id"
+    ],
+    "5ad58bab-0f01-4192-a150-b82bb2cd049e": [
+      "lake",
+      "lake.main.invoice.amount_usd"
+    ],
+    "0253c33e-348b-44cc-bf2b-d49fb284901f": [
+      "lake",
+      "lake.main.invoice.cost_center_id"
+    ],
+    "63aaafc4-8e45-4f6a-bb52-dda72537b871": [
+      "lake",
+      "lake.main.invoice.due_on"
+    ],
+    "15e537cb-1d36-4b25-9809-6c5ae537850d": [
+      "lake",
+      "lake.main.invoice.employee_id"
+    ],
+    "3356dce3-2278-4b89-a4a1-875094b91c08": [
+      "lake",
+      "lake.main.invoice.id"
+    ],
+    "aef30736-3e16-424b-b499-7269414bf45f": [
+      "lake",
+      "lake.main.invoice.sales_order_id"
+    ],
+    "fc1d1884-6e35-455f-b7e3-44f17b8c7b25": [
+      "lake",
+      "lake.main.maintenance.employee_id"
+    ],
+    "4565b6cc-4281-4ee5-becd-c0888df9cc7f": [
+      "lake",
+      "lake.main.maintenance.equipment_id"
+    ],
+    "d4d3359b-86fa-4c3d-ad82-fc20fe523622": [
+      "lake",
+      "lake.main.maintenance.hours"
+    ],
+    "ee12a652-1c05-4928-9db4-d3d877a14e3e": [
+      "lake",
+      "lake.main.maintenance.id"
+    ],
+    "f4a4a60c-4dfe-4afd-97a0-8e1afa12a409": [
+      "lake",
+      "lake.main.maintenance.planned_for"
+    ],
+    "1e6025dd-936d-4588-8278-74a5b20915a4": [
+      "lake",
+      "lake.main.middleware.compute_node_id"
+    ],
+    "41b77444-ef6e-44d8-8ed2-967d39197b4a": [
+      "lake",
+      "lake.main.middleware.engine"
+    ],
+    "0ba62f6a-e11d-4271-b189-4f0f31fd9f2e": [
+      "lake",
+      "lake.main.middleware.id"
+    ],
+    "2ca565ef-1f76-4c93-ab37-c19965ae9897": [
+      "lake",
+      "lake.main.middleware.title"
+    ],
+    "16ca3369-7f77-46ca-9218-d3f68c96158e": [
+      "lake",
+      "lake.main.operation.actual_hours"
+    ],
+    "5d8fec4d-f027-4b56-b81e-896c31c401b2": [
+      "lake",
+      "lake.main.operation.facility_id"
+    ],
+    "c673d43c-6724-4f82-b7a0-717923367807": [
+      "lake",
+      "lake.main.operation.id"
+    ],
+    "2ac6da07-16b8-44d5-8b6b-ca55e0ae0ac8": [
+      "lake",
+      "lake.main.operation.work_order_id"
+    ],
+    "123fa2e4-377e-4dca-a007-f32e7df9ad00": [
+      "lake",
+      "lake.main.order_sync.deployment_id"
+    ],
+    "c517ce3d-67dc-4fea-a300-170c862f5c86": [
+      "lake",
+      "lake.main.order_sync.id"
+    ],
+    "68b65058-e75c-434b-b087-9e68863060a6": [
+      "lake",
+      "lake.main.order_sync.observed_at"
+    ],
+    "746c6619-23be-4801-8631-6d18d06af003": [
+      "lake",
+      "lake.main.order_sync.result"
+    ],
+    "363f6272-aaef-48e1-b7b2-b15348d4a27a": [
+      "lake",
+      "lake.main.order_sync.sales_order_id"
+    ],
+    "1a229fd7-6483-4963-8111-ee166ee001b8": [
+      "lake",
+      "lake.main.order_sync.topic_id"
+    ],
+    "ea454342-1ab0-4a72-8521-41c190fc1416": [
+      "lake",
+      "lake.main.parcel.id"
+    ],
+    "96ddddf9-c9f5-451b-8c1a-7ba632408b64": [
+      "lake",
+      "lake.main.parcel.quantity"
+    ],
+    "6c26f92b-3fae-4a01-bc86-914f0e271236": [
+      "lake",
+      "lake.main.parcel.sales_line_id"
+    ],
+    "fffb32d8-47be-4f08-b249-1e2db5770be1": [
+      "lake",
+      "lake.main.parcel.shipment_id"
+    ],
+    "34373ec6-2718-482f-81e5-15bbb4951861": [
+      "lake",
+      "lake.main.payable.cost_center_id"
+    ],
+    "f06ecd8d-3208-4257-a57e-eacf277d6f1b": [
+      "lake",
+      "lake.main.payable.employee_id"
+    ],
+    "8ba332f9-f274-48a0-9e0d-63f22226e68f": [
+      "lake",
+      "lake.main.payable.id"
+    ],
+    "339a217b-9c54-40b3-aa42-6a1edc95a5fa": [
+      "lake",
+      "lake.main.payable.purchase_order_id"
+    ],
+    "47ee80df-d49f-4d48-9a2f-44d6ef230e44": [
+      "lake",
+      "lake.main.payable.stage"
+    ],
+    "571ee31c-5dc0-4b29-ba3f-965a4a7595a5": [
+      "lake",
+      "lake.main.payment.amount_usd"
+    ],
+    "05fee3ca-ff4b-426f-a436-2f50ddde777a": [
+      "lake",
+      "lake.main.payment.id"
+    ],
+    "064bc5c3-ceaf-43e1-b36c-788ff6d49b02": [
+      "lake",
+      "lake.main.payment.invoice_id"
+    ],
+    "a2a9bf8d-2b8a-48d2-9442-5f4bbb2555c9": [
+      "lake",
+      "lake.main.payment.received_on"
+    ],
+    "fda34424-8453-4978-97e1-84ad4f397eb9": [
+      "lake",
+      "lake.main.product.id"
+    ],
+    "a44787b2-6679-49e8-a1e6-aa7fec98266b": [
+      "lake",
+      "lake.main.product.price"
+    ],
+    "2d64b3a9-4d9c-4c12-92b1-16153f49fd07": [
+      "lake",
+      "lake.main.product.sku"
+    ],
+    "8b001e7d-cf4a-42b6-b774-31b81d396e56": [
+      "lake",
+      "lake.main.product.subcategory_id"
+    ],
+    "830e6fc2-2d80-415b-868c-2da6ce0aeea4": [
+      "lake",
+      "lake.main.product.title"
+    ],
+    "25610b01-5f16-4781-9ae8-0465aa83d1f0": [
+      "lake",
+      "lake.main.project.category_id"
+    ],
+    "9556525c-986f-4b4a-9979-bf96d3bfe3b2": [
+      "lake",
+      "lake.main.project.department_id"
+    ],
+    "3515784d-509e-44bb-ab13-e837e78e284d": [
+      "lake",
+      "lake.main.project.employee_id"
+    ],
+    "d4c79ff0-031e-4325-a28e-5e142697d168": [
+      "lake",
+      "lake.main.project.id"
+    ],
+    "2f20e478-e857-41aa-9e8e-54b0e04cfd69": [
+      "lake",
+      "lake.main.project.title"
+    ],
+    "bd7acf64-0a85-45ee-a11b-db9b6fb803ae": [
+      "lake",
+      "lake.main.purchase_line.due_at"
+    ],
+    "2a4ba779-e5bb-4a99-9759-39302fb7de42": [
+      "lake",
+      "lake.main.purchase_line.id"
+    ],
+    "e9d0f909-58ed-48ba-bedd-c7ff66161603": [
+      "lake",
+      "lake.main.purchase_line.product_id"
+    ],
+    "2062796e-d859-4f6d-92e1-030d51daab1c": [
+      "lake",
+      "lake.main.purchase_line.purchase_order_id"
+    ],
+    "63ea160d-4754-4775-98e3-07df839a77de": [
+      "lake",
+      "lake.main.purchase_line.received"
+    ],
+    "853c102c-7a0c-489d-aa2b-35ed8028cf46": [
+      "lake",
+      "lake.main.purchase_line.rejected"
+    ],
+    "e08680ce-f4bd-4867-9716-4d4d2d4161c4": [
+      "lake",
+      "lake.main.purchase_order.buyer_id"
+    ],
+    "13f6b4e5-12dc-47ed-baa8-ab622bcf8d5e": [
+      "lake",
+      "lake.main.purchase_order.carrier_id"
+    ],
+    "142cacbe-533e-4199-9375-7f90ce047a0a": [
+      "lake",
+      "lake.main.purchase_order.id"
+    ],
+    "fa1ab49c-48cc-434a-8692-8cf48b4a9569": [
+      "lake",
+      "lake.main.purchase_order.ordered_at"
+    ],
+    "44712990-fea8-49bb-a5ce-9ae72936c6db": [
+      "lake",
+      "lake.main.purchase_order.supplier_id"
+    ],
+    "99e42327-0787-44e6-9038-ae42b8c42bd6": [
+      "lake",
+      "lake.main.quality_case.case_code"
+    ],
+    "25699ecb-de13-4e02-96bf-e9a9739ec910": [
+      "lake",
+      "lake.main.quality_case.id"
+    ],
+    "c02e4266-6b34-460a-8d0a-e736ec2fd7d1": [
+      "lake",
+      "lake.main.quality_case.opened_at"
+    ],
+    "ec13ba60-34ca-41a9-8e63-24d27b5fc722": [
+      "lake",
+      "lake.main.quality_case.owner_id"
+    ],
+    "80d2abf7-1f42-4018-9ca4-455b3d67194c": [
+      "lake",
+      "lake.main.quality_case.purchase_line_id"
+    ],
+    "7095135a-080d-42b7-9a7f-f5aea1c93718": [
+      "lake",
+      "lake.main.quality_case.scope_end"
+    ],
+    "9c9c260d-a48a-4269-8b54-c70e7445e900": [
+      "lake",
+      "lake.main.quality_case.scope_start"
+    ],
+    "198d4594-bbd6-4f59-86a9-f44a3c513ba5": [
+      "lake",
+      "lake.main.quotation.customer_id"
+    ],
+    "45b951b7-401b-4542-a71a-2ad2aedeb352": [
+      "lake",
+      "lake.main.quotation.employee_id"
+    ],
+    "78a9aa01-ad63-439b-86a6-3a4cc8241896": [
+      "lake",
+      "lake.main.quotation.id"
+    ],
+    "20d3a2ab-f2bd-4de1-9b57-ce53900132ca": [
+      "lake",
+      "lake.main.quotation.sales_order_id"
+    ],
+    "08ce43e5-a79c-4af4-abf3-37e6a8e676a3": [
+      "lake",
+      "lake.main.quotation.stage"
+    ],
+    "c650c47f-99df-43d0-8d35-1e0c927f1388": [
+      "lake",
+      "lake.main.remediation.deployment_id"
+    ],
+    "03e756f6-230a-4a44-8cc7-89a8ea777d13": [
+      "lake",
+      "lake.main.remediation.employee_id"
+    ],
+    "06115213-a588-4350-8f2c-d9d541ac42f8": [
+      "lake",
+      "lake.main.remediation.id"
+    ],
+    "81d90935-3e86-4ace-a9c2-50aebfb5a639": [
+      "lake",
+      "lake.main.remediation.incident_id"
+    ],
+    "1dd77bf7-0f67-4429-9813-b0d1a1e6d118": [
+      "lake",
+      "lake.main.remediation.operation"
+    ],
+    "9c7232cd-76bc-4656-9eae-604a3f35ce22": [
+      "lake",
+      "lake.main.repair.cost_center_id"
+    ],
+    "f6aa072d-9344-4e14-8b0f-39233bd06f97": [
+      "lake",
+      "lake.main.repair.expense_usd"
+    ],
+    "bfc06903-ad7e-413b-b5ea-231471368008": [
+      "lake",
+      "lake.main.repair.id"
+    ],
+    "eef184ee-1538-43c5-a1fe-83caad7180ee": [
+      "lake",
+      "lake.main.repair.maintenance_id"
+    ],
+    "3f7b773f-3fe3-4214-99ef-cd7d991785eb": [
+      "lake",
+      "lake.main.return_request.facility_id"
+    ],
+    "151df29b-009f-4dff-b1fa-4017471d2249": [
+      "lake",
+      "lake.main.return_request.id"
+    ],
+    "e3726299-163f-4f84-bafd-d30455263f9a": [
+      "lake",
+      "lake.main.return_request.service_ticket_id"
+    ],
+    "86a30c49-a079-4e88-978d-6a450aeb0695": [
+      "lake",
+      "lake.main.return_request.stage"
+    ],
+    "df14e41e-8321-4039-b1d5-ce259a953813": [
+      "lake",
+      "lake.main.revision.design_version"
+    ],
+    "af54844f-65bb-4c76-a17b-7fb2187557ca": [
+      "lake",
+      "lake.main.revision.id"
+    ],
+    "8175b226-ec88-4648-955f-55674212aa5c": [
+      "lake",
+      "lake.main.revision.product_id"
+    ],
+    "545dbdf3-2651-44e9-8436-c378c60a5199": [
+      "lake",
+      "lake.main.revision.project_id"
+    ],
+    "7ce3e0ee-24f2-4c31-a450-9fde744b25ff": [
+      "lake",
+      "lake.main.sales_line.id"
+    ],
+    "2835354a-f392-4189-a450-1146b6d8e4e3": [
+      "lake",
+      "lake.main.sales_line.line_value"
+    ],
+    "f7cac59e-0fe5-4fda-b2c3-cc918fc3a7ad": [
+      "lake",
+      "lake.main.sales_line.product_id"
+    ],
+    "a55bdca2-e345-40da-97db-2beccf5d4ef6": [
+      "lake",
+      "lake.main.sales_line.quantity"
+    ],
+    "bc8771b6-dcd6-4014-b692-f5b0fd57dc78": [
+      "lake",
+      "lake.main.sales_line.sales_order_id"
+    ],
+    "b21a8ae6-6098-4447-8d05-8d802035bb17": [
+      "lake",
+      "lake.main.sales_order.carrier_id"
+    ],
+    "7f3797b1-6ada-4fbc-b62b-e1900a2b4131": [
+      "lake",
+      "lake.main.sales_order.customer_id"
+    ],
+    "cbc4ed22-133f-4d49-885b-195ee6af409c": [
+      "lake",
+      "lake.main.sales_order.due_at"
+    ],
+    "2a2a6200-5f38-4eb7-b939-acdd92fcde43": [
+      "lake",
+      "lake.main.sales_order.id"
+    ],
+    "e2e1ebfd-f934-4800-8350-ab8ba760d0e3": [
+      "lake",
+      "lake.main.sales_order.ordered_at"
+    ],
+    "51754a24-abee-4a8f-b286-bd4eec4eb5ad": [
+      "lake",
+      "lake.main.sales_order.seller_id"
+    ],
+    "f452f93f-827e-4a66-9ec1-e6cbb254f7e6": [
+      "lake",
+      "lake.main.sales_order.shipped_at"
+    ],
+    "601742a1-9766-40ad-acaf-b6416c2593be": [
+      "lake",
+      "lake.main.sales_order.territory_id"
+    ],
+    "c6c02baa-393a-4df9-a0ff-dc393f5ad1e3": [
+      "lake",
+      "lake.main.scrap_reason.description"
+    ],
+    "58f58346-5de9-466f-9f6a-776976738e5a": [
+      "lake",
+      "lake.main.scrap_reason.id"
+    ],
+    "b83ecec0-8e78-47b8-83a9-5851c004c50c": [
+      "lake",
+      "lake.main.service_binding.app_service_id"
+    ],
+    "cf268e02-6bb2-4b2e-a712-824697701a47": [
+      "lake",
+      "lake.main.service_binding.id"
+    ],
+    "b888554b-66e6-491c-9442-bac33bfd787d": [
+      "lake",
+      "lake.main.service_binding.middleware_id"
+    ],
+    "3ef4b953-331a-47f8-b90c-ad547791fce9": [
+      "lake",
+      "lake.main.service_binding.purpose"
+    ],
+    "f9d5f54b-1a08-4d82-a0ec-179ca22e8890": [
+      "lake",
+      "lake.main.service_endpoint.app_service_id"
+    ],
+    "07904cd7-ff83-4cb1-8c70-59e3044c7878": [
+      "lake",
+      "lake.main.service_endpoint.id"
+    ],
+    "45e32dd8-b333-49cc-9e46-cfe049a71006": [
+      "lake",
+      "lake.main.service_endpoint.method"
+    ],
+    "a9d2de58-6fba-4a0f-a220-3de29814f8f3": [
+      "lake",
+      "lake.main.service_endpoint.path"
+    ],
+    "fc74f4a6-fc84-4e1f-ac5d-4ef8ca19d859": [
+      "lake",
+      "lake.main.service_ticket.employee_id"
+    ],
+    "0587ca6d-e806-4a01-ac4d-9bf947a0fe4d": [
+      "lake",
+      "lake.main.service_ticket.id"
+    ],
+    "2814223c-10d9-4d86-8167-c69d2518accb": [
+      "lake",
+      "lake.main.service_ticket.sales_line_id"
+    ],
+    "2972aec4-15eb-4b18-9764-180fd3733920": [
+      "lake",
+      "lake.main.service_ticket.shipment_id"
+    ],
+    "951bf2d1-02b8-4645-bcf4-cddb7154d410": [
+      "lake",
+      "lake.main.service_ticket.stage"
+    ],
+    "fbd7e6df-cbd7-4b67-a827-0215403b21ad": [
+      "lake",
+      "lake.main.shipment.carrier_id"
+    ],
+    "29986aa2-1b6f-4fa1-b811-aa3b145542a2": [
+      "lake",
+      "lake.main.shipment.facility_id"
+    ],
+    "596aef1a-c2f6-4bee-9e05-5643e7528746": [
+      "lake",
+      "lake.main.shipment.id"
+    ],
+    "1dd7c378-1028-4b4a-be1e-71fafeed1fa0": [
+      "lake",
+      "lake.main.shipment.sales_order_id"
+    ],
+    "422edc0e-6ed6-46af-ba0d-ed3f4b286b5f": [
+      "lake",
+      "lake.main.shipment.shipped_on"
+    ],
+    "5cc251ef-40d2-4a33-8cd9-45cfb243c159": [
+      "lake",
+      "lake.main.stock.facility_id"
+    ],
+    "bbebd6c3-4c94-44cd-8668-c523ec0d7579": [
+      "lake",
+      "lake.main.stock.id"
+    ],
+    "48f4186f-7035-4e23-b3b2-684e1db91020": [
+      "lake",
+      "lake.main.stock.product_id"
+    ],
+    "fbba54a0-ce6b-4715-ba9e-2e31de370147": [
+      "lake",
+      "lake.main.stock.quantity"
+    ],
+    "7d337252-718c-467c-8911-8700792152d4": [
+      "lake",
+      "lake.main.stock.shelf"
+    ],
+    "ea31e906-e3e2-4dbd-bc24-1e8b38e65c24": [
+      "lake",
+      "lake.main.storage_volume.capacity_gb"
+    ],
+    "f3afe210-4447-470b-9a05-9387764f5ad5": [
+      "lake",
+      "lake.main.storage_volume.compute_node_id"
+    ],
+    "3d589f6f-8fd0-41ca-a10d-cd29178622d5": [
+      "lake",
+      "lake.main.storage_volume.id"
+    ],
+    "80581ede-337c-457e-ad96-fb16fe584fc0": [
+      "lake",
+      "lake.main.storage_volume.volume_code"
+    ],
+    "cc564f2b-39d4-44c8-9c41-7db3f523df94": [
+      "lake",
+      "lake.main.subcategory.category_id"
+    ],
+    "a2e8ad3f-0556-45da-a64b-48d5eeb764e6": [
+      "lake",
+      "lake.main.subcategory.id"
+    ],
+    "1997a6d0-97bd-4c23-b3f8-5b8e4c9c186e": [
+      "lake",
+      "lake.main.subcategory.title"
+    ],
+    "3e4461f8-c271-4a65-b3c3-6600e535d184": [
+      "lake",
+      "lake.main.subscription.app_service_id"
+    ],
+    "129b1902-652e-4a81-b491-6b6b87700a6e": [
+      "lake",
+      "lake.main.subscription.consumer_group"
+    ],
+    "e0664be7-3182-4e32-941c-e7d927df8d83": [
+      "lake",
+      "lake.main.subscription.id"
+    ],
+    "d6d2f16d-1cf5-43f2-ae68-cd099ea07764": [
+      "lake",
+      "lake.main.subscription.topic_id"
+    ],
+    "02b206dd-5772-4bcd-bb86-462f65b9067c": [
+      "lake",
+      "lake.main.supplier_audit.audited_on"
+    ],
+    "ade25047-053e-45fe-a7c1-7f735f260811": [
+      "lake",
+      "lake.main.supplier_audit.employee_id"
+    ],
+    "bfe03e37-7065-48a2-83d2-3f4f199246da": [
+      "lake",
+      "lake.main.supplier_audit.id"
+    ],
+    "73a8ed85-239d-439a-a1a8-2c8e9471dd1a": [
+      "lake",
+      "lake.main.supplier_audit.result"
+    ],
+    "5689e5a7-5e25-48c5-a828-d28df9caa12c": [
+      "lake",
+      "lake.main.supplier_audit.supplier_id"
+    ],
+    "7cae30b8-ac32-4853-9d59-723ae241c7b6": [
+      "lake",
+      "lake.main.supplier.id"
+    ],
+    "de54df37-0606-4eff-9143-a7ac6142a419": [
+      "lake",
+      "lake.main.supplier.preferred"
+    ],
+    "aade21ef-ad5d-4e3c-b02b-68de1c0050eb": [
+      "lake",
+      "lake.main.supplier.rating"
+    ],
+    "1783c259-47e2-42c3-8410-404dc205eaab": [
+      "lake",
+      "lake.main.supplier.supplier_name"
+    ],
+    "2acebc40-03ba-4a91-8a8f-444eb483a3d1": [
+      "lake",
+      "lake.main.supply_contract.id"
+    ],
+    "4aa0ba6a-95d0-4af7-9bf5-7f41ec4aede3": [
+      "lake",
+      "lake.main.supply_contract.lead_days"
+    ],
+    "1da5bf00-0c19-4683-817f-02b6d319b187": [
+      "lake",
+      "lake.main.supply_contract.price"
+    ],
+    "03a813cc-74ab-421f-a868-1920ad84fb92": [
+      "lake",
+      "lake.main.supply_contract.product_id"
+    ],
+    "88922a10-3df6-4b72-8ab8-be54762292a3": [
+      "lake",
+      "lake.main.supply_contract.supplier_id"
+    ],
+    "d3ebfd21-dcd6-4623-912a-7b768d37255b": [
+      "lake",
+      "lake.main.territory.country_code"
+    ],
+    "23d24dbe-76b5-4317-ab4f-4ccca2658af0": [
+      "lake",
+      "lake.main.territory.id"
+    ],
+    "bb26108c-f104-4433-97ed-e1824faa62fb": [
+      "lake",
+      "lake.main.territory.market"
+    ],
+    "bf71230d-8c25-41bf-8f81-ded4e52085f2": [
+      "lake",
+      "lake.main.territory.region"
+    ],
+    "8518d14f-816f-47f5-8018-a64b50f15e90": [
+      "lake",
+      "lake.main.topic.id"
+    ],
+    "cc8bcbc9-a6c8-4c35-9a79-241efe5f50e9": [
+      "lake",
+      "lake.main.topic.middleware_id"
+    ],
+    "487e9269-c11d-49d7-a566-ab7a577623d6": [
+      "lake",
+      "lake.main.topic.title"
+    ],
+    "89fc505e-70f5-4409-87d9-44b9fa910e3c": [
+      "lake",
+      "lake.main.visit.employee_id"
+    ],
+    "a237f104-224e-45ba-8860-45ed57da9caa": [
+      "lake",
+      "lake.main.visit.id"
+    ],
+    "91da9736-4d77-43a8-b804-0a6e36e404a3": [
+      "lake",
+      "lake.main.visit.service_ticket_id"
+    ],
+    "d9b1b4f8-4aa3-45e2-a0c2-2cc8bf6c3d8b": [
+      "lake",
+      "lake.main.visit.visited_on"
+    ],
+    "55da64ef-1f4b-4e57-a6de-105e728c8e76": [
+      "lake",
+      "lake.main.work_order.id"
+    ],
+    "7db34c01-12bc-4e3f-83e0-5dcd676c46d9": [
+      "lake",
+      "lake.main.work_order.product_id"
+    ],
+    "0c69eb20-3815-4192-a044-ea413157c0fe": [
+      "lake",
+      "lake.main.work_order.quantity"
+    ],
+    "6f1557c2-8c06-4ba1-b2f3-e992d2c31a5b": [
+      "lake",
+      "lake.main.work_order.scrapped"
+    ],
+    "f2badd99-5acd-47ff-8150-40718a71648f": [
+      "lake",
+      "lake.main.work_order.scrap_reason_id"
+    ],
+    "6e040128-18e9-43f8-a1b1-d0077ccf983a": [
+      "lake",
+      "lake.main.work_order.started_at"
+    ],
+    "c99249cf-6014-429c-b140-c668212ea5ee": [
+      "lake",
+      "lake.main.work_shift.ends"
+    ],
+    "54c4417b-5150-4ba3-873b-d6d639afe2d6": [
+      "lake",
+      "lake.main.work_shift.id"
+    ],
+    "1f2736f3-f748-4dfa-8238-0c78e5e96336": [
+      "lake",
+      "lake.main.work_shift.starts"
+    ],
+    "6a682d04-8c34-4a69-9200-ca77b2a1681f": [
+      "lake",
+      "lake.main.work_shift.title"
+    ],
+    "4bfa6ed1-c4ec-4c2c-b043-1a79e822548c": [
+      "lake",
+      "lake.main.zone.id"
+    ],
+    "3a45f47e-5b04-46ca-abdd-b502f3ea2e30": [
+      "lake",
+      "lake.main.zone.location"
+    ],
+    "afffb228-67cc-41d2-9f00-7ebe29967d67": [
+      "lake",
+      "lake.main.zone.zone_code"
+    ],
+    "02f14283-24e2-4b42-af62-a93ad9a3a476": [
+      "lake",
+      "lake.main.account_plan"
+    ],
+    "67b66455-d4ad-484a-b252-aa9f46b6239d": [
+      "lake",
+      "lake.main.alert_event"
+    ],
+    "e9c3ee08-50d0-4128-bb4c-a77d71b91a31": [
+      "lake",
+      "lake.main.application"
+    ],
+    "8f729e71-132f-4bc1-b6b3-1e78d82c0273": [
+      "lake",
+      "lake.main.app_service"
+    ],
+    "f4e8a5f9-7dfd-4574-9592-5463af210c81": [
+      "lake",
+      "lake.main.assembly_part"
+    ],
+    "886e03b0-5e05-49e3-9d8e-82a4aece8838": [
+      "lake",
+      "lake.main.assignment"
+    ],
+    "364a0b9f-6ba7-4d6b-afcf-1ec75fd9a006": [
+      "lake",
+      "lake.main.budget"
+    ],
+    "eb4091fa-1c33-4d7a-9a3d-4a3fd80ec657": [
+      "lake",
+      "lake.main.campaign"
+    ],
+    "0edc5614-b6bf-4ac4-9390-4e470b10882f": [
+      "lake",
+      "lake.main.carrier"
+    ],
+    "e946d75d-604d-4bb4-9c7e-4f659ac11673": [
+      "lake",
+      "lake.main.category"
+    ],
+    "b14ed0b1-9172-493c-96cd-7ffd322d42b3": [
+      "lake",
+      "lake.main.change_request"
+    ],
+    "6f17d0f6-5f1a-40c6-8b8f-68abd51b2d1b": [
+      "lake",
+      "lake.main.compute_cluster"
+    ],
+    "4d8d9c19-db4b-4395-b8e2-a31e5ac56de4": [
+      "lake",
+      "lake.main.compute_node"
+    ],
+    "eaca7461-5a5e-496f-85d8-8d6eb77f9862": [
+      "lake",
+      "lake.main.cost_center"
+    ],
+    "fbdbea40-faca-4fbe-a589-12f46cf50afe": [
+      "lake",
+      "lake.main.credit_note"
+    ],
+    "11b86c04-6433-4a79-910d-9c9cf23789a8": [
+      "lake",
+      "lake.main.customer"
+    ],
+    "077a3d43-35b4-47da-b033-48dd1c13d698": [
+      "lake",
+      "lake.main.dealer"
+    ],
+    "1acefce6-bff6-4464-abaa-b2cc55fd5713": [
+      "lake",
+      "lake.main.delivery_event"
+    ],
+    "d52292e1-6840-4136-8822-787424199644": [
+      "lake",
+      "lake.main.department"
+    ],
+    "f2438fc4-c844-47a5-9db6-5d92c2212ad5": [
+      "lake",
+      "lake.main.deployment"
+    ],
+    "8b4801f0-3a50-4aa2-bca7-aa6dd9333d50": [
+      "lake",
+      "lake.main.duty_roster"
+    ],
+    "04641006-320c-4b8c-82e0-81f7207cb6f1": [
+      "lake",
+      "lake.main.employee"
+    ],
+    "98049114-8cf7-40ec-a0f4-1db36f8a1eed": [
+      "lake",
+      "lake.main.enrollment"
+    ],
+    "4601d8bf-6645-46bc-9786-a64b3a5ecf0e": [
+      "lake",
+      "lake.main.entitlement"
+    ],
+    "f26f0db0-8f40-47bd-8e12-90dadfb45721": [
+      "lake",
+      "lake.main.equipment"
+    ],
+    "1929c849-0c2b-4b32-b074-00cf7f26b6ad": [
+      "lake",
+      "lake.main.facility"
+    ],
+    "70c81871-6c15-4b08-b0a5-5b741f687df8": [
+      "lake",
+      "lake.main.incident"
+    ],
+    "04477f99-881e-4378-a7a7-418bb6c176c2": [
+      "lake",
+      "lake.main.inspection"
+    ],
+    "8569cd70-efed-4848-b4bb-2b991d552752": [
+      "lake",
+      "lake.main.invoice"
+    ],
+    "fc71b51c-2073-4698-b7e5-12788a9814df": [
+      "lake",
+      "lake.main.maintenance"
+    ],
+    "c980cb0d-244e-47a1-b70a-755514d85b61": [
+      "lake",
+      "lake.main.middleware"
+    ],
+    "229c1a64-55d8-48b2-9978-783da50714d5": [
+      "lake",
+      "lake.main.operation"
+    ],
+    "21003042-1878-478f-ba3d-3813eb8dea65": [
+      "lake",
+      "lake.main.order_sync"
+    ],
+    "8b6ca527-87f3-44a2-90ff-562b485b276e": [
+      "lake",
+      "lake.main.parcel"
+    ],
+    "8b9c1ca9-aa60-41f9-868f-b54cbcafd4e1": [
+      "lake",
+      "lake.main.payable"
+    ],
+    "0323ed20-2b48-4abc-bf99-eafa10eec977": [
+      "lake",
+      "lake.main.payment"
+    ],
+    "83df6c0e-bcfa-44b3-996f-b7f4eb8ec1ca": [
+      "lake",
+      "lake.main.product"
+    ],
+    "311dbea1-c4d5-4754-9b9a-80a0e1572ee5": [
+      "lake",
+      "lake.main.project"
+    ],
+    "38ae7e30-8f01-42e7-9558-c44571550e62": [
+      "lake",
+      "lake.main.purchase_line"
+    ],
+    "476e961a-a4ee-46b0-b2ee-9aafcdfab330": [
+      "lake",
+      "lake.main.purchase_order"
+    ],
+    "b107f2a6-577a-441c-9b5f-a48354cdb2ca": [
+      "lake",
+      "lake.main.quality_case"
+    ],
+    "1c6cddd1-190a-4ae2-9a34-f330ec4c2c88": [
+      "lake",
+      "lake.main.quotation"
+    ],
+    "f096d452-348d-447f-ac64-1ea151a03e45": [
+      "lake",
+      "lake.main.remediation"
+    ],
+    "f63802fd-89ef-4346-a4a2-50ceaa8a37a2": [
+      "lake",
+      "lake.main.repair"
+    ],
+    "c48a162e-715f-4c01-a44b-01483236a4b0": [
+      "lake",
+      "lake.main.return_request"
+    ],
+    "17e93c65-73ad-4d09-a9a7-54c16d52c5d2": [
+      "lake",
+      "lake.main.revision"
+    ],
+    "3b24c2c7-8a56-4ba5-9268-4e32704ecd9e": [
+      "lake",
+      "lake.main.sales_line"
+    ],
+    "1b51e2e0-b611-4265-91ff-190c2324f15c": [
+      "lake",
+      "lake.main.sales_order"
+    ],
+    "474ba7df-e335-4252-9814-cd149a1fb6e0": [
+      "lake",
+      "lake.main.scrap_reason"
+    ],
+    "215922ef-1e55-4d4b-a821-0d13c87c1274": [
+      "lake",
+      "lake.main.service_binding"
+    ],
+    "b479b9c8-2989-4ed9-bbeb-905a4ba2b9cd": [
+      "lake",
+      "lake.main.service_endpoint"
+    ],
+    "99e504e5-37ed-4625-ae6d-a4ee34d36e43": [
+      "lake",
+      "lake.main.service_ticket"
+    ],
+    "76a4bb55-bf2c-46e9-9ec0-3124bbf0334e": [
+      "lake",
+      "lake.main.shipment"
+    ],
+    "145596d9-9815-4e08-bbbd-1c7f25d28e6b": [
+      "lake",
+      "lake.main.stock"
+    ],
+    "5057076d-6308-488b-a3be-b26200200492": [
+      "lake",
+      "lake.main.storage_volume"
+    ],
+    "cc128305-a5fe-4e56-9f35-a75ae33b5594": [
+      "lake",
+      "lake.main.subcategory"
+    ],
+    "c8bd99a7-82ea-49a9-8752-29f5091a0efe": [
+      "lake",
+      "lake.main.subscription"
+    ],
+    "ab203a61-921f-457c-aa75-50d965019070": [
+      "lake",
+      "lake.main.supplier"
+    ],
+    "dc6b6822-034b-4b0c-9e7c-947d54759b37": [
+      "lake",
+      "lake.main.supplier_audit"
+    ],
+    "60caa2c7-ee18-47d7-b62c-18a1ccb889a6": [
+      "lake",
+      "lake.main.supply_contract"
+    ],
+    "c37eb246-a68b-4cb5-985b-6cb251725066": [
+      "lake",
+      "lake.main.territory"
+    ],
+    "2d6bcae4-02a4-4611-af38-7958f224abb3": [
+      "lake",
+      "lake.main.topic"
+    ],
+    "39973bac-e7cf-4570-985a-c73a0762e395": [
+      "lake",
+      "lake.main.visit"
+    ],
+    "268d8f1e-d7c0-46e8-98b4-84f364e4ec9e": [
+      "lake",
+      "lake.main.work_order"
+    ],
+    "d9503dab-741e-48d6-a86c-869bbc383b53": [
+      "lake",
+      "lake.main.work_shift"
+    ],
+    "f1013d9f-0d05-4f9a-a48a-e5b2b1a7cb4b": [
+      "lake",
+      "lake.main.zone"
+    ]
+  }
+}

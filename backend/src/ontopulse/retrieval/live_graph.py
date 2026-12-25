@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import contextlib
-import re
 import uuid
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -45,119 +44,6 @@ def _serialize_scalar(val: Any) -> Any:
     if isinstance(val, datetime):
         return val.isoformat()
     return val
-
-
-def _clean_entity_short_name(display_name: str, fallback_name: str) -> str:
-    """Strip section numbering and trailing parenthetical English aliases for concise graph labels."""
-    raw = (display_name or "").strip()
-    if not raw:
-        return fallback_name
-    # e.g. "1.2 履约子单 (Fulfillment)" -> "履约子单"
-    cleaned = re.sub(r"^\d+(?:\.\d+)*\s*", "", raw)
-    cleaned = re.sub(r"\s*[（(][A-Za-z0-9_\-\s]+[）)]\s*$", "", cleaned).strip()
-    return cleaned or fallback_name
-
-
-def _split_identifier_words(identifier: str) -> list[str]:
-    spaced = re.sub(r"([a-z0-9])([A-Z])", r"\1 \2", identifier)
-    spaced = re.sub(r"[_\-\s]+", " ", spaced).strip()
-    return [w.lower() for w in spaced.split(" ") if w]
-
-
-_EN_NOUN_ZH: dict[str, str] = {
-    "customer": "客户",
-    "order": "订单",
-    "fulfillment": "履约子单",
-    "user": "用户",
-    "account": "账户",
-    "app": "应用",
-    "service": "服务",
-    "table": "数据表",
-    "database": "数据库",
-    "dataset": "数据集",
-    "column": "字段",
-    "release": "发布版本",
-    "alert": "告警",
-    "case": "案件",
-    "report": "报告",
-    "comment": "评论",
-    "attachment": "附件",
-    "metric": "指标",
-    "rule": "规则",
-    "organization": "组织",
-    "person": "人员",
-    "product": "商品",
-    "warehouse": "仓库",
-    "shipment": "运单",
-    "payment": "支付单",
-    "invoice": "发票",
-    "ticket": "工单",
-}
-
-
-def _humanize_relation_labels(
-    rel_name: str,
-    description: str,
-    target_display_name: str,
-    target_name: str,
-    resolution_spec: dict[str, Any] | None = None,
-) -> tuple[str, str]:
-    """Return (zh_display_name, en_display_name) for concise, human-friendly graph edge labels."""
-    spec = resolution_spec or {}
-    explicit = str(spec.get("display_name") or "").strip()
-    words = _split_identifier_words(rel_name)
-    en_readable = " ".join(words).capitalize() if words else rel_name
-
-    if explicit:
-        return explicit, str(spec.get("display_name_en") or en_readable)
-
-    desc = (description or "").strip().rstrip("。.")
-    # If description is already a crisp short phrase without code/SQL noise, use it directly
-    if desc and len(desc) <= 16 and "`" not in desc and "=" not in desc and "\n" not in desc:
-        return desc, en_readable
-
-    target_short = _clean_entity_short_name(target_display_name, target_name)
-    # If target_short is still plain English, translate common enterprise nouns for Chinese label
-    target_zh = _EN_NOUN_ZH.get(target_short.lower(), target_short)
-    joined = " ".join(words)
-
-    # Match common enterprise semantic relation patterns
-    patterns_zh: list[tuple[str, str]] = [
-        ("baseline reviewed by", "底线复核"),
-        ("reviewed by", "复核人"),
-        ("analyzed by", "分析人"),
-        ("evaluated by", "评估人"),
-        ("submitted by", "提交人"),
-        ("approved by", "审批人"),
-        ("registered by", "登记人"),
-        ("created by", "创建人"),
-        ("updated by", "更新人"),
-        ("operated by", "操作人"),
-        ("uploaded by", "上传人"),
-        ("owned by", f"归属{target_zh}"),
-        ("managed by", f"管理于{target_zh}"),
-        ("assigned to", f"指派给{target_zh}"),
-        ("triggered by", f"触发自{target_zh}"),
-        ("governed by", f"受控于{target_zh}"),
-        ("belongs to", f"归属{target_zh}"),
-        ("works for", f"归属{target_zh}"),
-        ("linked to", f"关联{target_zh}"),
-        ("references", f"关联{target_zh}"),
-        ("depends on", f"依赖{target_zh}"),
-        ("contains", f"包含{target_zh}"),
-        ("has ", f"包含{target_zh}"),
-        ("computes", f"计算{target_zh}"),
-        ("defines", f"定义{target_zh}"),
-        ("stewards", f"负责{target_zh}"),
-        ("owns", f"拥有{target_zh}"),
-        ("calls", f"调用{target_zh}"),
-        ("uses", f"使用{target_zh}"),
-    ]
-    for pat, zh_label in patterns_zh:
-        if pat in joined:
-            return zh_label, en_readable
-
-    return f"关联{target_zh}", en_readable
 
 
 def _extract_tables_from_sql(sql_text: str) -> list[str]:
@@ -662,13 +548,10 @@ async def build_living_graph(
         src_cls = class_by_id[rel.source_class_id]
         dst_cls = class_by_id[rel.target_class_id]
         rel_onto = onto_by_id.get(rel.ontology_id)
-        disp_zh, disp_en = _humanize_relation_labels(
-            rel.name,
-            rel.description,
-            dst_cls.display_name or dst_cls.name,
-            dst_cls.name,
-            rel.resolution_spec_json,
-        )
+        # Preserve authored predicates. An identifier alone is not evidence for a translation.
+        spec = rel.resolution_spec_json or {}
+        disp_zh = str(spec.get("display_name") or rel.name)
+        disp_en = str(spec.get("display_name_en") or disp_zh)
         relation_edges.append(
             {
                 "id": f"rel:{rel.id}",

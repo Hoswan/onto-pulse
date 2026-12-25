@@ -118,19 +118,54 @@ def _camel_class_name(raw_name: str) -> str:
     return "".join(p.capitalize() for p in parts) or cleaned.capitalize()
 
 
+def _identifier_words(text: str) -> set[str]:
+    separated = re.sub(r"([a-z0-9])([A-Z])", r"\1 \2", text)
+    return set(re.findall(r"[a-z]+", separated.lower()))
+
+
 def _infer_domain(name: str, extra_text: str = "") -> str:
-    hay = f"{name} {extra_text}".lower()
-    if any(k in hay for k in ("order", "ord", "cart", "checkout", "订单")):
+    # Match identifiers, not substrings such as "ord" in "record" or "ship" in "membership".
+    hay = f"{name} {extra_text}"
+    words = _identifier_words(hay)
+    if words & {"order", "orders", "ord", "cart", "checkout"} or "订单" in hay:
         return "order"
-    if any(k in hay for k in ("fulfill", "ship", "warehouse", "track", "delivery", "履约", "发货")):
+    if words & {
+        "fulfill",
+        "fulfillment",
+        "ship",
+        "shipment",
+        "shipments",
+        "shipping",
+        "warehouse",
+        "tracking",
+        "delivery",
+    } or any(k in hay for k in ("履约", "发货")):
         return "fulfillment"
-    if any(
-        k in hay for k in ("settle", "pay", "invoice", "gmv", "billing", "结算", "财务", "支付")
-    ):
+    if words & {
+        "settle",
+        "settlement",
+        "pay",
+        "payment",
+        "payments",
+        "invoice",
+        "invoices",
+        "gmv",
+        "billing",
+        "finance",
+    } or any(k in hay for k in ("结算", "财务", "支付")):
         return "finance"
-    if any(k in hay for k in ("customer", "user", "member", "account", "客户", "用户")):
+    if words & {
+        "customer",
+        "customers",
+        "user",
+        "users",
+        "member",
+        "members",
+        "account",
+        "accounts",
+    } or any(k in hay for k in ("客户", "用户")):
         return "customer"
-    if any(k in hay for k in ("product", "sku", "item", "catalog", "商品")):
+    if words & {"product", "products", "sku", "item", "items", "catalog"} or "商品" in hay:
         return "catalog"
     return "core"
 
@@ -1086,7 +1121,7 @@ async def run_multi_agent_synthesis(
                     MinedProposal(
                         operation="create",
                         entity_kind="rule",
-                        domain_tag="finance",
+                        domain_tag=_infer_domain(sql_a.name, " ".join(ref_tables)),
                         triage_bucket=TriageBucket.P1_CORE,
                         payload={
                             "name": f"default_filter_{sql_a.name}",
@@ -1572,15 +1607,16 @@ async def run_multi_agent_synthesis(
         if not metric_candidates and not parsed.args.get("joins") and not parsed.args.get("group"):
             for proj in parsed.expressions:
                 alias_name = (proj.alias or "").lower()
-                if any(
-                    k in alias_name for k in ("gmv", "mrr", "arr", "revenue", "amount", "sales")
-                ):
+                if _identifier_words(alias_name) & {
+                    "gmv",
+                    "mrr",
+                    "arr",
+                    "revenue",
+                    "amount",
+                    "sales",
+                }:
                     inner = proj.this.copy() if isinstance(proj, sql_exp.Alias) else proj.copy()
-                    target_alias = (
-                        f"net_{sql_a.name.replace('mart_', '').replace('daily_', '')}"
-                        if "gmv" in sql_a.name.lower()
-                        else f"total_{alias_name}"
-                    )
+                    target_alias = f"total_{alias_name}"
                     wrapped = sql_exp.alias_(
                         sql_exp.func("ROUND", sql_exp.Sum(this=inner), sql_exp.Literal.number(2)),
                         target_alias,
@@ -1680,14 +1716,14 @@ async def run_multi_agent_synthesis(
                 for syn in prd_sec.get("synonyms") or []:
                     if syn and syn not in synonyms:
                         synonyms.append(syn)
-                if "mrr" in metric_name:
-                    for extra in ("有效MRR", "官方MRR", "月经常性收入"):
-                        if extra not in synonyms:
-                            synonyms.append(extra)
+                if "mrr" in _identifier_words(metric_name):
+                    for word in ("有效", "官方"):
+                        if word in prd_sec["content"] or word in prd_sec["title"]:
+                            synonyms.append(f"{word}MRR")
+                    if "月经常性收入" in prd_sec["title"]:
+                        synonyms.append("月经常性收入")
             elif "count" in metric_name:
                 synonyms.extend([f"{dependent_classes[0]}数量" if dependent_classes else "记录数"])
-            elif "gmv" in metric_name:
-                synonyms.extend(["有效GMV", "净GMV", "成交总额"])
 
             unit = (prd_sec["unit"] if prd_sec and prd_sec.get("unit") else "") or _infer_unit(
                 f"{metric_name} {sql_a.name}"

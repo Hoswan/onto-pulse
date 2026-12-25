@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Check, ChevronDown, Plus, Search, Settings2 } from "lucide-react";
+import { Check, ChevronDown, Database, Layers, Plus, Search, Settings2 } from "lucide-react";
 import { useI18n } from "../i18n";
 import type { Namespace } from "../types";
 
@@ -10,6 +10,8 @@ interface Props {
   disabled?: boolean;
   onSelect: (slug: string) => void;
   onCreate: () => void;
+  onSample?: () => void;
+  onSampleSources?: () => void;
   onManage?: () => void;
 }
 
@@ -20,6 +22,8 @@ export function WorkspacePicker({
   disabled = false,
   onSelect,
   onCreate,
+  onSample,
+  onSampleSources,
   onManage,
 }: Props) {
   const { tr } = useI18n();
@@ -75,15 +79,13 @@ export function WorkspacePicker({
         disabled={disabled}
         aria-expanded={open}
         aria-label={tr("切换工作空间", "Switch workspace")}
-        title={active ? `${active.name} (${active.slug})` : undefined}
+        title={active?.name}
         onClick={() => setOpen((v) => !v)}
       >
-        <span className="ws-picker-avatar" aria-hidden="true">
-          {(active?.name || activeSlug || "W").slice(0, 1).toUpperCase()}
-        </span>
         <span className="ws-picker-text">
-          <span className="ws-picker-name">{active?.name || activeSlug || tr("选择空间", "Select workspace")}</span>
-          {active && <span className="ws-picker-slug mono">{active.slug}</span>}
+          <span className="ws-picker-name">
+            {active?.name || activeSlug || tr("选择空间", "Select workspace")}
+          </span>
         </span>
         <ChevronDown size={14} strokeWidth={1.6} className="ws-picker-chevron" aria-hidden="true" />
       </button>
@@ -97,7 +99,10 @@ export function WorkspacePicker({
               type="text"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder={tr(`搜索 ${namespaces.length} 个工作空间`, `Search ${namespaces.length} workspaces`)}
+              placeholder={tr(
+                `搜索 ${namespaces.length} 个工作空间`,
+                `Search ${namespaces.length} workspaces`,
+              )}
             />
           </div>
           <div className="ws-popover-list">
@@ -120,7 +125,10 @@ export function WorkspacePicker({
                   >
                     <span className="ws-popover-item-main">
                       <span className="ws-popover-item-name">{ns.name}</span>
-                      <span className="ws-popover-item-slug mono">{ns.slug}</span>
+                      {(namespaces.some((n) => n.name === ns.name && n.id !== ns.id) ||
+                        (query.trim() && ns.slug.toLowerCase().includes(query.trim().toLowerCase()))) && (
+                        <span className="ws-popover-item-slug mono">{ns.slug}</span>
+                      )}
                     </span>
                     {isSelected && <Check size={14} strokeWidth={1.8} className="ws-popover-check" />}
                   </button>
@@ -141,6 +149,32 @@ export function WorkspacePicker({
                 <Plus size={14} strokeWidth={1.6} />
                 <span>{tr("新建工作空间", "New workspace")}</span>
               </button>
+              {onSample && (
+                <button
+                  type="button"
+                  className="ws-popover-create"
+                  onClick={() => {
+                    setOpen(false);
+                    onSample();
+                  }}
+                >
+                  <Layers size={14} strokeWidth={1.6} />
+                  <span>{tr("打开示例空间", "Open sample workspace")}</span>
+                </button>
+              )}
+              {onSampleSources && (
+                <button
+                  type="button"
+                  className="ws-popover-create"
+                  onClick={() => {
+                    setOpen(false);
+                    onSampleSources();
+                  }}
+                >
+                  <Database size={14} strokeWidth={1.6} />
+                  <span>{tr("从示例数据新建空间", "Create from sample data")}</span>
+                </button>
+              )}
               {onManage && active && (
                 <button
                   type="button"
@@ -151,7 +185,7 @@ export function WorkspacePicker({
                   }}
                 >
                   <Settings2 size={14} strokeWidth={1.6} />
-                  <span>{tr("管理当前空间 / 导入导出", "Manage / Export & Import")}</span>
+                  <span>{tr("管理当前空间", "Manage workspace")}</span>
                 </button>
               )}
             </div>

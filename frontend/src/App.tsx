@@ -26,7 +26,8 @@ import {
   Trash2,
   Inbox,
 } from "lucide-react";
-import { CaseInvestigation, CaseReview, CaseWelcome } from "./components/ManufacturingCase";
+import { miningRequest } from "./utils/mining";
+import { openSampleWorkspace, createSampleMiningWorkspace } from "./samples/adventureWorks";
 import { DecisionDesk } from "./components/DecisionDesk";
 import { api, workspace, type Identity } from "./api";
 import { LanguageSwitcher, useI18n } from "./i18n";
@@ -55,6 +56,7 @@ import type {
   OntologyViewInfo,
 } from "./types";
 
+const ProposalMap = lazy(() => import("./components/ProposalMap").then(m => ({default:m.ProposalMap})));
 const MiningPage = lazy(() => import("./components/MiningPage").then(m => ({default:m.MiningPage})));
 const WorkflowGuideDrawer = lazy(() =>
   import("./components/WorkflowGuideDrawer").then(m => ({default:m.WorkflowGuideDrawer})),
@@ -79,7 +81,6 @@ const VIEW_META: Record<
   ActiveView,
   { group: string; groupEn: string; label: string; labelEn: string }
 > = {
-  trace: {group:"本体图谱",groupEn:"Ontology",label:"质量追溯",labelEn:"Traceability"},
   desk: { group: "问答", groupEn: "Ask", label: "问答", labelEn: "Ask" },
   playground: { group: "问答", groupEn: "Ask", label: "问答", labelEn: "Ask" },
   inbox: { group: "待办", groupEn: "Inbox", label: "待办", labelEn: "Inbox" },
@@ -156,7 +157,7 @@ export function App() {
   const [lens, setLens] = useState(new URLSearchParams(location.search).get("lens") || "");
   const [views, setViews] = useState<OntologyViewInfo[]>([]);
   const [graphKey, setGraphKey] = useState(0);
-  const [inspectSample,setInspectSample]=useState(false);
+  const [inspectChanges,setInspectChanges]=useState(false);
   const selectLens = (slug: string) => {
     const url = new URL(location.href);
     for (const k of ["center", "ref", "edge", "metric", "object", "operator", "lens"]) url.searchParams.delete(k);
@@ -255,10 +256,11 @@ export function App() {
       const parsed = parseRoute(window.location.pathname, window.location.search);
       if (parsed.slug && parsed.slug !== currentSpace.current) {
         setViews([]);
+        setPrefillQuestion("");
         setLoadedSpace("");
         setChangesets([]);
         setCsDetail(null);
-        setInspectSample(false);
+        setInspectChanges(false);
         setActiveNs(parsed.slug);
       }
       if (parsed.view) {
@@ -445,7 +447,9 @@ export function App() {
       const current = currentSpace.current;
       const valid = list.some((n) => n.slug === current);
       if (!current || !valid) {
-        const fallback = list[0].slug;
+        let recent = "";
+        try { recent = localStorage.getItem("ontopulse-last-workspace") || ""; } catch { /* storage disabled */ }
+        const fallback = list.find(n => n.slug === recent)?.slug || list[0].slug;
         setActiveNs(fallback);
         syncUrl(fallback, view, true);
       }
@@ -458,6 +462,12 @@ export function App() {
     if(activeNs&&identity&&!versionsDrawerOpen)api.listViews(activeNs).then(list=>{if(active)setViews(list)}).catch(()=>{if(active)setViews([])});
     return ()=>{active=false};
   },[activeNs,identity,versionsDrawerOpen,changesets.length]);
+
+  useEffect(() => {
+    if (activeNs && loadedSpace === activeNs && namespaces.some(n => n.slug === activeNs)) {
+      try { localStorage.setItem("ontopulse-last-workspace", activeNs); } catch { /* storage disabled */ }
+    }
+  }, [activeNs, loadedSpace, namespaces]);
 
   const needsReviewDetail = view === "review" && reviewer;
   const loadWorkspace = useCallback(
@@ -547,33 +557,32 @@ export function App() {
     if (csId && activeNs) {
       setActiveCsId(csId);
       await refreshChangeset(csId);
-      setInspectSample(false);setView("review");
+      setInspectChanges(false);setView("review");
       syncUrl(activeNs, "review", false, { resourceId: csId });
       return;
     }
     navigate("review");
   };
 
-  const handleBootstrapDemo = async () => {
+  const handleBootstrapDemo = () => prepareSample(false);
+  const prepareSample = async (sourcesOnly: boolean) => {
     setBusy(true);
-    notify(tr("正在加载制造集团的人员、供应链和订单…", "Loading AdventureWorks…"), "info");
     try {
-      const targetSlug = "adventure-works";
-      if (!namespaces.some((n) => n.slug === targetSlug)) {
-        await api.createNamespace(targetSlug, "AdventureWorks 制造集团");
-      }
-      const res = await api.bootstrapDemo(targetSlug);
+      const { targetSlug, res } = await (sourcesOnly ? createSampleMiningWorkspace() : openSampleWorkspace());
       if (!res.ok) throw Error(tr("请检查示例数据目录", "Sample files missing"));
-      setInspectSample(false);
+      setInspectChanges(false);
       if (activeNs !== targetSlug) {
         currentSpace.current = targetSlug;
+        setViews([]);
+        setCsDetail(null);
+        setPrefillQuestion("");
         setActiveNs(targetSlug);
         setLoadedSpace("");
         setLens("");
         setGraphFocusTarget(null);
       }
       setActiveCsId(res.changeset_id);
-      const next = res.status === "published" ? "live" : "review";
+      const next = sourcesOnly ? "mine" : res.status === "published" ? "live" : "review";
       setView(next);
       syncUrl(targetSlug, next, false, { resourceId: res.changeset_id });
       await loadNamespaces();
@@ -622,10 +631,13 @@ export function App() {
       const totals=Object.values(trial.after).map(item=>[item.label||item.field,item.value?.toLocaleString(),item.unit].join(" ")).join(" · ");
       if (
         !(await approve(
-          (totals?totals+"\n":"")+tr(
+          (totals?totals+"\n":"")+(trial.checks ? tr(
             `试算通过 ${trial.passed}/${trial.checks} 项检查，含 ${trial.business.length} 项业务样本。确认发布全部未拒绝的变更？`,
             `Simulation passed ${trial.passed}/${trial.checks} checks (${trial.business.length} business samples). Publish all non-rejected changes?`,
-          ),
+          ) : tr(
+            "试算已完成，尚未配置评测用例，结果未经自动核对。确认发布全部未拒绝的变更？",
+            "Preview complete. No evaluation scenarios are configured, so results are unverified. Publish all non-rejected changes?",
+          )),
         ))
       )
         return;
@@ -687,7 +699,7 @@ export function App() {
 
   const driftEvents = (drift?.drifts as Array<Record<string, unknown>> | undefined) || [];
   const driftHasChanges = Boolean(drift?.has_drift) || driftEvents.length > 0;
-  const currentMeta = VIEW_META[view];
+  const workspaceName = activeNsObj?.name?.trim() || activeNs || tr("工作空间", "Workspace");
 
   const pendingChanges = changesets.filter((c) => {
     if (!["draft", "in_review"].includes(c.status)) return false;
@@ -696,14 +708,12 @@ export function App() {
     return base == null || target?.status !== "published" || target.version === base;
   });
   const pendingCount = pendingChanges.length;
-  const sampleActive =
-    loadedSpace === activeNs &&
-    changesets.some((c) => c.summary_json.sample === "adventure-works" && c.status === "published");
-  const reviewSample =
-    loadedSpace === activeNs &&
-    csDetail?.changeset.id === activeCsId &&
-    csDetail.changeset.summary_json.sample === "adventure-works" &&
-    csDetail.changeset.status === "in_review";
+  const loaded = !!activeNs && loadedSpace === activeNs;
+  const hasDraftMap =
+    loaded && csDetail?.changeset.id === activeCsId &&
+    csDetail.changeset.status === "in_review" && csDetail.items.some(i=>i.entity_kind==="class" && i.decision_status!=="rejected");
+  const currentMeta = VIEW_META[view];
+
   const showMetric = (name: string) => {
     setGraphFocusTarget({ kind: "metric", name });
     setView("live");
@@ -731,7 +741,7 @@ export function App() {
       icon: Network,
       group: "daily",
       visible: !!activeNs,
-      matches: ["trace","live", "metrics", "playbooks", "ontologies"],
+      matches: ["live", "metrics", "playbooks", "ontologies"],
       badge:
         driftHasChanges && ontologies.some((o) => o.kind === "induced" && o.status === "published")
           ? tr("漂移", "Drift")
@@ -783,13 +793,19 @@ export function App() {
     },
   ];
 
-  const switchWorkspace = (slug: string) => {
+  const switchWorkspace = (
+    slug: string,
+    nextView: ActiveView = view,
+    replace = false,
+  ) => {
+    currentSpace.current = slug;
     setViews([]);
     setLens("");
     setGraphFocusTarget(null);
-    setInspectSample(false);
+    setInspectChanges(false);
     setPrefillQuestion("");
     setSources([]);
+    setDrift(null);
     setChangesets([]);
     setCsDetail(null);
     setActiveCsId("");
@@ -798,7 +814,8 @@ export function App() {
     setEvalRuns([]);
     setLoadedSpace("");
     setActiveNs(slug);
-    syncUrl(slug, view);
+    setView(nextView);
+    syncUrl(slug, nextView, replace);
   };
 
   const activeSettingsTab: SettingsTab =
@@ -946,6 +963,8 @@ export function App() {
               activeSlug={activeNs}
               canCreate={admin}
               disabled={busy}
+              onSample={admin ? handleBootstrapDemo : undefined}
+              onSampleSources={admin ? () => void prepareSample(true) : undefined}
               onSelect={switchWorkspace}
               onCreate={() => setWsModalMode("create")}
               onManage={() => setWsModalMode("manage")}
@@ -1011,8 +1030,8 @@ export function App() {
       <div className="app-main">
         <header className="context-bar">
           <div className="breadcrumb">
-            <span className="breadcrumb-muted" title={activeNsObj?.name || activeNs}>
-              {activeNsObj?.name || activeNs || tr("未选择空间", "No workspace")}
+            <span className="breadcrumb-muted" title={activeNs ? workspaceName : undefined}>
+              {activeNs ? workspaceName : tr("未选择空间", "No workspace")}
             </span>
             <span className="breadcrumb-sep">/</span>
             {currentMeta.group !== currentMeta.label && (
@@ -1061,7 +1080,7 @@ export function App() {
                 <span>{tr("动作配置", "Action Rules")}</span>
               </button>
             )}
-            {view==="review"&&inspectSample&&reviewSample&&<button className="btn" onClick={()=>setInspectSample(false)}>{tr("回到核查清单","Back to checklist")}</button>}
+            {view==="review"&&inspectChanges&&hasDraftMap&&<button className="btn" onClick={()=>setInspectChanges(false)}>{tr("预览图谱","Preview graph")}</button>}
             {activeNs && view === "review" && builder && (
               <button
                 type="button"
@@ -1122,7 +1141,8 @@ export function App() {
               <button
                 className="btn btn-ghost btn-icon"
                 disabled={busy}
-                onClick={() => void loadWorkspace(activeNs)}
+                onClick={() => void Promise.all([loadNamespaces(), loadWorkspace(activeNs)])
+                  .catch((e) => notify(e.message, "error"))}
                 title={tr("刷新工作区", "Refresh workspace")}
                 aria-label={tr("刷新工作区", "Refresh workspace")}
               >
@@ -1188,7 +1208,21 @@ export function App() {
         )}
 
         {needsSpace && (admin ? (
-          <CaseWelcome busy={busy} sample={handleBootstrapDemo} create={() => setWsModalMode("create")} />
+          <main className="case-page case-welcome">
+            <h1>{tr("创建第一个工作空间", "Create your first workspace")}</h1>
+            <p>{tr(
+              "接入数据源，挖掘业务对象和关系。也可以先用独立的示例空间体验图谱、问答和评测。",
+              "Connect data sources to discover objects and relationships, or explore the graph, queries and evaluations in a separate sample workspace.",
+            )}</p>
+            <div className="case-actions">
+              <button className="btn btn-primary" disabled={busy} onClick={() => setWsModalMode("create")}>
+                {tr("创建工作空间", "Create workspace")}
+              </button>
+              <button className="btn" disabled={busy} onClick={handleBootstrapDemo}>
+                {tr("打开示例空间", "Open sample workspace")}
+              </button>
+            </div>
+          </main>
         ) : (
           <main className="empty-state">
             <p>{tr("请联系管理员分配工作空间。", "Ask an administrator to assign you to a workspace.")}</p>
@@ -1204,7 +1238,6 @@ export function App() {
             openEvaluation={() => navigate("eval")}
             openGraph={() => navigate("live")}
             showMetric={showMetric} views={views} lens={lens} changeLens={selectLens}
-            investigate={sampleActive?()=>navigate("trace"):undefined}
             key={activeNs}
             ns={activeNs}
             sources={sources}
@@ -1233,33 +1266,6 @@ export function App() {
             </div>
           }
         >
-          {/* 本体 · 对象图谱 (100% Full-Bleed Canvas + Floating Inspector Drawer) */}
-          {view === "trace" &&
-            activeNs &&
-            (sampleActive ? (
-              <CaseInvestigation
-                key={activeNs}
-                ns={activeNs}
-                graph={() => navigate("live")}
-                ask={() => {
-                  selectLens("05-quality");
-                  navigate("desk");
-                }}
-                showObject={(name) => {
-                  selectLens("05-quality");
-                  setGraphFocusTarget({ kind: "object", name });
-                  setView("live");
-                  syncUrl(activeNs, "live", false, { focusKind: "object", focusName: name });
-                }}
-                inbox={() => navigate("inbox")}
-              />
-            ) : (
-              <div className="task-banner">
-                <button className="task-link" onClick={() => navigate("live")}>
-                  {tr("查看已发布的本体", "View published ontology")}
-                </button>
-              </div>
-            ))}
           {view === "live" && activeNs && (
             <LivingGraphView
               key={activeNs + graphKey}
@@ -1268,7 +1274,8 @@ export function App() {
               views={views}
               scope={lens}
               onScope={selectLens}
-              openSample={sampleActive ? () => navigate("trace") : undefined}
+              loadSample={admin && !busy ? handleBootstrapDemo : undefined}
+              workspaceName={workspaceName}
               topBarPrefix={ontologySwitcher}
               onOpenVersions={admin ? () => navigate("ontologies") : undefined}
               initialFocusTarget={graphFocusTarget}
@@ -1301,16 +1308,19 @@ export function App() {
           )}
 
           {/* 变更评审 (Clean 2-Column Layout + On-Demand AI Probe Drawer) */}
-          {view === "review" && reviewSample && reviewer && !!csDetail && !inspectSample && (
-            <CaseReview
-              detail={csDetail}
-              busy={busy}
-              confirm={(id) => void handleItemDecision(id, "approved")}
-              inspect={() => setInspectSample(true)}
-              publish={() => void handlePublish()}
-            />
+          {view === "review" && hasDraftMap && reviewer && !!csDetail && !inspectChanges && (
+            <main className="case-page">
+              <ProposalMap
+                key={csDetail.changeset.id}
+                workspaceName={workspaceName}
+                views={views}
+                detail={csDetail}
+                review={() => setInspectChanges(true)}
+              />
+              <p className="case-note">{csDetail.changeset.title} · {tr("仅预览未拒绝的变更。试算和发布请进入评审。","Preview of non-rejected changes. Open the review to simulate and publish.")}</p>
+            </main>
           )}
-          {view === "review" && reviewer && activeNs && (!reviewSample||inspectSample) && (
+          {view === "review" && reviewer && activeNs && (!hasDraftMap||inspectChanges) && (
             <ReviewWorkbench
               sources={sources}
               changesets={changesets}
@@ -1373,7 +1383,7 @@ export function App() {
                   <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
                     {admin && !sources.length && (
                       <button className="btn btn-sm" disabled={busy} onClick={handleBootstrapDemo}>
-                        {tr("体验制造集团示例", "Explore AdventureWorks")}
+                        {tr("打开示例空间", "Open sample workspace")}
                       </button>
                     )}
                     {sources.length > 0 && (
@@ -1777,32 +1787,20 @@ export function App() {
                 const onlineRt = runtimes.find((r) => r.status === "online");
                 if (onlineRt) {
                   await api.createAgentTask(activeNs, {
+                    ...miningRequest(activeNs, domainSlug, undefined, "", tr),
                     runtime_id: onlineRt.id,
-                    task_type: "mine_ontology",
-                    title: `Agent 完整本体挖掘 (L1+L2): ${domain?.name || domainSlug}`,
-                    prompt: tr(
-                      `目标 ontology_slug 为 ${domainSlug}。请按 onto-mine Skill 先运行 \`ontopulse mine baseline --ontology-slug ${domainSlug} --out baseline.json\` 获取 L1 结构基线，再深度阅读源码/文档/样本补齐状态机规则、指标、算子、Wiki 与 Playbook，以 mining_mode="agent_l1_l2" 提交单一提案。`,
-                      `Target ontology_slug is ${domainSlug}. Follow the onto-mine Skill: run \`ontopulse mine baseline --ontology-slug ${domainSlug} --out baseline.json\`, enrich state machines, rules, metrics, operators, Wikis, and Playbooks, and submit one unified proposal with mining_mode="agent_l1_l2".`,
-                    ),
-                    context: { ontology_slug: domainSlug, mining_pipeline: "l1_l2" },
                   });
-                  notify(
-                    tr(
-                      `已自动派发给本地 Agent (${onlineRt.display_name || onlineRt.provider}) 执行 L1+L2 挖掘`,
-                      `Dispatched L1+L2 mining task to local Agent (${onlineRt.display_name || onlineRt.provider})`,
-                    ),
-                    "success",
-                  );
+                  notify(tr("挖掘任务已提交", "Mining task submitted."), "success");
                 } else {
-                  await api.runMining(activeNs, domainSlug, domain?.name);
                   notify(
                     tr(
-                      "已生成 L1 结构预扫草案。挂载本机 Coding Agent 可继续深挖状态机、指标与算子。",
-                      "Generated L1 structural baseline. Pair a local Coding Agent for deep L2 mining.",
+                      "数据源已就绪。请连接运行端开始挖掘，或选择结构扫描。",
+                      "Source ready. Connect a runtime to start mining or choose a structure scan.",
                     ),
                     "info",
                   );
                 }
+                navigate("mine");
               } catch (e) {
                 notify(tr(`扫描已完成，本体挖掘失败：${String(e)}`, `Mining failed: ${String(e)}`), "error");
               }
@@ -1832,8 +1830,7 @@ export function App() {
           onNotify={notify}
           onCreated={async (created) => {
             await loadNamespaces();
-            setActiveNs(created.slug);
-            navigate("sources");
+            switchWorkspace(created.slug, "sources");
           }}
           onUpdated={async () => {
             await loadNamespaces();
@@ -1843,10 +1840,11 @@ export function App() {
             const list = await api.listNamespaces();
             setNamespaces(list);
             const next = list.find((n) => n.slug !== deletedSlug)?.slug || "";
-            setActiveNs(next);
             if (next) {
-              syncUrl(next, "desk", true);
+              switchWorkspace(next, "desk", true);
             } else {
+              setActiveNs("");
+              setLoadedSpace("");
               window.history.replaceState({}, "", "/");
             }
           }}
@@ -1857,6 +1855,7 @@ export function App() {
         sample={admin&&!busy?()=>{setGuideOpen(false);void handleBootstrapDemo()}:undefined}
         open={guideOpen}
         activeView={view}
+        workspaceName={workspaceName}
         namespaceSlug={activeNs}
         onClose={() => setGuideOpen(false)}
         onNavigate={(v) => navigate(v)}

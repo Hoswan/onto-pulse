@@ -1,0 +1,426 @@
+[
+  {
+    "name": "check_quality_exposure_net_usd",
+    "question": "质量核查销售净额是多少？",
+    "expected_tier": "tier1_governed_metric",
+    "assertions": [
+      {
+        "type": "value_equals",
+        "field": "quality_exposure_net_usd",
+        "value": 1924864.14
+      },
+      {
+        "type": "cites_anchor",
+        "value": "metric:quality_exposure_net_usd"
+      }
+    ]
+  },
+  {
+    "name": "check_quality_exposure_quantity",
+    "question": "质量核查销售件数是多少？",
+    "expected_tier": "tier1_governed_metric",
+    "assertions": [
+      {
+        "type": "value_equals",
+        "field": "quality_exposure_quantity",
+        "value": 2477
+      },
+      {
+        "type": "cites_anchor",
+        "value": "metric:quality_exposure_quantity"
+      }
+    ]
+  },
+  {
+    "name": "check_quality_exposure_lines",
+    "question": "质量核查销售明细数是多少？",
+    "expected_tier": "tier1_governed_metric",
+    "assertions": [
+      {
+        "type": "value_equals",
+        "field": "quality_exposure_lines",
+        "value": 699
+      },
+      {
+        "type": "cites_anchor",
+        "value": "metric:quality_exposure_lines"
+      }
+    ]
+  },
+  {
+    "name": "check_quality_exposure_orders",
+    "question": "质量核查订单数是多少？",
+    "expected_tier": "tier1_governed_metric",
+    "assertions": [
+      {
+        "type": "value_equals",
+        "field": "quality_exposure_orders",
+        "value": 82
+      },
+      {
+        "type": "cites_anchor",
+        "value": "metric:quality_exposure_orders"
+      }
+    ]
+  },
+  {
+    "name": "check_quality_exposure_customers",
+    "question": "质量核查客户数是多少？",
+    "expected_tier": "tier1_governed_metric",
+    "assertions": [
+      {
+        "type": "value_equals",
+        "field": "quality_exposure_customers",
+        "value": 81
+      },
+      {
+        "type": "cites_anchor",
+        "value": "metric:quality_exposure_customers"
+      },
+      {
+        "type": "relation_exists",
+        "source": "QualityCase",
+        "source_field": "purchase_line_id",
+        "target": "PurchaseLine",
+        "target_field": "id",
+        "ontology": "enterprise-domain"
+      },
+      {
+        "type": "relation_exists",
+        "source": "QualityCase",
+        "source_field": "owner_id",
+        "target": "Employee",
+        "target_field": "id",
+        "ontology": "enterprise-domain"
+      },
+      {
+        "type": "relation_exists",
+        "source": "PurchaseLine",
+        "source_field": "purchase_order_id",
+        "target": "PurchaseOrder",
+        "target_field": "id",
+        "ontology": "enterprise-domain"
+      },
+      {
+        "type": "relation_exists",
+        "source": "PurchaseOrder",
+        "source_field": "supplier_id",
+        "target": "Supplier",
+        "target_field": "id",
+        "ontology": "enterprise-domain"
+      },
+      {
+        "type": "relation_exists",
+        "source": "PurchaseOrder",
+        "source_field": "buyer_id",
+        "target": "Employee",
+        "target_field": "id",
+        "ontology": "enterprise-domain"
+      },
+      {
+        "type": "relation_exists",
+        "source": "PurchaseLine",
+        "source_field": "product_id",
+        "target": "Product",
+        "target_field": "id",
+        "ontology": "enterprise-domain"
+      },
+      {
+        "type": "relation_exists",
+        "source": "AssemblyPart",
+        "source_field": "assembly_id",
+        "target": "Product",
+        "target_field": "id",
+        "ontology": "enterprise-domain"
+      },
+      {
+        "type": "relation_exists",
+        "source": "AssemblyPart",
+        "source_field": "component_id",
+        "target": "Product",
+        "target_field": "id",
+        "ontology": "enterprise-domain"
+      },
+      {
+        "type": "relation_exists",
+        "source": "SalesLine",
+        "source_field": "product_id",
+        "target": "Product",
+        "target_field": "id",
+        "ontology": "enterprise-domain"
+      },
+      {
+        "type": "relation_exists",
+        "source": "SalesLine",
+        "source_field": "sales_order_id",
+        "target": "SalesOrder",
+        "target_field": "id",
+        "ontology": "enterprise-domain"
+      },
+      {
+        "type": "relation_exists",
+        "source": "SalesOrder",
+        "source_field": "customer_id",
+        "target": "Customer",
+        "target_field": "id",
+        "ontology": "enterprise-domain"
+      },
+      {
+        "type": "relation_exists",
+        "source": "Customer",
+        "source_field": "dealer_id",
+        "target": "Dealer",
+        "target_field": "id",
+        "ontology": "enterprise-domain"
+      },
+      {
+        "type": "relation_exists",
+        "source": "SalesOrder",
+        "source_field": "seller_id",
+        "target": "Employee",
+        "target_field": "id",
+        "ontology": "enterprise-domain"
+      },
+      {
+        "type": "relation_exists",
+        "source": "Dealer",
+        "source_field": "owner_id",
+        "target": "Employee",
+        "target_field": "id",
+        "ontology": "enterprise-domain"
+      }
+    ]
+  },
+  {
+    "name": "check_overdue_review_balance_usd",
+    "question": "签收未结工单逾期复核余额是多少？",
+    "expected_tier": "tier1_governed_metric",
+    "assertions": [
+      {
+        "type": "value_equals",
+        "field": "overdue_review_balance_usd",
+        "value": 207275.51
+      },
+      {
+        "type": "cites_anchor",
+        "value": "metric:overdue_review_balance_usd"
+      },
+      {
+        "type": "relation_exists",
+        "source": "Invoice",
+        "source_field": "sales_order_id",
+        "target": "SalesOrder",
+        "target_field": "id",
+        "ontology": "enterprise-domain"
+      },
+      {
+        "type": "relation_exists",
+        "source": "Invoice",
+        "source_field": "employee_id",
+        "target": "Employee",
+        "target_field": "id",
+        "ontology": "enterprise-domain"
+      },
+      {
+        "type": "relation_exists",
+        "source": "Payment",
+        "source_field": "invoice_id",
+        "target": "Invoice",
+        "target_field": "id",
+        "ontology": "enterprise-domain"
+      },
+      {
+        "type": "relation_exists",
+        "source": "CreditNote",
+        "source_field": "invoice_id",
+        "target": "Invoice",
+        "target_field": "id",
+        "ontology": "enterprise-domain"
+      },
+      {
+        "type": "relation_exists",
+        "source": "Shipment",
+        "source_field": "sales_order_id",
+        "target": "SalesOrder",
+        "target_field": "id",
+        "ontology": "enterprise-domain"
+      },
+      {
+        "type": "relation_exists",
+        "source": "DeliveryEvent",
+        "source_field": "shipment_id",
+        "target": "Shipment",
+        "target_field": "id",
+        "ontology": "enterprise-domain"
+      },
+      {
+        "type": "relation_exists",
+        "source": "ServiceTicket",
+        "source_field": "shipment_id",
+        "target": "Shipment",
+        "target_field": "id",
+        "ontology": "enterprise-domain"
+      }
+    ]
+  },
+  {
+    "name": "check_overdue_review_invoices",
+    "question": "签收未结工单逾期复核发票数是多少？",
+    "expected_tier": "tier1_governed_metric",
+    "assertions": [
+      {
+        "type": "value_equals",
+        "field": "overdue_review_invoices",
+        "value": 18
+      },
+      {
+        "type": "cites_anchor",
+        "value": "metric:overdue_review_invoices"
+      }
+    ]
+  },
+  {
+    "name": "check_delayed_order_count",
+    "question": "故障窗口同步延迟订单数是多少？",
+    "expected_tier": "tier1_governed_metric",
+    "assertions": [
+      {
+        "type": "value_equals",
+        "field": "delayed_order_count",
+        "value": 12
+      },
+      {
+        "type": "cites_anchor",
+        "value": "metric:delayed_order_count"
+      },
+      {
+        "type": "relation_exists",
+        "source": "Incident",
+        "source_field": "alert_event_id",
+        "target": "AlertEvent",
+        "target_field": "id",
+        "ontology": "enterprise-domain"
+      },
+      {
+        "type": "relation_exists",
+        "source": "AlertEvent",
+        "source_field": "middleware_id",
+        "target": "Middleware",
+        "target_field": "id",
+        "ontology": "enterprise-domain"
+      },
+      {
+        "type": "relation_exists",
+        "source": "AlertEvent",
+        "source_field": "duty_roster_id",
+        "target": "DutyRoster",
+        "target_field": "id",
+        "ontology": "enterprise-domain"
+      },
+      {
+        "type": "relation_exists",
+        "source": "DutyRoster",
+        "source_field": "employee_id",
+        "target": "Employee",
+        "target_field": "id",
+        "ontology": "enterprise-domain"
+      },
+      {
+        "type": "relation_exists",
+        "source": "Middleware",
+        "source_field": "compute_node_id",
+        "target": "ComputeNode",
+        "target_field": "id",
+        "ontology": "enterprise-domain"
+      },
+      {
+        "type": "relation_exists",
+        "source": "ComputeNode",
+        "source_field": "compute_cluster_id",
+        "target": "ComputeCluster",
+        "target_field": "id",
+        "ontology": "enterprise-domain"
+      },
+      {
+        "type": "relation_exists",
+        "source": "ComputeCluster",
+        "source_field": "zone_id",
+        "target": "Zone",
+        "target_field": "id",
+        "ontology": "enterprise-domain"
+      },
+      {
+        "type": "relation_exists",
+        "source": "Topic",
+        "source_field": "middleware_id",
+        "target": "Middleware",
+        "target_field": "id",
+        "ontology": "enterprise-domain"
+      },
+      {
+        "type": "relation_exists",
+        "source": "OrderSync",
+        "source_field": "topic_id",
+        "target": "Topic",
+        "target_field": "id",
+        "ontology": "enterprise-domain"
+      },
+      {
+        "type": "relation_exists",
+        "source": "OrderSync",
+        "source_field": "sales_order_id",
+        "target": "SalesOrder",
+        "target_field": "id",
+        "ontology": "enterprise-domain"
+      },
+      {
+        "type": "relation_exists",
+        "source": "OrderSync",
+        "source_field": "deployment_id",
+        "target": "Deployment",
+        "target_field": "id",
+        "ontology": "enterprise-domain"
+      },
+      {
+        "type": "relation_exists",
+        "source": "Deployment",
+        "source_field": "app_service_id",
+        "target": "AppService",
+        "target_field": "id",
+        "ontology": "enterprise-domain"
+      },
+      {
+        "type": "relation_exists",
+        "source": "AppService",
+        "source_field": "application_id",
+        "target": "Application",
+        "target_field": "id",
+        "ontology": "enterprise-domain"
+      },
+      {
+        "type": "relation_exists",
+        "source": "Incident",
+        "source_field": "application_id",
+        "target": "Application",
+        "target_field": "id",
+        "ontology": "enterprise-domain"
+      }
+    ]
+  },
+  {
+    "name": "check_delayed_customer_count",
+    "question": "故障窗口同步延迟客户数是多少？",
+    "expected_tier": "tier1_governed_metric",
+    "assertions": [
+      {
+        "type": "value_equals",
+        "field": "delayed_customer_count",
+        "value": 11
+      },
+      {
+        "type": "cites_anchor",
+        "value": "metric:delayed_customer_count"
+      }
+    ]
+  }
+]

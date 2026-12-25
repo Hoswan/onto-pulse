@@ -1,0 +1,5 @@
+# The sample loader checks byte-level source and proposal digests on every platform.
+lake/*.csv text eol=lf
+codebase/*.sql text eol=lf
+docs/*.md text eol=lf
+mined/* text eol=lf

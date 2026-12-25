@@ -214,7 +214,7 @@ export function WorkspaceManageModal({
                   className="input"
                   required
                   autoFocus
-                  placeholder={tr("例如：供应链运营中心", "e.g. Supply Chain Ops")}
+                  placeholder={tr("工作空间显示名称", "Workspace display name")}
                   value={newName}
                   onChange={(e) => {
                     setNewName(e.target.value);
@@ -228,7 +228,7 @@ export function WorkspaceManageModal({
                   className="input mono"
                   required
                   pattern="[a-z0-9][a-z0-9-]{0,62}"
-                  placeholder="supply-chain-ops"
+                  placeholder="my-workspace"
                   value={newSlug}
                   onChange={(e) => setNewSlug(e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, ""))}
                 />

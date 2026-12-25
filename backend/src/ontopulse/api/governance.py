@@ -1671,6 +1671,7 @@ async def list_ontology_views(
 async def upsert_ontology_view(
     slug: str,
     body: OntologyViewCreate,
+    create_only: bool = False,
     session: AsyncSession = Depends(get_db_session),
 ) -> dict[str, Any]:
     from ontopulse.models.orm import OntologyView
@@ -1681,6 +1682,8 @@ async def upsert_ontology_view(
             OntologyView.namespace_id == ns.id, OntologyView.slug == body.slug
         )
     )
+    if create_only and existing is not None:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="View ID already in use")
     if existing is None:
         existing = OntologyView(
             namespace_id=ns.id,

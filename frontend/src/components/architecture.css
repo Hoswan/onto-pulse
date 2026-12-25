@@ -1,0 +1,452 @@
+/* View boundaries and shared objects use the same notation on draft and published maps. */
+.architecture {
+  container: architecture / inline-size;
+  margin-top: 16px;
+  line-break: strict;
+  font-variant-numeric: tabular-nums;
+}
+.architecture button {
+  font: inherit;
+  cursor: pointer;
+  border: 0;
+  background: none;
+  color: inherit;
+  text-align: left;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.draft-links {
+  padding: 16px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+}
+.draft-links span {
+  color: var(--ink-secondary);
+  font-size: 13px;
+  margin: 0 8px;
+}
+.draft-links .case-top {
+  margin-bottom: 8px;
+}
+.arch-routing,
+.arch-chain,
+.arch-chain span {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.arch-routing select {
+  max-width: min(100%, 240px);
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  color: var(--ink-primary);
+  font: inherit;
+  padding: 4px 8px;
+  background: var(--bg-surface);
+}
+.arch-route {
+  margin: 0 0 16px;
+  border-left: 2px solid var(--accent);
+  padding-left: 12px;
+}
+.arch-route small {
+  display: block;
+  font-size: 12px;
+  margin-top: 4px;
+  color: var(--ink-secondary);
+}
+.arch-chain button {
+  color: var(--accent);
+  font-weight: 600;
+}
+.arch-chain .arch-predicate {
+  color: var(--ink-secondary);
+  font-weight: 400;
+  font-size: 13px;
+}
+.arch-chain button:hover {
+  text-decoration: underline;
+}
+.architecture button:hover {
+  color: var(--accent);
+}
+.graph-queries {
+  border-top: 1px solid var(--border-subtle);
+  margin-top: 16px;
+  padding: 18px 0 4px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  font-size: 14px;
+}
+.graph-queries p {
+  margin: 0;
+  color: var(--ink-secondary);
+}
+.graph-queries p[role="alert"] {
+  color: var(--sem-danger);
+}
+.graph-queries form,
+.graph-queries nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: end;
+}
+.graph-queries nav {
+  align-items: center;
+}
+.graph-queries label {
+  display: grid;
+  gap: 5px;
+  max-width: 100%;
+}
+.graph-queries .input {
+  width: auto;
+  min-width: 0;
+  max-width: 100%;
+  justify-self: start;
+}
+.graph-queries form button {
+  padding: 8px 12px;
+  color: var(--accent);
+  border-radius: 8px;
+}
+.graph-queries button.atlas-primary {
+  background: var(--accent);
+  color: white;
+}
+.business-map button.atlas-primary:hover {
+  background: var(--accent-hover);
+  color: white;
+}
+.business-map button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+.graph-queries .records td {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 220px;
+  white-space: nowrap;
+}
+.arch-routing,
+.arch-select,
+.arch-detail-row,
+.arch-key,
+.arch-key span,
+.arch-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.arch-routing {
+  min-height: 36px;
+  border-top: 1px solid var(--border-hairline);
+  margin-bottom: 10px;
+  padding-top: 10px;
+  gap: 12px 22px;
+  color: var(--ink-secondary);
+  font-size: 13px;
+}
+.arch-routing button[aria-expanded="true"],
+.arch-select button,
+.arch-detail-row button {
+  color: var(--accent);
+}
+.arch-select select {
+  max-width: 42%;
+  background: var(--bg-surface);
+  color: var(--ink-primary);
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  padding: 6px 12px;
+  font: inherit;
+}
+.arch-detail {
+  padding: 10px 12px;
+  border-left: 2px solid var(--accent);
+  max-height: 22vh;
+  overflow: auto;
+  margin-bottom: 12px;
+}
+.arch-detail-row {
+  margin-top: 8px;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+}
+.arch-detail-row small {
+  color: var(--ink-secondary);
+  font-size: 13px;
+}
+.arch-canvas {
+  position: relative;
+  width: 100%;
+  height: clamp(360px, calc(100dvh - 314px), max(620px, 70cqw));
+  overflow: clip;
+  border-radius: 12px 12px 0 0;
+  border: 1px solid var(--border-subtle);
+  background-color: color-mix(in srgb, var(--bg-canvas) 60%, var(--bg-surface));
+  background-image: radial-gradient(var(--border-hairline) 0.75px, transparent 0.9px);
+  background-size: 16px 16px;
+  isolation: isolate;
+  cursor: grab;
+  user-select: none;
+  touch-action: pan-y;
+}
+.arch-canvas[data-zoomed="true"],
+.arch-canvas[data-expanded="true"] {
+  touch-action: none;
+}
+.arch-canvas:active {
+  cursor: grabbing;
+}
+.arch-scene {
+  position: absolute;
+  left: 0;
+  top: 0;
+  transform-origin: 0 0;
+}
+.arch-boundary {
+  position: absolute;
+  background: color-mix(in srgb, var(--tone) 6%, var(--bg-surface));
+  border: 1px solid color-mix(in srgb, var(--tone) 18%, transparent);
+  border-radius: 32px;
+}
+.arch-boundary[data-active="true"] {
+  border-color: var(--tone);
+  background: color-mix(in srgb, var(--tone) 10%, var(--bg-surface));
+}
+.arch-module {
+  --ink-tone: color-mix(in srgb, var(--tone) 76%, var(--ink-primary));
+}
+.architecture .arch-title,
+.architecture .arch-node {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  white-space: nowrap;
+  line-height: 1;
+  color: var(--ink-primary);
+  justify-content: center;
+}
+.architecture .arch-title {
+  font-size: 15px;
+  height: 28px;
+  padding: 0 8px;
+  color: var(--ink-tone);
+  border-radius: 12px;
+}
+.arch-title strong,
+.arch-node span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.arch-title strong {
+  font-weight: 650;
+}
+.arch-title span {
+  font-size: 12px;
+  opacity: 0.83;
+}
+.arch-title em {
+  color: var(--sem-warning);
+  font-size: 11px;
+  font-style: normal;
+}
+.architecture .arch-title:hover,
+.architecture .arch-title[aria-pressed="true"] {
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+.architecture button.arch-node {
+  height: 27px;
+  font-size: 14px;
+  font-weight: 500;
+  padding: 0 6px;
+  gap: 5px;
+  color: var(--ink-primary);
+  border-radius: 15px;
+  background: var(--bg-surface);
+  border: 1px solid color-mix(in srgb, var(--tone) 34%, var(--bg-surface));
+  box-shadow: 0 1px 2px rgba(18, 29, 58, 0.05);
+}
+.arch-node i,
+.arch-key .shared {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--tone);
+}
+.arch-node[data-shared="true"] i,
+.arch-key .shared {
+  box-shadow:
+    4px 0 0 1px var(--bg-surface),
+    5px 0 0 1.5px currentColor;
+  margin-right: 6px;
+}
+.architecture button.arch-node[aria-pressed="true"] {
+  background: var(--tone);
+  color: white;
+  border-color: var(--tone);
+  font-weight: 600;
+}
+.arch-node[aria-pressed="true"] i {
+  background: white;
+}
+.architecture button.arch-node[data-lit="true"] {
+  border-color: var(--tone);
+  z-index: 1;
+}
+.architecture button.arch-node:is(:hover, :focus-visible, [aria-pressed="true"]) {
+  outline: 3px solid color-mix(in srgb, var(--tone) 25%, transparent);
+  border-color: var(--tone);
+  z-index: 2;
+}
+.architecture button.arch-node[data-lit="false"] {
+  color: var(--ink-muted);
+  background: var(--bg-canvas);
+  border-color: var(--border-subtle);
+  box-shadow: none;
+}
+.arch-node[data-lit="false"] i {
+  background: var(--ink-muted);
+}
+.arch-links {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.arch-wire {
+  fill: none;
+  cursor: pointer;
+  color: var(--accent);
+  outline: none;
+}
+.arch-line {
+  stroke: currentColor;
+  stroke-width: 2.2;
+}
+.arch-hit {
+  stroke: transparent;
+  stroke-width: 10;
+  pointer-events: stroke;
+}
+.arch-wire[data-lit="false"] {
+  opacity: 0.45;
+}
+.arch-wire:is(:hover, :focus-visible) .arch-line {
+  stroke-width: 3;
+}
+.arch-arrow {
+  fill: currentColor;
+}
+.arch-key {
+  gap: 6px 20px;
+  min-height: 44px;
+  padding: 5px 10px 5px 16px;
+  border-radius: 0 0 12px 12px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-top: 0;
+  flex-wrap: wrap;
+  font-size: 13px;
+  color: var(--ink-secondary);
+}
+.arch-key strong {
+  font-weight: 500;
+  color: var(--ink-primary);
+}
+.arch-key .shared {
+  background: currentColor;
+}
+.arch-controls {
+  margin-left: auto;
+  gap: 2px;
+}
+.arch-controls button {
+  justify-content: center;
+  min-width: 30px;
+  height: 30px;
+  border-radius: 6px;
+}
+.arch-controls .arch-scale {
+  min-width: 48px;
+  font-size: 12px;
+}
+.arch-controls button:hover {
+  background: var(--bg-canvas);
+}
+.arch-active {
+  color: var(--accent);
+}
+.living-main-split:has(.arch-canvas[data-expanded="true"]),
+.case-page:has(.arch-canvas[data-expanded="true"]) {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  background: var(--bg-surface);
+}
+.architecture:has(.arch-canvas[data-expanded="true"]) .arch-canvas {
+  height: calc(100dvh - 210px);
+}
+@media (min-width: 1100px) {
+  .living-main-split:has(.arch-canvas) > :is(.living-inspector, .business-inspector):not(.is-expanded) {
+    position: relative;
+    inset: auto;
+    flex: none;
+    height: 100%;
+    max-height: none;
+    box-shadow: none;
+    border-radius: 0;
+    border-left: 1px solid var(--border-subtle);
+  }
+}
+@container architecture (max-width:650px) {
+  .arch-key {
+    padding: 6px 8px;
+    gap: 6px 12px;
+    font-size: 12px;
+  }
+  .arch-routing {
+    gap: 8px 14px;
+  }
+  .arch-canvas {
+    height: clamp(320px, calc(100dvh - 414px), 640px);
+  }
+  .architecture:has(.arch-canvas[data-expanded="true"]) .arch-canvas {
+    height: calc(100dvh - 182px);
+  }
+  .arch-routing select {
+    flex: 1;
+    min-width: 100px;
+  }
+  .arch-key strong {
+    overflow-wrap: anywhere;
+  }
+  .arch-controls button {
+    min-width: 34px;
+    height: 34px;
+  }
+}
+
+.architecture:has(.arch-route) .arch-canvas {
+  height: clamp(310px, calc(100dvh - 374px), 74cqw);
+}
+.architecture:has(.arch-detail) .arch-canvas {
+  height: clamp(310px, calc(100dvh - 428px), 74cqw);
+}
+[data-theme="dark"] .arch-module {
+  --ink-tone: color-mix(in srgb, var(--tone) 52%, var(--ink-primary));
+}
+@media (max-width: 640px) {
+  .business-map:has(.arch-canvas[data-expanded="true"]) .atlas-heading {
+    display: none;
+  }
+  .architecture:has(.arch-canvas[data-expanded="true"]) {
+    margin-top: 0;
+  }
+}

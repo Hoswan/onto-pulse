@@ -139,10 +139,27 @@ async def discover_catalog(
                 "actions": [],
             }
 
+    business_ontologies = list(
+        (
+            await session.scalars(
+                select(Ontology)
+                .where(
+                    Ontology.namespace_id == namespace_id,
+                    Ontology.kind != OntologyKind.BUILTIN,
+                )
+                .order_by(Ontology.status.desc(), Ontology.version.desc(), Ontology.created_at.asc())
+            )
+        ).all()
+    )
     stmt = select(OntologyClass).where(
         OntologyClass.namespace_id == namespace_id,
         OntologyClass.status == LifecycleStatus.PUBLISHED,
     )
+    # Match the graph's active business models. Before the first release,
+    # retain the built-in discovery skeleton and draft slugs for the mining CLI.
+    published_ids = [o.id for o in business_ontologies if o.status == LifecycleStatus.PUBLISHED]
+    if published_ids:
+        stmt = stmt.where(OntologyClass.ontology_id.in_(published_ids))
     if domain_tag:
         stmt = stmt.where(OntologyClass.domain_tag == domain_tag)
     if visible is not None:
@@ -206,7 +223,7 @@ async def discover_catalog(
             continue
         if op.bound_class_id is not None:
             op_count_by_cls[op.bound_class_id] = op_count_by_cls.get(op.bound_class_id, 0) + 1
-            if active_view is not None and op.bound_class_id not in visible_cls_ids:
+            if (active_view is not None or domain_tag) and op.bound_class_id not in visible_cls_ids:
                 continue
         bound_cls = cls_by_id_all.get(op.bound_class_id) if op.bound_class_id else None
         op_qc = dict(op.query_contract_json or {})
@@ -257,6 +274,8 @@ async def discover_catalog(
         GovernedMetric.namespace_id == namespace_id,
         GovernedMetric.status == LifecycleStatus.PUBLISHED,
     )
+    if domain_tag:
+        m_stmt = m_stmt.where(GovernedMetric.bound_class_id.in_(visible_cls_ids))
     if active_view and active_view.metric_names:
         m_stmt = m_stmt.where(GovernedMetric.name.in_(active_view.metric_names))
     elif active_view and active_view.class_names and not active_view.metric_names:
@@ -267,6 +286,8 @@ async def discover_catalog(
         OntologyAction.namespace_id == namespace_id,
         OntologyAction.status == LifecycleStatus.PUBLISHED,
     )
+    if domain_tag:
+        a_stmt = a_stmt.where(OntologyAction.target_class_id.in_(visible_cls_ids))
     if active_view and active_view.action_names:
         a_stmt = a_stmt.where(OntologyAction.name.in_(active_view.action_names))
     elif active_view and active_view.class_names and not active_view.action_names:
@@ -275,18 +296,6 @@ async def discover_catalog(
 
     if visible is not None:
         metrics, actions = [], []
-    induced_ontologies = list(
-        (
-            await session.scalars(
-                select(Ontology)
-                .where(
-                    Ontology.namespace_id == namespace_id,
-                    Ontology.kind == OntologyKind.INDUCED,
-                )
-                .order_by(Ontology.status.desc(), Ontology.version.desc(), Ontology.created_at.asc())
-            )
-        ).all()
-    )
     verified_recipes = list(
         (
             await session.scalars(
@@ -319,7 +328,7 @@ async def discover_catalog(
                 "version": o.version,
                 "status": o.status,
             }
-            for o in induced_ontologies
+            for o in business_ontologies
         ],
         "views": [
             {
@@ -2247,7 +2256,7 @@ async def resolve_intent(
     3) Novel question -> single-shot minimal closed Context Pack (classes + relations + rules + actions + candidate recipes).
     """
     t0 = time.monotonic()
-    from ontopulse.retrieval.intent import clarify, domain_id, metric_match
+    from ontopulse.retrieval.intent import clarify, domain_id, metric_match, scope_labels
     from ontopulse.retrieval.plans import answer_plan
 
     oid = await domain_id(session, namespace_id, domain)
@@ -2290,6 +2299,7 @@ async def resolve_intent(
             return {
                 "resolution": "metric_hit",
                 "scope": scope,
+                "scope_labels": scope_labels(matched_metric.parameters, scope),
                 "fast_path": True,
                 "latency_ms": int((time.monotonic() - t0) * 1000),
                 "metric": {

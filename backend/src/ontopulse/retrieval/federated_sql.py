@@ -221,6 +221,7 @@ async def execute_federated_sql(
     sql: str,
     grant: GrantProfile | None = None,
     max_rows: int = 200,
+    page_offset: int = 0,
 ) -> dict[str, Any]:
     """Validate SQL through AST Firewall then execute Keep-Data-In-Place via Pushdown or DuckDB Federation."""
     verdict = validate_sql_firewall(
@@ -228,6 +229,7 @@ async def execute_federated_sql(
         table_allowlist=grant.table_allowlist if grant else None,
         column_denylist=grant.column_denylist if grant else None,
         max_rows=max_rows,
+        page_offset=page_offset,
     )
     if not verdict.allowed:
         return {

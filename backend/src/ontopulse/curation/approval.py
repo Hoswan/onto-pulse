@@ -29,6 +29,7 @@ from ontopulse.models.orm import (
     Ontology,
     OntologyAction,
 )
+from ontopulse.retrieval.intent import scope_labels
 
 Row = dict[str, Any]
 
@@ -159,6 +160,7 @@ async def verify(
         if ctx["fingerprint"] != proof["fingerprint"] or ctx["params"] != sha256_json(generated):
             raise ValueError("对象、金额或依据已变化，请重新查询并申请")
         ctx.update(proof)
+        ctx["scope_labels"] = scope_labels(recipe.parameters, ctx["scope"])
         ctx["sources"] = sorted(result.get("source_ids", []))
         ctx.setdefault(
             "steps",

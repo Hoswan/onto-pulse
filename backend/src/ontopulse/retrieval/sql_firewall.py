@@ -26,6 +26,7 @@ def validate_sql_firewall(
     table_allowlist: list[str] | None = None,
     column_denylist: list[str] | None = None,
     max_rows: int = 500,
+    page_offset: int = 0,
     dialect: str = "duckdb",
 ) -> FirewallVerdict:
     """Strictly validate read-only SELECT SQL at the AST level before execution.
@@ -190,20 +191,25 @@ def validate_sql_firewall(
                             tables_referenced=tables_ref,
                         )
 
-    # 6. Inject or clamp LIMIT
-    if isinstance(stmt, (exp.Select, exp.Union)):
-        limit_node = stmt.args.get("limit")
-        if limit_node is None:
-            stmt = stmt.limit(max_rows)
-        else:
-            try:
-                lit = limit_node.expression
-                if not isinstance(lit, exp.Literal) or not lit.is_int or int(lit.this) < 0:
-                    return FirewallVerdict(False, "LIMIT 必须为非负整数")
-                if int(lit.this) > max_rows:
-                    stmt = stmt.limit(max_rows)
-            except Exception:
-                return FirewallVerdict(False, "无法校验 LIMIT")
+    # Page within the template's result window. Never lift an existing LIMIT
+    # or shift an OFFSET inside a subquery, CTE or UNION branch.
+    if page_offset < 0:
+        return FirewallVerdict(False, "分页偏移量必须为非负整数")
+    limit = max_rows
+    if (limit_node := stmt.args.get("limit")) is not None:
+        lit = limit_node.expression
+        if not isinstance(lit, exp.Literal) or not lit.is_int or int(lit.this) < 0:
+            return FirewallVerdict(False, "LIMIT 必须为非负整数")
+        limit = min(limit, max(0, int(lit.this) - page_offset))
+    if page_offset:
+        start = 0
+        if (offset_node := stmt.args.get("offset")) is not None:
+            lit = offset_node.expression
+            if not isinstance(lit, exp.Literal) or not lit.is_int or int(lit.this) < 0:
+                return FirewallVerdict(False, "OFFSET 必须为非负整数")
+            start = int(lit.this)
+        stmt = stmt.offset(start + page_offset)
+    stmt = stmt.limit(limit)
 
     return FirewallVerdict(
         allowed=True,

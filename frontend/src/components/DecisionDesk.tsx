@@ -1,3 +1,4 @@
+import { isStructureScan, miningRequest, taskStatus } from "../utils/mining";
 import { MiningPanel } from "./MiningPanel";
 import { ActionReview } from "./ActionDefinitions";
 import { DecisionAction, type Offer } from "./ActionInbox";
@@ -26,7 +27,6 @@ interface Props {
   openEvaluation: () => void;
   openGraph?: () => void;
   showMetric: (name:string)=>void;
-  investigate?:()=>void;
   lens:string;
   views:OntologyViewInfo[];
   changeLens:(s:string)=>void;
@@ -54,6 +54,7 @@ type Answer = {
   has_more?: boolean;
   unit?: string;
   scope?: Record<string, unknown>;
+  scope_labels?: Record<string, string>;
   choices?: string[];
   details?: Record<string, unknown>[];
   citations?: { ref?: string; summary?: string }[];
@@ -178,7 +179,7 @@ export function DecisionDesk({
   openMining,
   openSources,
   openEvaluation,
-  openGraph,showMetric,investigate,lens,views,changeLens,
+  openGraph,showMetric,lens,views,changeLens,
   ns,
   sources,
   changes,
@@ -440,26 +441,9 @@ export function DecisionDesk({
   function startMining(sourceIds: string[], runtimeId: string, goal: string) {
     return act(async () => {
       if (runtimeId) {
-        const names = sources.filter((s) => sourceIds.includes(s.id)).map((s) => s.name);
         const result = await api.createAgentTask(ns, {
+          ...miningRequest(ns, domain, sourceIds, goal, tr),
           runtime_id: runtimeId,
-          task_type: "mine_ontology",
-          title: goal.slice(0, 100) || tr("Agent 完整本体挖掘 (L1+L2)", "Full Agent Ontology Mining (L1+L2)"),
-          prompt: tr(
-            `目标 ontology_slug 为 ${domain}。仅分析所选来源 ${JSON.stringify(names)}。
-请严格按 onto-mine Skill 执行 L1+L2 两阶段挖掘：
-1) 先运行 \`ontopulse mine baseline --ontology-slug ${domain} --out baseline.json\` 获取 L1 确定性结构基线（保留有效表/列/主键/PII/外键关系/P0 漂移冲突）；
-2) 深度阅读源码、业务文档与样本数据执行 L2 挖掘，补齐状态机与校验规则、治理指标、只读算子 (含 sample_params)、Concept Wiki 与完整 Playbook；
-3) 合并为一份 proposal.json（标注 \`mining_mode: "agent_l1_l2"\`），经 \`--dry-run\` 预检后提交。
-${goal}`,
-            `Target ontology_slug: ${domain}. Scope to selected sources: ${JSON.stringify(names)}.
-Follow the onto-mine Skill for unified L1+L2 mining:
-1) Run \`ontopulse mine baseline --ontology-slug ${domain} --out baseline.json\` for the deterministic L1 structural baseline (preserve tables, columns, keys, PII, FKs, and P0 drift conflicts);
-2) Inspect source code, docs, and live samples for L2 enrichment: state machines, validation rules, governed metrics, read-only query operators (with sample_params), Concept Wikis, and whole-doc Playbooks;
-3) Merge into one proposal.json (with \`mining_mode: "agent_l1_l2"\`), validate via \`--dry-run\`, and submit.
-${goal}`,
-          ),
-          context: { ontology_slug: domain, source_ids: sourceIds, mining_pipeline: "l1_l2" },
         });
         setTask(result);
         return;
@@ -469,8 +453,8 @@ ${goal}`,
       await refresh();
       setNotice(
         tr(
-          "已生成快速结构预扫草案（仅 L1 · 无 Agent）。接入本地 Agent Runtime 可继续深挖状态机、规则、指标与算子。",
-          "Structural pre-scan draft generated (L1 only · no Agent). Connect a local Agent Runtime to deep-mine state machines, rules, metrics, and operators.",
+          "结构扫描已完成，提案待评审。",
+          "Structure scan complete. The proposal is ready for review.",
         ),
       );
     });
@@ -498,8 +482,8 @@ ${goal}`,
       <div className="desk-inner">
         {mining && <h1>{tr("本体挖掘", "Ontology Mining")}</h1>}
         {(live||reader)&&<div className="case-top"><div className="atlas-kicker">{tr("按已发布口径查询","Published definitions")}</div>
-          <div className="case-actions" style={{margin:0}}>{!!views.length&&<select aria-label={tr("推荐问题的业务视图","View for suggested questions")} className="ns-select" style={{width:"auto"}} value={lens} onChange={e=>{changeLens(e.target.value);setAnswer(undefined);setChoices([])}}>
-            <option value="">{tr("全部业务视图","All views")}</option>{lens.startsWith("domain:")&&<option value={lens}>{lens.slice(7)}</option>}{views.map(v=><option key={v.slug} value={v.slug}>{v.name}</option>)}</select>}
+          <div className="case-actions" style={{margin:0}}>{(!!views.length||!!lens)&&<select aria-label={tr("推荐问题的视图","View for suggested questions")} className="ns-select" style={{width:"auto"}} value={lens} onChange={e=>{changeLens(e.target.value);setAnswer(undefined);setChoices([])}}>
+            <option value="">{tr("全部视图","All views")}</option>{lens.startsWith("domain:")&&<option value={lens}>{lens.slice(7)}</option>}{views.map(v=><option key={v.slug} value={v.slug}>{v.name}</option>)}</select>}
             <button className="task-link" onClick={openGraph}>{tr("查看本体图谱","Open graph")} →</button></div></div>}
         <div className="desk-line" style={live||reader?{display:domains.length>1?"flex":"none"}:undefined}>
           <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
@@ -585,17 +569,17 @@ ${goal}`,
               <div className="panel" style={{ padding: 16, display: "flex", flexDirection: "column", justifyContent: "space-between", gap: 12 }}>
                 <div>
                   <div style={{ fontWeight: 600, fontSize: 14, marginBottom: 4 }}>
-                    {tr("体验制造集团", "Explore AdventureWorks")}
+                    {tr("浏览示例数据", "Explore sample data")}
                   </div>
                   <p style={{ margin: 0, fontSize: 12.5, color: "var(--ink-secondary)", lineHeight: 1.5 }}>
                     {tr(
-                      "从零件质量事件出发，核查受影响的经销商、订单和销售代表。示例使用独立空间。",
-                      "Trace a quality incident from procurement to dealers and account owners in a separate workspace.",
+                      "在独立空间查看业务图谱，试用问答和评测。",
+                      "Try the graph, queries and evaluations in a separate workspace.",
                     )}
                   </p>
                 </div>
-                <button disabled={blocked} className="btn btn-primary" onClick={() => void demo()}>
-                  {tr("加载制造集团示例", "Explore AdventureWorks")} <ArrowRight size={14} />
+                <button disabled={blocked} className="btn" onClick={() => void demo()}>
+                  {tr("打开示例空间", "Open sample workspace")} <ArrowRight size={14} />
                 </button>
               </div>
             )}
@@ -612,7 +596,7 @@ ${goal}`,
                     )}
                   </p>
                 </div>
-                <button className="btn" onClick={add} disabled={blocked}>
+                <button className="btn btn-primary" onClick={add} disabled={blocked}>
                   {ns ? tr("接入数据源", "Connect Data Source") : tr("创建工作空间", "Create Workspace")}
                 </button>
               </div>
@@ -621,12 +605,12 @@ ${goal}`,
               <div className="panel" style={{ padding: 16, display: "flex", flexDirection: "column", justifyContent: "space-between", gap: 12 }}>
                 <div>
                   <div style={{ fontWeight: 600, fontSize: 14, marginBottom: 4 }}>
-                    {tr("连接本机 Coding Agent", "Connect Local Coding Agent")}
+                    {tr("配置运行端", "Connect Local Coding Agent")}
                   </div>
                   <p style={{ margin: 0, fontSize: 12.5, color: "var(--ink-secondary)", lineHeight: 1.5 }}>
                     {tr(
-                      "挂载 Claude Code / Codex / Antigravity，深度挖掘状态机、业务规则、算子与场景手册。",
-                      "Pair Claude Code / Codex / Antigravity to deep-mine state machines, rules, operators, and playbooks.",
+                      "连接 Agent，提取业务规则、指标和操作流程。",
+                      "Connect an agent to identify business rules, metrics and workflows.",
                     )}
                   </p>
                 </div>
@@ -676,8 +660,8 @@ ${goal}`,
                   setQuestion(e.target.value);
                 }}
                 placeholder={tr(
-                  "输入业务问题，例如哪些订单需要跟进？",
-                  "Ask a business question, e.g. Which orders require follow-up?",
+                  "输入业务问题",
+                  "Ask a business question",
                 )}
               />
               <button className="btn btn-primary" disabled={blocked || !question.trim()}>
@@ -687,9 +671,6 @@ ${goal}`,
             {!answer && (
               <div style={{ display: "grid", gap: 10 }}>
                 {!!lens&&<p>{tr("按当前视图推荐问题，自由提问仍将检索已授权的业务范围。","Suggestions use this view. Free-text questions search your authorized workspace.")}</p>}
-                {investigate&&<div className="case-note"><strong>{tr("零件异常可能影响哪些客户？","Which customers might be affected?")}</strong>
-                  <p>{tr("从模拟事件 SIM-0524 追到经销商、销售代表与待核查销售额。","Follow SIM-0524 to dealers, sales reps and potential exposure.")}</p>
-                  <button className="task-link" onClick={investigate}>{tr("追溯到经销商","Trace dealers")} →</button></div>}
                 {choices.length > 0 && (
                   <div className="desk-choices">
                     {choices.map((q) => {
@@ -785,7 +766,7 @@ ${goal}`,
                 {answer.scope && (
                   <p>
                     {Object.entries(answer.scope)
-                      .map(([k, v]) => (k === "lot" ? tr("批次", "Lot") : k) + " " + v)
+                      .map(([k, v]) => (answer.scope_labels?.[k] || k) + " " + v)
                       .join(" · ")}
                   </p>
                 )}
@@ -822,7 +803,6 @@ ${goal}`,
                 )}
                 {trusted&&answer.metric_name&&<div className="case-actions">
                   <button className="task-link" onClick={()=>showMetric(answer.metric_name!)}>{tr("在图谱中查看计算依据","View calculation in graph")} →</button>
-                  {investigate&&answer.metric_name.startsWith("exposed_")&&<button className="task-link" onClick={investigate}>{tr("查看经销商与跟进人","Dealers and owners")} →</button>}
                 </div>}
                 {trusted && !!answer.citations?.length && (
                   <details>
@@ -944,7 +924,7 @@ ${goal}`,
                   className="btn btn-ghost"
                   onClick={() => void act(() => delegate(false))}
                 >
-                  {tr("请本地助手建立计算方案", "Ask Local Assistant to Build Recipe")}
+                  {tr("生成计算方案", "Ask Local Assistant to Build Recipe")}
                 </button>
                 {!live && (
                   <button disabled={blocked} className="btn btn-ghost" onClick={openMining}>
@@ -956,14 +936,16 @@ ${goal}`,
           </>
         )}
         {task && (
-          <p role="status">
-            {task.log_tail && <code className="logs">{task.log_tail}</code>}
-            {task.runtime_name} ·{" "}
-            {task.error_message ||
-              task.result_summary ||
-              (task.status === "cancelled"
-                ? tr("已取消", "Cancelled")
-                : tr("正在处理，完成后自动更新", "Processing — will update automatically when done"))}
+          <div role="status">
+            {taskStatus(task.status, tr)}
+            {task.error_message && <p>{task.error_message}</p>}
+            {(task.log_tail || task.result_summary) && (
+              <details>
+                <summary>{tr("运行详情", "Run details")}</summary>
+                {task.result_summary && <p>{task.result_summary}</p>}
+                {task.log_tail && <code className="logs">{task.log_tail}</code>}
+              </details>
+            )}
             {["queued", "claimed", "running"].includes(task.status) && (
               <button
                 className="btn btn-ghost"
@@ -972,7 +954,7 @@ ${goal}`,
                 {tr("取消任务", "Cancel Task")}
               </button>
             )}
-          </p>
+          </div>
         )}
         {blocked && <p role="status">{tr("正在核对数据，请稍候…", "Verifying data, please wait…")}</p>}
         {error && (
@@ -1037,28 +1019,12 @@ ${goal}`,
                     <h3>{change.title}</h3>
                   )}
                   {(() => {
-                    const mode = String(change.summary_json?.mining_mode || "");
-            if (change.summary_json?.sample === "adventure-works") return <span className="tag">{tr("结构扫描与预置业务规则","Schema scan and curated definitions")}</span>;
-                    const isAgent =
-                      mode === "agent_l1_l2" ||
-                      mode === "agent_proposal" ||
-                      change.origin === "external_agent";
-                    const isL1Only =
-                      mode === "structural_l1_only" ||
-                      mode === "structural_l1_llm_polish" ||
-                      (!isAgent && change.origin === "mining");
-                    if (!isAgent && !isL1Only) return null;
+                    const isL1Only = isStructureScan(change);
+                    if (!isL1Only) return null;
                     const firstOnline = agents.find((a) => a.status === "online");
                     return (
                       <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", margin: "6px 0" }}>
-                        <span
-                          className={`tag ${isAgent ? "tag-positive" : "tag-warning"}`}
-                          style={{ fontSize: 11.5 }}
-                        >
-                          {isAgent
-                            ? tr("Agent 完整挖掘 (L1+L2)", "Agent Mining (L1+L2)")
-                            : tr("仅结构预扫 (L1 · 无 Agent)", "Structural Pre-Scan Only (L1 · No Agent)")}
-                        </span>
+                        <span className="tag">{tr("结构扫描", "Structure scan")}</span>
                         {isL1Only && builder && firstOnline && (
                           <button
                             type="button"
@@ -1075,12 +1041,12 @@ ${goal}`,
                               )
                             }
                           >
-                            {tr("交由 Agent 继续深挖 (L1+L2)", "Enrich with Agent (L1+L2)")} <ArrowRight size={13} />
+                            {tr("补充业务规则", "Identify business rules")} <ArrowRight size={13} />
                           </button>
                         )}
                         {isL1Only && role === "admin" && !firstOnline && (
                           <button type="button" className="btn btn-ghost btn-sm" onClick={settings}>
-                            {tr("连接 Agent Runtime 启用深度挖掘", "Connect Agent Runtime for L2 Mining")}{" "}
+                            {tr("配置运行端", "Configure runtime")}{" "}
                             <ArrowRight size={13} />
                           </button>
                         )}
@@ -1266,7 +1232,7 @@ ${goal}`,
                             disabled={!builder || !online}
                             onClick={() => void act(() => delegate(true))}
                           >
-                            {tr("请助手诊断", "Ask Assistant to Diagnose")}
+                            {tr("诊断问题", "Ask Assistant to Diagnose")}
                           </button>
                         </div>
                       )}

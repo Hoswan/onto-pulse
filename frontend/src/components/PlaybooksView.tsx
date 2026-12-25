@@ -12,7 +12,7 @@ import {
 import { api, workspace } from "../api";
 import { useI18n } from "../i18n";
 import type { KnowledgeDocDetail } from "../types";
-import { MarkdownText } from "./MarkdownText";
+import { articleText, MarkdownText } from "./MarkdownText";
 import { approve } from "./dialog";
 
 interface Props {
@@ -327,6 +327,8 @@ export function PlaybooksView({ admin,namespaceSlug, initialSlug, onSelectSlug, 
     }
   };
 
+  const article = detail ? articleText(detail.title, detail.summary, detail.content_markdown) : null;
+
   return (
     <div className="kb-shell">
       {/* Left Quiet Document Navigation Rail */}
@@ -629,7 +631,7 @@ export function PlaybooksView({ admin,namespaceSlug, initialSlug, onSelectSlug, 
                     </>
                   )}
                 </div>
-                {detail.summary && <p className="kb-article-summary">{detail.summary}</p>}
+                {article?.summary && <p className="kb-article-summary">{article.summary}</p>}
               </div>
 
               {admin && <div style={{ display: "flex", gap: 6, flexShrink: 0 }}>
@@ -728,7 +730,7 @@ export function PlaybooksView({ admin,namespaceSlug, initialSlug, onSelectSlug, 
 
             {/* Clean Editorial Markdown — No Nested Card Wrapper */}
             <div className="kb-prose">
-              <MarkdownText content={detail.content_markdown} />
+              <MarkdownText content={article?.body ?? detail.content_markdown} />
             </div>
 
             <footer

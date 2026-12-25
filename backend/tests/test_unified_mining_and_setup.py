@@ -11,11 +11,19 @@ import pytest
 from httpx import ASGITransport, AsyncClient
 
 from ontopulse.cli import config as cli_config
+from ontopulse.cli.daemon import build_task_prompt
 from ontopulse.cli.main import build_parser
 from ontopulse.cli.main import main as cli_main
-from ontopulse.cli.skills import SKILLS_CATALOG
+from ontopulse.cli.skills import SKILLS_CATALOG, install_skills
 from ontopulse.core.auth import TASK as TASK_AUTH_RE
+from ontopulse.core.knowledge_guidance import (
+    PLAYBOOK_WRITING_GUIDE,
+    WIKI_EVALUATION_GUIDE,
+    WIKI_READER_GUIDE,
+    WIKI_WRITING_GUIDE,
+)
 from ontopulse.main import app
+from ontopulse.retrieval.playbooks import VALID_BINDING_ROLES, VALID_TARGET_KINDS
 
 
 @pytest.mark.asyncio
@@ -57,7 +65,11 @@ class Case(Base):
     )
 
     slug = f"u-mine-{uuid.uuid4().hex[:8]}"
-    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+    # ASGITransport alone leaves the shared database pool on this test's event loop.
+    async with (
+        app.router.lifespan_context(app),
+        AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client,
+    ):
         r_ns = await client.post("/api/v1/namespaces", json={"slug": slug, "name": "Unified Mine Test"})
         assert r_ns.status_code == 201
 
@@ -90,6 +102,14 @@ class Case(Base):
         assert any(it["entity_kind"] == "class" and it["payload"]["name"] == "Case" for it in base["items"])
         assert any(it["entity_kind"] == "relation" for it in base["items"])
         assert base["l2_guidance"]["codebase_sources"]
+        assert base["l2_guidance"]["wiki_writing"] == WIKI_WRITING_GUIDE
+        assert base["l2_guidance"]["playbook_writing"] == PLAYBOOK_WRITING_GUIDE
+        pages = [it["payload"] for it in base["items"] if it["entity_kind"] == "wiki"]
+        assert pages
+        for page in pages:
+            assert "自动合成" not in page["summary"]
+            assert "反向关联" not in page["content_markdown"]
+            assert "secret" not in page["content_markdown"]
 
         # Confirm stateless: zero changesets persisted
         cs_list_before = (await client.get(f"/api/v1/namespaces/{slug}/changesets")).json()
@@ -158,6 +178,43 @@ def test_onto_mine_skill_enforces_l1_plus_l2_pipeline() -> None:
     assert 'mining_mode": "agent_l1_l2"' in mine_skill or '`mining_mode: "agent_l1_l2"`' in mine_skill
     assert "Stage 1 (L1)" in mine_skill
     assert "Stage 2 (L2)" in mine_skill
+
+
+def test_knowledge_guidance_reaches_installed_skills_and_runtime_tasks(tmp_path: Path) -> None:
+    install_skills(mode="build", dest_dir=tmp_path)
+    mining = (tmp_path / "onto-mine" / "SKILL.md").read_text(encoding="utf-8")
+    evaluation = (tmp_path / "onto-eval" / "SKILL.md").read_text(encoding="utf-8")
+    assert WIKI_WRITING_GUIDE in mining
+    assert '"title"' in mining
+    assert all(f"`{value}`" in mining for value in VALID_BINDING_ROLES | VALID_TARGET_KINDS)
+    assert PLAYBOOK_WRITING_GUIDE in mining
+    assert WIKI_EVALUATION_GUIDE in evaluation
+    assert WIKI_READER_GUIDE in evaluation
+    assert WIKI_EVALUATION_GUIDE not in mining and WIKI_READER_GUIDE not in mining
+    assert "counterexample" in WIKI_WRITING_GUIDE and "no minimum length" in WIKI_WRITING_GUIDE
+    assert "handoff" in PLAYBOOK_WRITING_GUIDE and "synthesized" in PLAYBOOK_WRITING_GUIDE
+    assert "ontopulse schema wiki <Target>" in evaluation
+    assert "ontopulse playbook show <slug>" in evaluation
+    assert mining in build_task_prompt({"task_type": "mine_ontology"})
+    assert evaluation in build_task_prompt({"task_type": "eval_diagnose"})
+    for skill in (mining, evaluation):
+        assert "AdventureWorks" not in skill and "SIM-0524" not in skill
+
+
+def test_blind_reader_instructions_are_separable_from_the_reviewer() -> None:
+    # The standalone reader receives no retrieval shortcuts, grading key or repair commands.
+    assert WIKI_READER_GUIDE.count("ontopulse ") == 1
+    assert "ontopulse schema wiki <Target> --json" in WIKI_READER_GUIDE
+    assert "checkpoint" in WIKI_READER_GUIDE
+    assert "first answers unchanged" in WIKI_READER_GUIDE
+    assert "Award 2" not in WIKI_READER_GUIDE
+    assert "critical failure" in WIKI_EVALUATION_GUIDE
+    assert "answer key" in WIKI_EVALUATION_GUIDE
+    assert "only in the underlying sources" in WIKI_EVALUATION_GUIDE
+    assert "which evidence and approval are still required" in WIKI_WRITING_GUIDE
+    assert "General domain background" in WIKI_WRITING_GUIDE
+    assert "Company-specific rules" in WIKI_WRITING_GUIDE
+    assert "Derived observations" in WIKI_WRITING_GUIDE
 
 
 def test_cli_help_mine_subcommands_and_unified_setup(

@@ -1,0 +1,17 @@
+id,middleware_id,title
+1,1,plm.updates
+2,5,cad.updates
+3,9,crm.updates
+4,1,campaigns.updates
+5,5,srm.updates
+6,9,lab.updates
+7,1,mes.updates
+8,5,aps.updates
+9,9,hr.updates
+10,1,erp.updates
+11,5,itsm.updates
+12,9,dms.updates
+13,1,qms.updates
+14,5,eam.updates
+15,9,wms.updates
+16,1,bi.updates

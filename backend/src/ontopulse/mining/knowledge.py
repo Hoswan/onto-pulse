@@ -124,6 +124,22 @@ def _chunk_matches_concept(
     return False
 
 
+def _field_note(
+    enum_values: Any, *, is_pii: bool, lang: str, samples: list[str] | None = None
+) -> str:
+    if is_pii:
+        return " · PII"
+    if enum_values and isinstance(enum_values, (dict, list)):
+        label = "Enum values" if lang == "en" else "枚举"
+        values = list(enum_values)[:8]
+    elif samples:
+        label = "Observed values" if lang == "en" else "实测值"
+        values = samples[:6]
+    else:
+        return ""
+    return f" · {label} `{', '.join(str(v) for v in values)}`"
+
+
 def _render_wiki_markdown(
     *,
     target_kind: str,
@@ -162,59 +178,46 @@ def _render_wiki_markdown(
         if display_name and display_name != name
         else name
     )
-    if is_en:
-        lines = [
-            f"# {heading} · {kind_label} Wiki",
-            "",
-            (
-                "> Source: Grounded in business documentation (`extracted`) for both human review and on-demand Agent consumption."
-                if origin == DocOrigin.EXTRACTED
-                else "> Source: Auto-synthesized from schema, observed samples, and code (`synthesized`). Adding business documents and re-mining will automatically reverse-associate and upgrade this Wiki."
-            ),
-            "",
-            "## 1. Definition & Purpose",
-            description.strip() or f"`{name}` is a published {kind_label.lower()} in this workspace.",
-        ]
-        if details_lines:
-            lines.extend(["", "## 2. Structure, Semantics & Constraints", *details_lines])
-        if doc_excerpts:
-            lines.extend(["", "## 3. Authoritative Documentation Excerpts"])
-            for h_path, anchor, body in doc_excerpts[:4]:
-                sec_title = h_path.split(">")[-1].strip() if h_path and h_path != "root" else "Document Excerpt"
-                lines.append(f"### {sec_title} (`{anchor}`)")
-                lines.append(body.strip())
-                lines.append("")
-        if usage_commands:
-            lines.extend(["", "## 4. Common Agent Queries & Operations", "```bash", *usage_commands, "```"])
-        if anchors:
-            lines.extend(["", "## 5. Evidence & Provenance", *[f"- `{a}`" for a in anchors[:8]]])
-        return "\n".join(lines).strip()
+    lines = [f"# {heading} · {kind_label} Wiki" if is_en else f"# {heading} · {kind_label}说明"]
+    excerpts = [(path, ref, text.strip()) for path, ref, text in doc_excerpts if text.strip()][:4]
+    intro = description.strip()
+    if intro and intro not in (name, display_name) and not any(intro in body for _, _, body in excerpts):
+        lines.extend(["", intro])
 
-    lines = [
-        f"# {heading} · {kind_label}说明",
-        "",
-        (
-            "> 来源：已关联业务文档权威口径（`extracted`），供业务人员阅读与 Agent 按需查阅。"
-            if origin == DocOrigin.EXTRACTED
-            else "> 来源：当前缺少业务文档，由挖掘流程综合底层结构、样本与代码自动生成（`synthesized`）。后续接入业务文档重新挖掘将自动反向关联升级。"
-        ),
-        "",
-        "## 1. 业务定位与定义",
-        description.strip() or f"`{name}` 是当前业务域中的{kind_label}。",
-    ]
-    if details_lines:
-        lines.extend(["", "## 2. 结构、口径与约束", *details_lines])
-    if doc_excerpts:
-        lines.extend(["", "## 3. 业务文档权威说明"])
-        for h_path, anchor, body in doc_excerpts[:4]:
-            sec_title = h_path.split(">")[-1].strip() if h_path and h_path != "root" else "文档正文"
-            lines.append(f"### {sec_title} (`{anchor}`)")
-            lines.append(body.strip())
+    # Keep the supporting text next to its citation, ahead of the technical reference.
+    cited: set[str] = set()
+    if excerpts:
+        lines.extend(["", "## Document excerpts" if is_en else "## 文档摘录"])
+        for body in dict.fromkeys(text for _, _, text in excerpts):
+            sources = [(path, ref) for path, ref, text in excerpts if text == body]
+            path = sources[0][0]
+            title = path.split(">")[-1].strip() if path and path != "root" else ""
             lines.append("")
+            if title and not body.startswith("#"):
+                lines.append(f"### {title}")
+            lines.append(body)
+            refs = list(dict.fromkeys(ref for _, ref in sources if ref))
+            if refs:
+                lines.extend(["", " · ".join(f"`{ref}`" for ref in refs)])
+                cited.update(refs)
+    if details_lines:
+        labels = {
+            "object": ("Fields", "字段"),
+            "relation": ("Join conditions", "关联条件"),
+            "operator": ("Query inputs", "查询参数"),
+            "metric": ("Calculation", "计算口径"),
+            "action": ("Execution constraints", "执行限制"),
+        }
+        en_label, zh_label = labels.get(target_kind, ("Details", "详情"))
+        lines.extend(["", f"## {en_label if is_en else zh_label}", *details_lines])
     if usage_commands:
-        lines.extend(["", "## 4. Agent 常用查法与操作", "```bash", *usage_commands, "```"])
-    if anchors:
-        lines.extend(["", "## 5. 证据与参考来源", *[f"- `{a}`" for a in anchors[:8]]])
+        lines.extend(["", "## CLI", "```bash", *usage_commands, "```"])
+    other_sources = [a for a in dict.fromkeys(anchors) if a and a not in cited]
+    if other_sources:
+        label = "Sources" if is_en else "依据"
+        if origin == DocOrigin.EXTRACTED and cited:
+            label = "Other sources" if is_en else "其他依据"
+        lines.extend(["", f"## {label}", *[f"- `{a}`" for a in other_sources[:8]]])
     return "\n".join(lines).strip()
 
 
@@ -298,11 +301,7 @@ async def enrich_mining_with_playbooks_and_wikis(
             continue
         prop_lines = [
             f"- `{pr.name}` ({pr.xsd_type})"
-            + (
-                f"：枚举 `{', '.join(str(v) for v in (list(pr.enum_values.keys()) if isinstance(pr.enum_values, dict) else pr.enum_values)[:8])}`"
-                if pr.enum_values
-                else ""
-            )
+            + _field_note(pr.enum_values, is_pii=pr.is_pii, lang=ws_lang)
             for pr in (c.properties or [])[:12]
         ]
         concepts[("object", c.name)] = {
@@ -352,7 +351,7 @@ async def enrich_mining_with_playbooks_and_wikis(
             "target_kind": "relation",
             "name": r.name,
             "display_name": r.name,
-            "description": r.description or f"连接 `{src_n}` 与 `{dst_n}` 的关联关系。",
+            "description": r.description or "",
             "domain_tag": "general",
             "match_names": [r.name, *(r.aliases or [])],
             "prop_names": [src_n, dst_n],
@@ -394,7 +393,7 @@ async def enrich_mining_with_playbooks_and_wikis(
             "target_kind": "operator",
             "name": qname,
             "display_name": op.display_name or qname,
-            "description": op.description or f"只读查询算子 `{qname}`。",
+            "description": op.description or "",
             "domain_tag": op.domain_tag or "general",
             "match_names": [qname, op.name, op.display_name or "", *(op.aliases or [])],
             "prop_names": list((op.input_schema_json or {}).get("properties", {}).keys()),
@@ -433,7 +432,7 @@ async def enrich_mining_with_playbooks_and_wikis(
             "target_kind": "metric",
             "name": m.name,
             "display_name": m.name,
-            "description": m.description or f"治理指标 `{m.name}`。",
+            "description": m.description or "",
             "domain_tag": "finance",
             "match_names": [m.name, *(str(s) for s in (m.synonyms or []))],
             "prop_names": [],
@@ -468,7 +467,7 @@ async def enrich_mining_with_playbooks_and_wikis(
             "target_kind": "action",
             "name": a.name,
             "display_name": a.display_name or a.name,
-            "description": a.description or f"受控写动作 `{a.name}`。",
+            "description": a.description or "",
             "domain_tag": "operations",
             "match_names": [a.name, a.display_name or ""],
             "prop_names": list((a.input_schema_json or {}).get("properties", {}).keys()),
@@ -514,20 +513,13 @@ async def enrich_mining_with_playbooks_and_wikis(
             props_list = [pr for pr in (p.get("properties") or []) if isinstance(pr, dict)]
             prop_lines: list[str] = []
             for pr in props_list[:12]:
-                ev_map = pr.get("enum_values")
-                enum_list = (
-                    list(ev_map.keys())
-                    if isinstance(ev_map, dict)
-                    else list(ev_map)
-                    if isinstance(ev_map, list)
-                    else []
+                samples = col_samples_by_asset_id.get(str(pr.get("asset_id") or ""))
+                vals_note = _field_note(
+                    pr.get("enum_values"),
+                    is_pii=bool(pr.get("is_pii")),
+                    lang=ws_lang,
+                    samples=None if pr.get("name") == p.get("identifier_field") else samples,
                 )
-                sample_list = col_samples_by_asset_id.get(str(pr.get("asset_id") or ""), [])
-                vals_note = ""
-                if enum_list:
-                    vals_note = f"：枚举 `{', '.join(str(v) for v in enum_list[:8])}`"
-                elif sample_list:
-                    vals_note = f"：实测值 `{', '.join(sample_list[:6])}`"
                 prop_lines.append(
                     f"- `{pr.get('name')}` ({pr.get('xsd_type') or pr.get('data_type', 'xsd:string')}){vals_note}"
                 )
@@ -535,7 +527,12 @@ async def enrich_mining_with_playbooks_and_wikis(
                 "target_kind": "object",
                 "name": cname,
                 "display_name": str(p.get("display_name") or cname),
-                "description": str(p.get("description") or ""),
+                # L1 may use its extraction rationale as the class description.
+                # Keep that in the review dossier, out of the business definition.
+                "description": (
+                    "" if p.get("description") == prop.dossier.rationale
+                    else str(p.get("description") or "")
+                ),
                 "domain_tag": prop.domain_tag or "general",
                 "match_names": [
                     cname,
@@ -568,7 +565,7 @@ async def enrich_mining_with_playbooks_and_wikis(
                 "target_kind": "relation",
                 "name": rname,
                 "display_name": rname,
-                "description": str(p.get("description") or f"连接 `{src_n}` 与 `{dst_n}` 的关系。"),
+                "description": str(p.get("description") or ""),
                 "domain_tag": prop.domain_tag or "general",
                 "match_names": [rname, *(str(a) for a in (p.get("aliases") or []))],
                 "prop_names": [src_n, dst_n],
@@ -595,7 +592,7 @@ async def enrich_mining_with_playbooks_and_wikis(
                 "target_kind": "operator",
                 "name": qname,
                 "display_name": str(p.get("display_name") or qname),
-                "description": str(p.get("description") or f"只读查询算子 `{qname}`。"),
+                "description": str(p.get("description") or ""),
                 "domain_tag": prop.domain_tag or "general",
                 "match_names": [qname, op_name, str(p.get("display_name") or "")],
                 "prop_names": list((p.get("input_schema_json") or {}).get("properties", {}).keys()),
@@ -622,7 +619,7 @@ async def enrich_mining_with_playbooks_and_wikis(
                 "target_kind": "metric",
                 "name": mname,
                 "display_name": str(p.get("display_name") or mname),
-                "description": str(p.get("description") or f"治理指标 `{mname}`。"),
+                "description": str(p.get("description") or ""),
                 "domain_tag": prop.domain_tag or "finance",
                 "match_names": [mname, str(p.get("display_name") or ""), *(str(s) for s in (p.get("synonyms") or []))],
                 "prop_names": [],
@@ -792,11 +789,7 @@ async def enrich_mining_with_playbooks_and_wikis(
             if display_name and display_name != cname
             else f"{cname} 概念说明"
         )
-        summary = (
-            f"{info['description'][:140]}（已关联 {len(matched_chunks)} 处业务文档口径）"
-            if matched_chunks
-            else f"{(info['description'] or f'{cname} 概念说明')[:140]}（自动合成，可补充文档更新）"
-        )
+        summary = info["description"].strip()[:140]
         content_md = _render_wiki_markdown(
             target_kind=tk,
             name=cname,
@@ -898,8 +891,10 @@ async def enrich_mining_with_playbooks_and_wikis(
                     evidences=[
                         EvidenceAnchor(
                             type="doc_quote" if matched_chunks else "db_schema",
-                            ref=doc_anchors[0] if doc_anchors else f"{tk}:{cname}",
-                            summary=summary[:200],
+                            ref=matched_chunks[0].source_anchor if matched_chunks else (
+                                doc_anchors[0] if doc_anchors else f"{tk}:{cname}"
+                            ),
+                            summary=summary or title,
                         )
                     ],
                 ),

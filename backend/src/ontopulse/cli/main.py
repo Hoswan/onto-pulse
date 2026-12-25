@@ -119,9 +119,10 @@ def build_parser() -> argparse.ArgumentParser:
             "  ontopulse setup                                   # Guided first-time configuration\n"
             "  ontopulse daemon start                            # Connect local Agent Runtime to Studio\n"
             "  ontopulse mine baseline --out baseline.json       # L1 deterministic baseline for onto-mine\n"
-            "  ontopulse resolve \"What is net GMV?\" --compact    # Fast-path governed query\n"
-            "  ontopulse schema show Order --hops 1 --compact    # Inspect object, relations, operators & wikis\n"
-            "  ontopulse query object Order --status:eq PAID     # Query business object with 11 operators\n\n"
+            "  ontopulse resolve \"<question>\" --compact          # Ask a question in the active workspace\n"
+            "  ontopulse schema discover --compact               # Discover published objects and metrics\n"
+            "  ontopulse schema show <Object> --hops 1 --compact # Inspect the object and its relations\n"
+            "  ontopulse query object <Object> --limit 10        # Query a published object\n\n"
             "Run `ontopulse <command> --help` for full options on any command."
         ),
         formatter_class=argparse.RawDescriptionHelpFormatter,
@@ -377,7 +378,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_sassets.add_argument("--kind", default=None)
     p_ssample = sub_src.add_parser("sample", help="Run read-only probe/sample on a source")
     p_ssample.add_argument("source_id")
-    p_ssample.add_argument("probe_action", help="e.g. sample_rows / distinct_values / call_get")
+    p_ssample.add_argument("probe_action", help="Tables: sample_rows / distinct_values, documents: search_text --query TEXT, code: grep --query TEXT, API: call_get")
     p_sprobe = sub_src.add_parser(
         "probe",
         aliases=["probe-capabilities"],

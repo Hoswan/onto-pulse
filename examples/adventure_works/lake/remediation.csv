@@ -1,0 +1,17 @@
+id,incident_id,deployment_id,employee_id,operation
+1,1,2,268,scale_consumers
+2,2,4,269,scale_consumers
+3,3,6,267,scale_consumers
+4,4,8,268,scale_consumers
+5,5,10,269,scale_consumers
+6,6,12,267,scale_consumers
+7,7,14,268,scale_consumers
+8,8,16,269,scale_consumers
+9,9,18,267,scale_consumers
+10,10,20,268,scale_consumers
+11,11,22,269,scale_consumers
+12,12,24,267,scale_consumers
+13,13,26,268,scale_consumers
+14,14,28,269,scale_consumers
+15,15,30,267,scale_consumers
+16,16,32,268,scale_consumers

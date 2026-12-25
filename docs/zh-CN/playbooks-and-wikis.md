@@ -13,7 +13,7 @@ onto-pulse 在 `knowledge_docs` 与 `knowledge_doc_bindings` 中将两者作为�
 | 维度 | Playbook（`kind="playbook"`） | 概念 Wiki（`kind="wiki"`） |
 | --- | --- | --- |
 | **定位** | 面向特定业务场景的整篇操作手册 / 排障 SOP | 面向单个本体原语的深度语义与口径说明 |
-| **完整性** | 始终整篇检索与整篇返回，不切片 | 挂载到具体原语（`primary_wiki` 或 `reference`） |
+| **完整性** | 始终整篇检索与整篇返回，不切片 | 挂载到具体原语（`primary_wiki` 或 `reference_wiki`） |
 | **关联范围** | 绑定该场景涉及的全部对象、关系、算子、指标与动作 | 覆盖全部 5 类原语：`object`、`relation`、`operator`、`metric`、`action` |
 | **生产方式** | 1. 挖掘时从运维/业务手册提取<br>2. 在工作台 **Playbooks** 手动沉淀<br>3. 从成功执行轨迹自动提炼（Distill） | 1. 挖掘时从 PRD / 规范文档提炼<br>2. 缺文档时综合表结构/样本/代码自动生成<br>3. 在 **本体图谱** 右侧面板行内编辑并锁定 |
 | **Agent 消费** | `ontopulse playbook search` → `playbook show <slug>`（`onto_playbook_search` / `onto_playbook_show`） | `ontopulse schema wiki <name> [--kind <kind>]`（`onto_schema_wiki`） |
@@ -73,3 +73,22 @@ ontopulse schema wiki ServiceApp.search_logs --kind operator
 ontopulse schema wiki net_gmv_cny --kind metric
 ontopulse schema wiki limit_app_traffic --kind action
 ```
+
+## 5. 用新读者检验概念 Wiki
+
+挖掘时，`onto-mine` 先解释业务目的、参与者和一条记录代表什么，再说明相邻概念、规则和例外。行文中要区分三类依据。
+
+| 内容 | 写作要求 |
+| --- | --- |
+| 通用背景 | 用日常语言解释，假设例子标明是假设。行业惯例不能证明企业正在采用某种流程。 |
+| 企业事实 | 给出具体文档章节、定义或代码位置。外键关系本身不能证明审批权限。 |
+| 样本观察 | 保留查询办法、时间、范围和计算单位。说明样本如何选取以及有哪些结论无法验证。 |
+
+可以请评测 Agent 使用 `onto-eval` 组织一次独立理解测试。下列流程由评测者和新的读者会话配合完成。`eval semantic-review` 的自动检查分数不能代替这项测试。
+
+1. 评测者先固定版本、题目和评分依据。覆盖通俗解释、概念辨析、没出现过的计算、改变条件后的影响、信息不足时的判断和陌生术语。把答案留在评测者侧。
+2. 新开一个没有挖掘上下文的读者会话。只给它技能中 **Blind reader instructions** 一节、CLI 访问方式、目标名和题目。第一轮只读主词条，逐题交回答案、出处和缺失依据。
+3. 保存原答后，第二轮可以用同一命令读取主词条明确引用的其他 Wiki。记录读过哪些词条、哪些结论得到修正、还有哪些缺口。两轮都不读源文件、手册和实时业务数据。
+4. 评测者对两轮分别计分。正确完整且依据充分得 2 分，部分正确得 1 分，错误、无依据断言或答非所问得 0 分。证据不足的题目能说清所缺证据可以得满分。编造权限或允许越权单独判为关键失败。区分词条缺漏和读者误解，保留原答。后续修订用新会话和新题复测。
+
+读者唯一需要的命令为 `ontopulse schema wiki <Target> --json`。返回值中的 `primary_wiki.content_markdown` 是全文，`primary_wiki.content_hash` 用于核对版本。读者遇到缺页或版本变化时应记录并报告。

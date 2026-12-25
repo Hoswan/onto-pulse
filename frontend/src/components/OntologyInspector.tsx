@@ -62,6 +62,42 @@ function formatMetricValue(val: unknown, locale: string): string {
   return String(val);
 }
 
+export function RelatedMetrics({
+  metrics,
+  onSelect,
+}: {
+  metrics: LivingMetricNode[];
+  onSelect: (id: string) => void;
+}) {
+  const { tr, lang } = useI18n();
+  if (!metrics.length) return null;
+  return (
+    <div className="inspector-section">
+      <div className="inspector-sec-label">
+        {tr(`相关指标（${metrics.length}）`, `Related metrics (${metrics.length})`)}
+      </div>
+      <div style={{ display: "grid", gap: 6 }}>
+        {metrics.map((metric) => (
+          <button
+            type="button"
+            key={metric.id}
+            className="inspector-impact-card"
+            onClick={() => onSelect(metric.id)}
+          >
+            <BarChart3 size={14} strokeWidth={1.6} color="var(--accent)" />
+            <span style={{ flex: 1, overflowWrap: "anywhere" }}>{metric.display_name || metric.name}</span>
+            <span className="tabular" style={{ fontSize: 12, color: "var(--ink-secondary)" }}>
+              {metric.live_value == null
+                ? tr("查看定义", "View definition")
+                : `${formatMetricValue(metric.live_value, lang === "en" ? "en-US" : "zh-CN")} ${metric.unit}`.trim()}
+            </span>
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 interface ConnectedRelationItem {
   edge: LivingEdge;
   id: string;
@@ -80,6 +116,7 @@ interface Props {
   selectedEdge: LivingEdge | null;
   classes: LivingClassNode[];
   selectedClassRelations: ConnectedRelationItem[];
+  relatedMetrics: LivingMetricNode[];
   selectedWiki: KnowledgeDocDetail | null;
   wikiLoading: boolean;
   wikiEditing: boolean;
@@ -105,6 +142,7 @@ export function OntologyInspector({
   selectedEdge,
   classes,
   selectedClassRelations,
+  relatedMetrics,
   selectedWiki,
   wikiLoading,
   wikiEditing,
@@ -247,8 +285,8 @@ export function OntologyInspector({
       ) : (
         <div style={{ fontSize: 12, color: "var(--ink-muted)" }}>
           {tr(
-            "暂无概念 Wiki，点击「补充 Wiki」或运行 L1+L2 挖掘即可生成。",
-            'No Concept Wiki yet. Click "Add Wiki" or run L1+L2 Mining to synthesize one.',
+            "暂无概念说明。可补充 Wiki 或重新挖掘。",
+            'No concept page yet. Add a wiki or run mining again.',
           )}
         </div>
       )}
@@ -769,38 +807,7 @@ export function OntologyInspector({
 
               {renderWikiBlock(primaryTitle, selectedClass.description || "")}
 
-              {selectedClass.dependent_metrics.length > 0 && (
-                <div className="inspector-section">
-                  <div className="inspector-sec-label">
-                    {tr(
-                      `下游治理指标（${selectedClass.dependent_metrics.length}）`,
-                      `Downstream Metrics (${selectedClass.dependent_metrics.length})`,
-                    )}
-                  </div>
-                  <div style={{ display: "grid", gap: 6 }}>
-                    {selectedClass.dependent_metrics.map((dm) => (
-                      <button
-                        type="button"
-                        key={dm.metric_id}
-                        className="inspector-impact-card"
-                        onClick={() => onSelectNode(dm.node_id)}
-                      >
-                        <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                          <BarChart3 size={14} strokeWidth={1.6} color="var(--accent)" />
-                          <span className="mono" style={{ fontWeight: 500 }}>
-                            {dm.name}
-                          </span>
-                        </div>
-                        <span className="tabular mono" style={{ fontSize: 12, color: "var(--ink-secondary)" }}>
-                          {dm.live_value !== null && dm.live_value !== undefined
-                            ? `${formatMetricValue(dm.live_value, locale)} ${dm.unit}`.trim()
-                            : dm.unit || tr("查看", "View")}
-                        </span>
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              )}
+              <RelatedMetrics metrics={relatedMetrics} onSelect={onSelectNode} />
 
               {selectedClass.source_kinds.length > 0 && (
                 <div className="inspector-section">

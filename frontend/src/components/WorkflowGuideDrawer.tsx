@@ -22,6 +22,7 @@ interface Props {
   sample?: ()=>void;
   activeView: ActiveView;
   namespaceSlug: string;
+  workspaceName: string;
   onClose: () => void;
   onNavigate: (view: ActiveView) => void;
 }
@@ -39,7 +40,7 @@ function viewToChapter(v: ActiveView): GuideChapterId {
   return "quickstart";
 }
 
-export function WorkflowGuideDrawer({ open, sample, activeView, namespaceSlug, onClose, onNavigate }: Props) {
+export function WorkflowGuideDrawer({ open, sample, activeView, workspaceName, namespaceSlug, onClose, onNavigate }: Props) {
   const { tr } = useI18n();
   const [chapter, setChapter] = useState<GuideChapterId>(() => viewToChapter(activeView));
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -117,7 +118,7 @@ export function WorkflowGuideDrawer({ open, sample, activeView, namespaceSlug, o
 
         <div className="guide-layout">
           <nav className="guide-nav" aria-label={tr("指南目录", "Guide chapters")}>
-            {sample&&<button type="button" className="guide-nav-item" onClick={sample}><Network size={16}/>{tr("体验制造集团示例","Explore AdventureWorks")}</button>}
+            {sample&&<button type="button" className="guide-nav-item" onClick={sample}><Network size={16}/>{tr("打开示例空间","Open sample workspace")}</button>}
             {chapters.map(({ id, label, icon: Icon }) => (
               <button
                 key={id}
@@ -134,11 +135,11 @@ export function WorkflowGuideDrawer({ open, sample, activeView, namespaceSlug, o
           <div className="guide-content">
             {chapter === "quickstart" && (
               <div className="guide-section">
-                <h3>{tr("onto-pulse 端到端闭环全景", "End-to-End Lifecycle Overview")}</h3>
+                <h3>{tr("从数据接入到业务查询", "From data sources to business queries")}</h3>
                 <p>
                   {tr(
-                    "onto-pulse 采用「零拷贝接入 → 本机 Coding Agent 深度挖掘 → 人工裁决与门禁发布 → 业务问答与 Agent 统一消费」四步闭环。业务数据始终留在原系统，平台仅沉淀可审计的语义契约。",
-                    "onto-pulse connects your existing systems zero-copy, delegates deep L1+L2 mining to your own Coding Agent, enforces human review + simulation gates before publish, and serves humans and AI agents through symmetric CLI & MCP interfaces.",
+                    "先接入可访问的数据源，完成挖掘与评审，再使用已发布的本体查询业务数据。",
+                    "Connect your sources, review the proposed changes and query the published ontology.",
                   )}
                 </p>
 
@@ -146,29 +147,29 @@ export function WorkflowGuideDrawer({ open, sample, activeView, namespaceSlug, o
                   <div className="guide-step-card">
                     <span className="guide-step-num">1</span>
                     <div>
-                      <strong>{tr("接入数据源（零拷贝）", "Connect Sources (Zero-Copy)")}</strong>
+                      <strong>{tr("接入数据源", "Connect data sources")}</strong>
                       <p>{tr("注册只读数据库、代码仓、业务文档、REST API 或 MCP 服务，自动扫描资产结构与漂移。", "Register read-only DBs, repos, docs, REST APIs, or MCP servers with automatic drift checks.")}</p>
                     </div>
                   </div>
                   <div className="guide-step-card">
                     <span className="guide-step-num">2</span>
                     <div>
-                      <strong>{tr("挖掘本体（L1 基线 + BYO Agent L2）", "Mine Ontology (L1 + BYO Agent L2)")}</strong>
-                      <p>{tr("内置引擎毫秒级提取 100% 表/列/外键/枚举冲突；挂载你本机的 Claude Code / Codex / Antigravity 深挖状态机、指标、查询算子与场景手册。", "Deterministic L1 extracts 100% tables/columns/FKs/enum drift in ms; your local Coding Agent enriches state machines, metrics, operators, and playbooks.")}</p>
+                      <strong>{tr("挖掘本体", "Mine the ontology")}</strong>
+                      <p>{tr("选择数据源，扫描对象、字段和关系。连接运行端后，可结合代码和文档提取指标、规则和操作流程。", "Select sources and scan for objects, fields and relationships. Connect a runtime to derive metrics, rules and workflows from code and documents.")}</p>
                     </div>
                   </div>
                   <div className="guide-step-card">
                     <span className="guide-step-num">3</span>
                     <div>
-                      <strong>{tr("裁决冲突 & 门禁试算发布", "Review Conflicts & Gated Publish")}</strong>
-                      <p>{tr("在变更评审中一键裁决库表/代码/文档三方分歧、就地修改字段与 PII 标记，经 Savepoint 试算与评测门禁通过后原子发布。", "Resolve DB/code/doc conflicts, amend labels/PII inline, and atomically publish only after Savepoint preview and eval gates pass.")}</p>
+                      <strong>{tr("评审与发布", "Review and publish")}</strong>
+                      <p>{tr("查看每项变更的依据，确认指标和分歧处理方式。试算通过后发布。", "Inspect the evidence for each change and resolve conflicting definitions. Preview and verify the results before publishing.")}</p>
                     </div>
                   </div>
                   <div className="guide-step-card">
                     <span className="guide-step-num">4</span>
                     <div>
-                      <strong>{tr("业务问答 & Agent 消费", "Query Desk & Agent Consumption")}</strong>
-                      <p>{tr("业务人员在「问答台」直接查数、导出并提单审批；外部 Agent 通过 CLI/MCP 渐进发现对象、调用只读算子、读取整篇场景手册并执行受控写动作。", "Business users ask questions and submit governed actions; external agents consume objects, operators, and full playbooks via CLI or MCP.")}</p>
+                      <strong>{tr("查询与执行", "Query and act")}</strong>
+                      <p>{tr("在「问答」查询业务数据，核对依据并申请操作。Agent 可通过 CLI 或 MCP 访问已授权的对象和查询。", "Use Ask to check answers and request actions. Agents can access authorized objects and queries via CLI or MCP.")}</p>
                     </div>
                   </div>
                 </div>
@@ -204,7 +205,7 @@ export function WorkflowGuideDrawer({ open, sample, activeView, namespaceSlug, o
                   </li>
                   <li>
                     <strong>{tr("结构漂移追踪：", "Schema Drift Tracking: ")}</strong>
-                    {tr("开启定时巡检后，上游新增表/列或枚举变动会自动列在页面下方的结构漂移清单中，并可一键进入挖掘对齐。", "Enable auto-sync to detect upstream schema/enum drift automatically and align via incremental mining.")}
+                    {tr("开启定时巡检后，可查看新增、删除或修改的字段，再决定是否重新挖掘。", "Enable scheduled scans to inspect changes to fields and decide whether to mine again.")}
                   </li>
                 </ul>
                 <div className="guide-actions-row">
@@ -217,32 +218,32 @@ export function WorkflowGuideDrawer({ open, sample, activeView, namespaceSlug, o
 
             {chapter === "mining" && (
               <div className="guide-section">
-                <h3>{tr("为什么推荐用本机 Coding Agent 做完整挖掘？", "Why BYO Coding Agent (L1+L2) Mining?")}</h3>
+                <h3>{tr("选择挖掘方式", "Choose a mining method")}</h3>
                 <p>
                   {tr(
-                    "平台内置的「快速预扫（L1）」零模型依赖、毫秒级抽出全部物理表/列/主键/外键/PII/枚举漂移；而真正的企业业务语义（复杂状态机、前后端校验差异、治理指标 SQL、只读查询算子、概念 Wiki 与完整排查 Playbook）交给用户自带的 Claude Code / Codex / Antigravity 通过官方 onto-mine Skill 完成，既不锁死模型供应商，又能直接阅读本地私有代码仓。",
-                    "Built-in L1 extracts 100% of physical schemas, keys, PII, FKs, and enum drift in milliseconds. Deep L2 semantics (state machines, validation drift, governed KPIs, query operators, Concept Wikis, and full Playbooks) are mined by your own Coding Agent via the bundled onto-mine Skill — zero vendor lock-in and full local repo access.",
+                    "结构扫描识别对象、字段和关系。要结合代码、业务文档与数据样本提取规则和指标，请连接运行端并选择「开始本体挖掘」。",
+                    "A structure scan identifies objects, fields and relationships. Connect a runtime and start mining to derive rules and metrics from code, documents and samples.",
                   )}
                 </p>
 
                 {renderCodeBlock(
                   "cli-setup",
-                  tr("步骤 1：安装 CLI 并一键同步官方 Skills（onto-mine / onto-consume / onto-eval）", "Step 1: Install CLI & Auto-Sync Bundled Agent Skills"),
+                  tr("安装 CLI 并配置工作空间", "Install the CLI and configure your workspace"),
                   `uv tool install "git+https://github.com/Hoswan/onto-pulse.git#subdirectory=backend"\nontopulse setup --url ${origin} --workspace ${ws}`,
                 )}
 
                 {renderCodeBlock(
                   "cli-daemon",
-                  tr("步骤 2（可选）：启动本地守护进程，让 Studio 一键派发挖掘与评测任务", "Step 2 (Optional): Start Local Daemon for 1-Click Studio Dispatch"),
-                  `ontopulse daemon start\n# 或者直接在你的 Claude Code / Codex / Antigravity 对话中说：\n# "请按照 onto-mine Skill 为当前工作空间 ${ws} 执行完整的 L1+L2 本体挖掘并提交提案"`,
+                  tr("启动运行端以接收任务", "Start the runtime to receive tasks"),
+                  `ontopulse daemon start`,
                 )}
 
                 <div className="guide-callout">
                   <Terminal size={14} style={{ flexShrink: 0, marginTop: 2 }} />
                   <span>
                     {tr(
-                      "提示：运行 ontopulse setup 时会自动把 onto-mine、onto-consume、onto-eval 三个标准 Skill 同步到你本机的 Agent 目录，无需手动拷贝提示词。",
-                      "Tip: ontopulse setup automatically installs onto-mine, onto-consume, and onto-eval into your local agent skills directory.",
+                      "运行 ontopulse setup 会安装挖掘、查询和评测所需的技能。",
+                      "The setup command installs the mining, query and evaluation skills.",
                     )}
                   </span>
                 </div>
@@ -269,16 +270,16 @@ export function WorkflowGuideDrawer({ open, sample, activeView, namespaceSlug, o
                 </p>
                 <ul className="guide-list">
                   <li>
-                    <strong>{tr("P0 跨源冲突优先裁决：", "P0 Conflict Resolution: ")}</strong>
+                    <strong>{tr("确认口径 · ", "Definitions · ")}</strong>
                     {tr("当数据库实时枚举与代码或 PRD 不一致时，系统会阻断发布并展示两边证据；可直接点击「按代码/库表口径确认」或「按业务文档口径确认」，也可在右侧评审助手现场只读查数核实。", "DB-vs-code-vs-doc mismatches block publish until resolved with 1-click choices or live read-only data probes in Review Copilot.")}
                   </li>
                   <li>
-                    <strong>{tr("就地修订（无需打回重跑）：", "Inline Revision: ")}</strong>
+                    <strong>{tr("修订提案 · ", "Edit the proposal · ")}</strong>
                     {tr("发现中文名不准确、指标 SQL 需微调或某列漏标 PII 时，直接点「就地修订」修改并保存为已修订状态。", "Fix display names, SQL expressions, Markdown docs, or toggle PII flags inline without regenerating the entire proposal.")}
                   </li>
                   <li>
-                    <strong>{tr("Savepoint 试算 + 评测门禁 + 随时回滚：", "Savepoint Preview, Eval Gate & Rollback: ")}</strong>
-                    {tr("发布前自动在事务快照中试算回归评测；若线上发布后需回退，可在「本体图谱 → 版本与视图」一键回滚至任意历史版本。", "Pre-publish Savepoint preview runs regression checks atomically; roll back to any prior snapshot anytime under Ontology Assets → Versions & Views.")}
+                    <strong>{tr("试算与回滚 · ", "Preview and rollback · ")}</strong>
+                    {tr("发布前核对试算结果和评测报告。在「本体图谱 → 版本与视图」可恢复历史版本。", "Verify preview results and evaluation reports before publishing. Restore earlier versions from Versions and views in the graph.")}
                   </li>
                 </ul>
                 <div className="guide-actions-row">
@@ -303,8 +304,8 @@ export function WorkflowGuideDrawer({ open, sample, activeView, namespaceSlug, o
                 </p>
                 <ul className="guide-list">
                   <li>
-                    <strong>{tr("公司全景 · ", "Full-Bleed Graph & Drawer Inspector: ")}</strong>
-                    {tr("从业务视图进入，虚线表示多个视图共用同一类对象。选择对象可沿关系追溯。管理员可以切换到技术映射或对象目录。", "Start from a business view. Dotted links show objects shared by views. Select an object to follow its relationships. Admins can switch to technical mappings or the catalog.")}
+                    <strong>{workspaceName} · </strong>
+                    {tr("图谱按自定义视图和对象的领域组织。点击连线查看关联，或选择起点和终点查找关系路径。", "Explore custom views and object domains. Inspect connectors or select two objects to find a path.")}
                   </li>
                   <li>
                     <strong>{tr("知识库（操作手册 + 概念词典）：", "Knowledge Library (Playbooks + Wikis): ")}</strong>
@@ -327,21 +328,21 @@ export function WorkflowGuideDrawer({ open, sample, activeView, namespaceSlug, o
                 <h3>{tr("质量评测、受控写动作与多端 Agent 接入", "Eval Datasets, Governed Actions & Agent Serving")}</h3>
                 <ul className="guide-list">
                   <li>
-                    <strong>{tr("评测集与回归门禁：", "Eval Datasets & Gates: ")}</strong>
-                    {tr("在「本体评测 → 用例库」支持一键自动生成基线用例、CSV/JSONL 批量导入、单用例实时试跑，并在「评测结果」查看断言明细与 SQL。", "Auto-generate baseline cases, batch-import CSV/JSONL, dry-run single cases, and enforce release gates.")}
+                    <strong>{tr("评测用例 · ", "Evaluation cases · ")}</strong>
+                    {tr("在「本体评测」生成或导入用例，运行评测后检查断言结果与查询。", "Generate or import cases in Evaluation, then run them and inspect the assertions and queries.")}
                   </li>
                   <li>
-                    <strong>{tr("零表单业务动作：", "Zero-Form Governed Actions: ")}</strong>
-                    {tr("在「我的待办 → 动作配置」自动扫描 REST/MCP 可写接口，一键套用安全预设提审；执行走「预演 → 一/二级审批 → 回执对账」，在「我的待办」通过右侧抽屉一屏审批。", "Auto-discover REST/MCP write endpoints, apply safety presets, and review approvals + receipt reconciliation via the Action Inbox slide-over drawer.")}
+                    <strong>{tr("动作审批 · ", "Action approvals · ")}</strong>
+                    {tr("从已接入的接口创建动作，配置审批要求。在「我的待办」审核申请并核对执行回执。", "Define actions from connected endpoints and set approval rules. Review requests and receipts in Inbox.")}
                   </li>
                   <li>
-                    <strong>{tr("访问凭证与告警通道：", "Credentials, OIDC & Signed Alerts: ")}</strong>
-                    {tr("在「平台设置 → 访问凭证与接入」统一签发带表/行级权限和自动 PII 脱敏的密钥，复制 Claude Code / Cursor / CLI / MCP 片段即连即用；在「告警通知」可持久化配置钉钉/飞书加签和 Slack 通道，并在工作空间菜单一键导出/导入整空间资产包跨环境迁移。", "Issue table/row-scoped PII-redacted keys with 1-click Claude/Cursor/CLI/MCP snippets, configure signed DingTalk/Feishu/Slack alert channels, and export/import full workspace bundles across environments.")}
+                    <strong>{tr("访问与告警 · ", "Access and alerts · ")}</strong>
+                    {tr("在「平台设置」管理凭证、数据访问范围和告警通知。", "Manage credentials, data access and alerts in Settings.")}
                   </li>
                 </ul>
                 {renderCodeBlock(
                   "cli-consume",
-                  tr("消费侧 Agent 常用 CLI 渐进式披露命令", "Consumer Agent Progressive CLI Commands"),
+                  tr("查询命令", "Query commands"),
                   `ontopulse resolve "当前核心指标表现如何？" --compact\nontopulse schema views && ontopulse schema discover\nontopulse playbook search "排障" && ontopulse query object <Object> --limit 10`,
                 )}
                 <div className="guide-actions-row">

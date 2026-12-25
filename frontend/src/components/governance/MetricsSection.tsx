@@ -329,7 +329,7 @@ export function MetricsSection({ namespaceSlug, builder, metrics, experiences, s
             <input
               required
               className="input mono"
-              placeholder="net_gmv_cny"
+              placeholder="record_count"
               value={formName}
               onChange={(e) => setFormName(e.target.value)}
             />
@@ -340,7 +340,7 @@ export function MetricsSection({ namespaceSlug, builder, metrics, experiences, s
               <label className="field-label">{tr("业务同义词（逗号分隔）", "Synonyms (comma-separated)")}</label>
               <input
                 className="input"
-                placeholder={tr("净GMV, 有效成交额", "Net GMV, Realized Revenue")}
+                placeholder={tr("记录数, 记录总数", "Record count, Total records")}
                 value={formSynonyms}
                 onChange={(e) => setFormSynonyms(e.target.value)}
               />
@@ -349,7 +349,7 @@ export function MetricsSection({ namespaceSlug, builder, metrics, experiences, s
               <label className="field-label">{tr("单位（选填）", "Unit")}</label>
               <input
                 className="input mono"
-                placeholder="CNY / %"
+                placeholder={tr("如 条、%", "e.g. records, %")}
                 value={formUnit}
                 onChange={(e) => setFormUnit(e.target.value)}
               />
@@ -363,7 +363,7 @@ export function MetricsSection({ namespaceSlug, builder, metrics, experiences, s
               className="textarea mono"
               rows={6}
               style={{ minHeight: 150, fontSize: 12.5, lineHeight: 1.6 }}
-              placeholder="SELECT ROUND(SUM(total_amount_cents) / 100.0, 2) AS net_gmv FROM orders WHERE status = 'PAID'"
+              placeholder="SELECT COUNT(*) AS record_count FROM your_table"
               value={formSql}
               onChange={(e) => setFormSql(e.target.value)}
             />

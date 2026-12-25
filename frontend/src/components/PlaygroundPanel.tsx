@@ -302,7 +302,7 @@ export function PlaygroundPanel({ namespaceSlug }: Props) {
                 {tr("当前已接入大模型 ", "LLM connected: ")}
                 <span className="mono">{llmModel}</span>
                 {tr(
-                  "：已发布指标仍直连物理库毫秒级直算，复杂问句与图谱综合会调用模型生成。",
+                  "：已发布指标直接查询数据源，复杂问句与图谱综合会调用模型生成。",
                   ": published metrics still compute directly on physical databases in milliseconds; complex queries and graph synthesis invoke the LLM.",
                 )}
               </>

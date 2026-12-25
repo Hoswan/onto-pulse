@@ -1,0 +1,13 @@
+id,compute_node_id,engine,title
+1,5,Kafka,events-01
+2,6,Redis,cache-01
+3,7,PostgreSQL,db-01
+4,8,Nginx,gateway-01
+5,13,Kafka,events-02
+6,14,Redis,cache-02
+7,15,PostgreSQL,db-02
+8,16,Nginx,gateway-02
+9,21,Kafka,events-03
+10,22,Redis,cache-03
+11,23,PostgreSQL,db-03
+12,24,Nginx,gateway-03

@@ -1,3 +1,4 @@
+import { miningRequest } from "../../utils/mining";
 import { useEffect, useState } from "react";
 import {
   Bot,
@@ -92,35 +93,27 @@ export function RuntimesSettingsSection({
       const slugHint = primaryDomain
         ? tr(`目标 ontology_slug 为 ${primaryDomain.slug}。`, `Target ontology_slug is ${primaryDomain.slug}. `)
         : "";
-      const prompt =
-        taskType === "mine_ontology"
-          ? `${slugHint}${tr(
-              "请按 onto-mine Skill 执行完整 L1+L2 挖掘：先运行 `ontopulse mine baseline --out baseline.json` 获取 L1 结构基线，再深度阅读源码/文档/样本补齐状态机规则、治理指标、只读算子、Wiki 与 Playbook，以 mining_mode=\"agent_l1_l2\" 提交单一提案。",
-              "Follow the onto-mine Skill for full L1+L2 mining: run `ontopulse mine baseline --out baseline.json`, then enrich state machines, rules, metrics, query operators, Concept Wikis, and Playbooks, and submit one unified proposal with mining_mode=\"agent_l1_l2\".",
-            )}`
-          : `${slugHint}${tr(
-              "运行回归评测并针对失败场景输出最小修复提案。",
-              "Run regression evaluation and propose minimal fixes for failing scenarios.",
-            )}`;
+      const request = taskType === "mine_ontology"
+        ? miningRequest(namespaceSlug, primaryDomain?.slug ?? "enterprise-domain", undefined, "", tr)
+        : {
+            task_type: taskType,
+            title: tr("评测诊断", "Evaluation diagnosis"),
+            prompt: slugHint + tr(
+              "运行回归评测并针对失败场景提出修复方案。",
+              "Run regression evaluation and propose fixes for failing scenarios.",
+            ),
+            context: { ontology_slug: primaryDomain?.slug },
+          };
       const task = await api.createAgentTask(namespaceSlug, {
-        task_type: taskType,
+        ...request,
         ...(runtimeId ? { runtime_id: runtimeId } : {}),
-        title:
-          taskType === "mine_ontology"
-            ? tr("Agent 完整本体挖掘 (L1+L2)", "Full Agent Ontology Mining (L1+L2)")
-            : tr("回归评测诊断与修复", "Regression Eval Diagnosis & Fix"),
-        prompt,
-        context: {
-          ...(primaryDomain ? { ontology_slug: primaryDomain.slug } : {}),
-          ...(taskType === "mine_ontology" ? { mining_pipeline: "l1_l2" } : {}),
-        },
       });
       setSelectedTaskId(task.id);
       await onReload();
       onBanner(
         runtimeLabel
           ? tr(`已向 ${runtimeLabel} 派发任务。`, `Dispatched task to ${runtimeLabel}.`)
-          : tr("任务已入队，等待本机 Agent 守护进程认领。", "Task queued; awaiting local Agent daemon claim."),
+          : tr("任务已排队，等待运行端接收。", "Task queued; awaiting local Agent daemon claim."),
       );
     } catch (e) {
       onBanner((e as Error).message);
@@ -133,11 +126,11 @@ export function RuntimesSettingsSection({
     <>
       <div className="page-header">
         <div>
-          <h1 className="page-title">{tr("助手与运行端 (BYO Coding Agent)", "Agent Runtimes & LLM Config")}</h1>
+          <h1 className="page-title">{tr("Agent 运行端", "Agent runtimes")}</h1>
           <p className="page-subtitle">
             {tr(
-              "接入你本机的 Claude Code / Codex / Antigravity / Cursor 运行端执行深度 L1+L2 本体挖掘与评测诊断；所有配置持久化保存在数据库中。",
-              "Attach your local Claude Code / Codex / Antigravity / Cursor runtime for deep L1+L2 ontology mining & eval diagnosis.",
+              "连接 Codex、Claude Code、OpenCode、Antigravity 等运行端，管理本体挖掘和评测任务。",
+              "Connect agent runtimes and manage mining and evaluation tasks.",
             )}
           </p>
         </div>
@@ -165,7 +158,7 @@ export function RuntimesSettingsSection({
         {runtimes.length === 0 ? (
           <div style={{ padding: "24px", textAlign: "center", color: "var(--ink-muted)", fontSize: 13 }}>
             {tr(
-              "尚未挂载本机 Coding Agent。按下方步骤执行 ontopulse setup 与 ontopulse daemon start 即可自动注册上线。",
+              "尚未连接运行端。按下方步骤执行 ontopulse setup 与 ontopulse daemon start 即可自动注册上线。",
               "No local Coding Agent attached yet. Run ontopulse setup and ontopulse daemon start below to register.",
             )}
           </div>
@@ -341,7 +334,7 @@ export function RuntimesSettingsSection({
               {tr(`任务队列与执行日志（${agentTasks.length}）`, `Task Queue & Execution Logs (${agentTasks.length})`)}
             </div>
             <div style={{ fontSize: 12, color: "var(--ink-muted)", marginTop: 2 }}>
-              {tr("活跃任务每 8 秒自动刷新状态，完成后可直接一键进入变更评审。", "Active tasks auto-poll every 8s; completed tasks link straight to Review Workbench.")}
+              {tr("任务状态每 8 秒刷新。完成后可查看提案。", "Active tasks auto-poll every 8s; completed tasks link straight to Review Workbench.")}
             </div>
           </div>
           <div style={{ display: "flex", gap: 8 }}>

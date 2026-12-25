@@ -10,9 +10,9 @@ onto-pulse connects databases, data lakes, REST APIs, MCP servers, source code, 
 
 [Quick Start](#quick-start) · [Core Capabilities](#core-capabilities) · [Architecture](#architecture) · [CLI & MCP](#cli--mcp) · [AdventureWorks](#manufacturing-walkthrough) · [Documentation](docs/README.md) · [Development](#development--deployment)
 
-| Business views and shared objects | Trace an incident to orders and owners |
+| Object types grouped by view | Trace an incident to orders and owners |
 | --- | --- |
-| [![Company map](docs/images/company-map.png)](docs/images/company-map.png) | [![Investigation](docs/images/quality-trace.png)](docs/images/quality-trace.png) |
+| [![Workspace overview](docs/images/company-map.png)](docs/images/company-map.png) | [![Investigation](docs/images/quality-trace.png)](docs/images/quality-trace.png) |
 
 ---
 
@@ -116,12 +116,13 @@ Then pick a prompt based on what you want to do:
 
 ## Manufacturing walkthrough
 
-**A supplier flags a bicycle chain. Which dealers need investigation, and who owns each follow-up?** The dataset is derived from Microsoft's fictional AdventureWorks company. The quality incident and review workflow are simulated. [Source, rules and rebuild instructions](examples/adventure_works/README.md).
+**Which orders need both quality and finance review?** Four orders in the AdventureWorks sample appear on both lists, with USD 37,136.51 outstanding. This warrants joint review. The data cannot establish defects or the cause of late payment. [Read the investigation](examples/adventure_works/mined/findings.md).
 
-1. Choose **Explore AdventureWorks** in an empty workspace. Studio creates an isolated `adventure-works` workspace. No external data, model key or Agent Runtime is required.
-2. Review customer count, sales exposure and the simulated action. Preview the release, check 81 customers and USD 1,924,864.14 in potential exposure, then confirm.
-3. Open **Ontology graph**. Five overlapping views connect 24 types and 31 relationships across staffing, procurement, production, sales and quality. Trace the component to 82 orders and 15 sales representatives. Batch attribution still needs human verification.
-4. Verify the metrics in **Ask**. Inspect two questions and 12 relationship checks in **Evaluation**. Submit a simulated review for independent approval in the inbox. Execution records a simulated receipt and an audit trail without writing to a business system.
+1. Select **Open sample workspace**. Studio scans a Microsoft AdventureWorks extract with simulated operations, checks the current schema and imports the [ontology proposal](examples/adventure_works/mined/proposal.json) generated through `onto-mine`. The proposal goes through standard validation and review. Opening the sample requires no model.
+2. Inspect the draft. The scan found 66 object types, 288 fields and 113 relationships. Using four SQL files and three manuals, the agent identified the domains, described the relationships and proposed nine metrics and three read-only operators. Select **Review release**, review each flagged item, then **Preview release** and publish.
+3. Open **Ontology Graph → Overview** to see all visible object types grouped by view. Links stay hidden until you select a type. Select [Sales Order](docs/images/object-selection.png) to see its nine direct relationships across views. Select it again or click the background to clear the selection. In **Knowledge**, open the [Sales Order Wiki](examples/adventure_works/mined/sales-order.md) to see which records establish delivery and payment. Use **Find a path** in the graph to trace [a payment to a service ticket via a shipment](docs/images/relation-path.png). The path connects object types. Query the records to verify a specific order.
+4. In **Ontology Graph → Queries**, select an operator and choose **Use example values → Run query**. [Quality review](docs/images/quality-trace.png) returns 699 lines across four pages. [Finance](docs/images/receivables.png) finds 18 invoices. [Operations](docs/images/technical-impact.png) identifies 12 orders delayed during an incident. **Evaluation** checks nine metrics and 35 relationship assertions.
+5. To run your own agent, select **Create from sample data** in the workspace menu. In **Ontology mining**, configure a runtime, select sources and start mining. This imports only raw data, code and documents. [See data sources and verification steps](examples/adventure_works/README.md).
 
 ## Architecture
 
@@ -166,8 +167,8 @@ See the full [Architecture Guide](docs/architecture.md) for details on the execu
 | Guided setup & auto-sync Skills | `ontopulse setup` | — |
 | L1 baseline extraction (for `onto-mine`) | `ontopulse mine baseline --out baseline.json` | — |
 | Direct question / metric fast-path | `ontopulse resolve "<question>"` | `onto_resolve` |
-| Browse domain views | `ontopulse schema views` | `onto_schema_views` |
-| Discover objects, operators & metrics | `ontopulse schema discover [--view <slug>]` | `onto_schema_discover` |
+| List custom views | `ontopulse schema views` | `onto_schema_discover` → `views` |
+| Discover objects, operators & metrics | `ontopulse schema discover [--domain <name>] [--view <slug>]` | `onto_schema_discover` |
 | Inspect object / operator / relation schema | `ontopulse schema show <Object>` / `schema operator <Obj.op>` | `onto_schema_show` / `onto_schema_operator` |
 | Read full Concept Wiki | `ontopulse schema wiki <name> [--kind <kind>]` | `onto_schema_wiki` |
 | Query object instances (11 filter operators) | `ontopulse query object <Object> --field:op val` | `onto_query_object` |
@@ -183,13 +184,19 @@ Full reference: [CLI & MCP Reference](docs/cli-and-mcp.md) and [Agent Integratio
 
 ## Verify AdventureWorks with the CLI
 
-After publication, use the same server to check the results.
+Run from the repository root and set `ws` to your published sample slug. The last command reads all pages through the CLI and checks line items, owners and overlapping orders against the CSV files.
 
 ```bash
-ontopulse --workspace adventure-works schema discover --view 05-quality --json
-ontopulse --workspace adventure-works resolve "待核查客户数是多少？" --compact
-ontopulse --workspace adventure-works query operator QualityCase.trace_dealers --case_code SIM-0524 --limit 200 --json
-ontopulse --workspace adventure-works eval run --json
+ws=adventure-works
+ontopulse --workspace "$ws" schema discover --json
+ontopulse --workspace "$ws" schema wiki SalesOrder --json
+ontopulse --workspace "$ws" resolve "质量核查客户数是多少？" --compact
+ontopulse --workspace "$ws" query operator QualityCase.trace_exposure --case_code SIM-0524 --limit 200 --json
+ontopulse --workspace "$ws" query operator Invoice.review_overdue --as_of_date 2024-07-31 --region France --json
+ontopulse --workspace "$ws" query operator Incident.trace_impact --incident_code OPS-010 --json
+ontopulse --workspace "$ws" eval run --failed-only --json
+ontopulse --workspace "$ws" eval semantic-review --json
+python3 examples/adventure_works/verify.py --workspace "$ws"
 ```
 
 ## Documentation

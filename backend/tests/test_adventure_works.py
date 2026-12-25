@@ -1,14 +1,270 @@
 """Exercise the shipped sample through the same public endpoints as the console."""
 
+import csv
+import hashlib
+import json
+import re
 import uuid
+from collections import Counter
 from decimal import Decimal
+from pathlib import Path
 
 import httpx
+import pytest
 
 from ontopulse.core.config import get_settings
 from ontopulse.core.database import dispose_engine
 from ontopulse.main import app
+from ontopulse.mining.adventure import verify_structure
 from ontopulse.mining.joins import join_pairs
+
+SAMPLE = Path(__file__).resolve().parents[2] / "examples/adventure_works"
+
+
+def test_archived_proposal_rejects_changed_join():
+    original = json.loads((SAMPLE / "mined/proposal.json").read_text())
+    changed = json.loads((SAMPLE / "mined/proposal.json").read_text())
+    relation = next(i["payload"] for i in changed["items"] if i["entity_kind"] == "relation")
+    relation["resolution_spec_json"]["source_field"] = "different_role_id"
+    with pytest.raises(ValueError, match="关系不一致"):
+        verify_structure(changed, original)
+
+
+def test_replay_keeps_scan_conflicts_and_requires_review_of_new_ones():
+    def conflict(name):
+        return {
+            "entity_kind": "conflict",
+            "payload": {"name": name},
+            "triage_bucket": "p0_conflict",
+        }
+
+    baseline = {"items": [conflict("enum_drift")]}
+    reviewed = {"items": [conflict("enum_drift"), conflict("missing_validity")]}
+    verify_structure(baseline, reviewed)
+    with pytest.raises(ValueError, match="扫描发现的冲突"):
+        verify_structure(baseline, {"items": [conflict("missing_validity")]})
+    reviewed["items"][1]["triage_bucket"] = "p2_batch"
+    with pytest.raises(ValueError, match="逐项评审"):
+        verify_structure(baseline, reviewed)
+
+
+def test_capture_matches_receipts_and_all_wiki_bindings():
+    capture = SAMPLE / "mined"
+    manifest = json.loads((capture / "run.json").read_text())
+    proposal = json.loads((capture / "proposal.json").read_text())
+    submitted = json.loads((capture / "submit.json").read_text())
+    dry_run = json.loads((capture / "dry-run.json").read_text())
+    assert submitted["ok"] and dry_run["ok"]
+    assert submitted["changeset_id"] == manifest["changeset_id"]
+    assert submitted["mining_mode"] == proposal["mining_mode"] == "agent_l1_l2"
+    assert submitted["items_count"] == len(proposal["items"])
+    assert Counter(i["entity_kind"] for i in proposal["items"]) == manifest["submitted"]
+    assert (
+        hashlib.sha256((capture / "calls.ndjson").read_bytes()).hexdigest()
+        == manifest["cli_log_sha256"]
+    )
+    assert (
+        hashlib.sha256((capture / "onto-mine.md").read_bytes()).hexdigest()
+        == manifest["skill_sha256"]
+    )
+    calls = [json.loads(line) for line in (capture / "calls.ndjson").read_text().splitlines()]
+    completed = [c["argv"] for c in calls if c["status"] == 0 and "--help" not in c["argv"]]
+    assert [args[:2] for args in completed[:2]] == [["schema", "discover"], ["mine", "baseline"]]
+    proposals = [c for c in completed if c[:2] == ["proposal", "submit"]]
+    assert len(proposals) >= 2 and all("--dry-run" in c for c in proposals[:-1])
+    assert "--dry-run" not in proposals[-1]
+    kinds = {"class": "object", "relation": "relation", "metric": "metric", "operator": "operator"}
+    targets = {
+        (kinds[it["entity_kind"]], it["payload"]["name"])
+        for it in proposal["items"]
+        if it["entity_kind"] in kinds
+    }
+    primary = [
+        (b["target_kind"], b["target_name"])
+        for it in proposal["items"]
+        if it["entity_kind"] == "wiki"
+        for b in it["payload"]["bindings"]
+        if b["binding_role"] == "primary_wiki"
+    ]
+    assert len(primary) == len(targets) and set(primary) == targets
+
+
+async def check_standard_submission(client, slug, proposal, manifest, items, overview):
+    """Submit through the normal Agent API in a space containing only source data."""
+
+    async def bindings(space):
+        base = "/api/v1/namespaces/" + space
+        sources = (await client.get(base + "/sources")).json()
+        ids = {}
+        for src in sources:
+            folder = src["name"].removeprefix("aw-")
+            ids[manifest["source_ids"][folder]] = src["id"]
+            assets = (await client.get(f"{base}/sources/{src['id']}/assets")).json()
+            index = {a["qualified_name"]: a for a in assets}
+            for uid, (key, name) in manifest["assets"].items():
+                if key == folder:
+                    ids[uid] = index[name]["id"]
+            if folder == "codebase":
+                ids["repo:codebase@local"] = index["repo:codebase"]["source_anchor"]
+        ids["/ns/" + manifest["workspace"] + "/"] = "/ns/" + space + "/"
+        return ids
+
+    def rebind(data, ids):
+        text = json.dumps(data, ensure_ascii=False)
+        bound = json.loads(re.sub("|".join(map(re.escape, ids)), lambda m: ids[m[0]], text))
+        if isinstance(data, dict):
+            for orig, item in zip(data["items"], bound["items"], strict=True):
+                if orig["entity_kind"] in {"wiki", "playbook"}:
+                    item["payload"]["content_markdown"] = orig["payload"]["content_markdown"]
+        return bound
+
+    fresh = slug + "-raw"
+    base = "/api/v1/namespaces/" + fresh
+    original = await bindings(slug)
+    target = await bindings(fresh)
+    baseline = (await client.post(base + "/mining/baseline", json={})).json()
+    body = rebind(proposal, target)
+    verify_structure(baseline, body)
+    preflight = (
+        await client.post(base + "/changesets/propose", json={**body, "dry_run": True})
+    ).json()
+    assert preflight["ok"]
+    assert preflight["requires_human_approval_count"] == sum(
+        item["triage_bucket"] == "p0_conflict" for item in items
+    )
+    assert (await client.get(base + "/changesets")).json() == []
+    submitted = (await client.post(base + "/changesets/propose", json=body)).json()
+    path = base + "/changesets/" + submitted["changeset_id"]
+    detail = (await client.get(path)).json()
+    assert "sample" not in detail["changeset"]["summary_json"]
+    assert detail["changeset"]["summary_json"]["mining_mode"] == "agent_l1_l2"
+
+    # Compare every payload, evidence, approval level and domain, excluding local IDs.
+    def records(values):
+        return sorted(
+            json.dumps(
+                {
+                    k: v[k]
+                    for k in (
+                        "entity_kind",
+                        "operation",
+                        "domain_tag",
+                        "triage_bucket",
+                        "payload_json",
+                        "decision_dossier",
+                    )
+                },
+                sort_keys=True,
+            )
+            for v in values
+        )
+
+    mapping = {original[k]: target[k] for k in original}
+    assert records(rebind(items, mapping)) == records(detail["items"])
+    for item in detail["items"]:
+        if item["triage_bucket"] == "p0_conflict":
+            assert (
+                await client.patch(
+                    path + "/items/" + item["id"],
+                    json={
+                        "decision_status": "approved",
+                        "human_rationale": "Verified against the sample data",
+                    },
+                )
+            ).is_success
+    preview = (await client.post(path + "/preview")).json()
+    assert preview["ready"], preview["failures"]
+    assert (
+        await client.post(
+            path + "/publish", json={"digest": preview["digest"], "approve_all_pending": True}
+        )
+    ).is_success
+    current = (await client.get(base + "/live-graph/overview")).json()
+
+    def graph(data):
+        names = {o["id"]: (o["ontology_slug"], o["name"]) for o in data["classes"]}
+        return (
+            sorted((o["name"], o["domain_tag"], o["display_name"]) for o in data["classes"]),
+            sorted(
+                (
+                    names[r["source"]],
+                    names[r["target"]],
+                    r["label"],
+                    r["display_name"],
+                    r["cardinality"],
+                )
+                for r in data["edges"]
+                if r["kind"] == "relation"
+            ),
+            sorted(m["name"] for m in data["metrics"]),
+        )
+
+    assert graph(current) == graph(overview)
+    article = next(
+        item["payload"]["content_markdown"]
+        for item in proposal["items"]
+        if item["entity_kind"] == "wiki"
+        and any(
+            b["target_name"] == "SalesOrder" and b["binding_role"] == "primary_wiki"
+            for b in item["payload"]["bindings"]
+        )
+    )
+    assert (SAMPLE / "mined/sales-order.md").read_text(encoding="utf-8") == article
+    for space in (slug, fresh):
+        wiki = (await client.get(f"/api/v1/namespaces/{space}/schema/wiki/SalesOrder")).json()
+        assert wiki["primary_wiki"]["status"] == "published"
+        assert wiki["primary_wiki"]["content_markdown"] == article
+    for item in detail["items"]:
+        if item["entity_kind"] != "operator":
+            continue
+        op = item["payload_json"]
+        query = {
+            "operator": op["bound_class_name"] + "." + op["name"],
+            "params": op["query_contract_json"]["sample_params"],
+            "limit": 200,
+        }
+        for offset in range(0, 1000, 200):
+            query["offset"] = offset
+            a = (await client.post(base + "/query/operator", json=query)).json()
+            b = (
+                await client.post("/api/v1/namespaces/" + slug + "/query/operator", json=query)
+            ).json()
+            assert a["ok"] and b["ok"] and a["rows"] == b["rows"]
+            assert a["has_more"] == b["has_more"]
+            if not a["has_more"]:
+                break
+        else:
+            pytest.fail("Unexpected additional page")
+
+
+def check_referential_integrity(items):
+    lake = SAMPLE / "lake"
+    tables = {}
+    for path in lake.glob("*.csv"):
+        with path.open(encoding="utf8") as f:
+            tables["".join(part.capitalize() for part in path.stem.split("_"))] = list(
+                csv.DictReader(f)
+            )
+    assert sum(len(rows) for rows in tables.values()) == 43095
+    for rows in tables.values():
+        assert rows and len({r["id"] for r in rows}) == len(rows)
+    foreign_keys = {
+        (name, k) for name, rows in tables.items() for k in rows[0] if k.endswith("_id")
+    }
+    for item in items:
+        if item["entity_kind"] != "relation":
+            continue
+        edge = item["payload_json"]
+        source, target = edge["source_class_name"], edge["target_class_name"]
+        field = edge["resolution_spec_json"]["source_field"]
+        foreign_keys.remove((source, field))
+        ids = {row["id"] for row in tables[target]}
+        assert all(not row[field] or row[field] in ids for row in tables[source]), (
+            source,
+            field,
+            target,
+        )
+    assert not foreign_keys
 
 
 def test_aliased_joins_keep_roles_and_decline_ambiguous_evidence():
@@ -49,19 +305,54 @@ async def test_manufacturing_release_trace_and_dual_control(monkeypatch):
             assert (
                 await client.post("/api/v1/namespaces", json={"slug": occupied, "name": occupied})
             ).is_success
-            assert (
-                await client.post(
-                    root + "-occupied/views", json={"slug": "custom", "name": "custom"}
-                )
-            ).is_success
+            custom = {"slug": "custom", "name": "custom", "class_names": ["Node"]}
+            created = await post("-occupied/views", **custom)
+            assert "perspective" not in created and "layer" not in created
+            [original] = (await client.get(root + "-occupied/views")).json()
+            duplicate = await client.post(
+                root + "-occupied/views?create_only=true", json={**custom, "name": "replacement"}
+            )
+            assert duplicate.status_code == 409
+            assert (await client.get(root + "-occupied/views")).json() == [original]
             assert (await client.post(root + "-occupied/demo/bootstrap")).status_code == 409
             assert (await client.get(root + "-occupied/sources")).json() == []
+            raw = slug + "-raw"
+            assert (
+                await client.post("/api/v1/namespaces", json={"slug": raw, "name": raw})
+            ).is_success
+            scan = await post("-raw/demo/bootstrap?sources_only=true")
+            assert scan["status"] == "scanned" and len(scan["sources_scanned"]) == 3
+            for route in ("/changesets", "/evaluations/scenarios", "/tasks"):
+                assert (await client.get(root + "-raw" + route)).json() == []
+            assert (await client.post(root + "-raw/demo/bootstrap")).status_code == 409
             proposal = await post("/demo/bootstrap")
             assert (await post("/demo/bootstrap"))["changeset_id"] == proposal["changeset_id"]
             path = "/changesets/" + proposal["changeset_id"]
             items = (await client.get(root + path)).json()["items"]
+            check_referential_integrity(items)
+            summary = proposal["mining_summary"]
+            assert summary["sample_version"] == 6 and summary["mining_mode"] == "sample_replay"
+            capture = SAMPLE / "mined"
+            original = (capture / "proposal.json").read_bytes()
+            manifest = json.loads((capture / "run.json").read_text())
+            assert summary["recorded_run"]["changeset_id"] == manifest["changeset_id"]
+            assert summary["recorded_run"]["skill_sha256"] == manifest["skill_sha256"]
+            assert (
+                hashlib.sha256(original).hexdigest() == summary["recorded_run"]["proposal_sha256"]
+            )
+            assert (await client.get(root + "/tasks")).json() == []
+            assert all(i["entity_kind"] != "action" for i in items)
+            data = json.dumps(items)
+            assert manifest["workspace"] not in data
+            assert all(x not in data for x in manifest["source_ids"].values())
+            assert all(x not in data for x in manifest["assets"])
+            assert (
+                len(items)
+                == len(json.loads(original)["items"])
+                == sum(manifest["submitted"].values())
+            )
             blockers = [i for i in items if i["triage_bucket"] == "p0_conflict"]
-            assert len(blockers) == 3
+            assert len(blockers) == 9 + manifest["submitted"].get("conflict", 0)
             blocked = await client.post(root + path + "/preview")
             assert blocked.status_code == 409 or not blocked.json()["ready"]
             for item in blockers:
@@ -76,12 +367,53 @@ async def test_manufacturing_release_trace_and_dual_control(monkeypatch):
             published = await post(
                 path + "/publish", digest=trial["digest"], approve_all_pending=True
             )
-            assert (published["classes_published"], published["relations_published"]) == (24, 31)
-            assert len((await client.get(root + "/views")).json()) == 5
+            assert (published["classes_published"], published["relations_published"]) == (66, 113)
+            assert published["wikis_published"] == manifest["submitted"]["wiki"]
+            views = (await client.get(root + "/views")).json()
+            assert views == []  # No private view layout in the sample workspace.
+            proposed_domains = {
+                i["payload_json"]["name"]: i["domain_tag"]
+                for i in items
+                if i["entity_kind"] == "class"
+            }
+            overview = (await client.get(root + "/live-graph/overview")).json()
+            await check_standard_submission(
+                client, slug, json.loads(original), manifest, items, overview
+            )
+            assert len(overview["classes"]) == 66
+            assert {c["name"]: c["domain_tag"] for c in overview["classes"]} == proposed_domains
+            assert (
+                len({proposed_domains[k] for k in ("Incident", "AppService", "ComputeNode")}) == 3
+            )
+            zone = (
+                await client.get(
+                    root + "/schema/discover", params={"domain": proposed_domains["Incident"]}
+                )
+            ).json()
+            assert [o["qualified_name"] for o in zone["operators"]] == ["Incident.trace_impact"]
+            assert {m["name"] for m in zone["metrics"]} == {
+                "delayed_order_count",
+                "delayed_customer_count",
+            }
+            assert not zone["actions"]
+            assert len([e for e in overview["edges"] if e["kind"] == "relation"]) == 113
+            catalog = (await client.get(root + "/schema/discover")).json()
+            assert {o["name"] for o in catalog["objects"]} == {
+                o["name"] for o in overview["classes"]
+            }
+            assert len(catalog["domains"]) == len(set(proposed_domains.values()))
+            assert len(catalog["operators"]) == 3
+            assert len(catalog["playbooks"]) == manifest["submitted"]["playbook"] >= 3
+            assert len(catalog["metrics"]) == 9
+            exported = (await client.get(root + "/export")).json()
+            assert exported["views"] == []
+            await post("/views", slug="mix", name="mix", class_names=["AssemblyPart", "Middleware"])
             reader = await post(
                 "/grants", role="consumer", name="line", table_allowlist=["assembly_part"]
             )
             auth = {"X-Grant-Key": reader["api_key"]}
+            denied = await client.post(root + "/views", headers=auth, json=custom)
+            assert denied.status_code == 403
             overview = await client.get(root + "/live-graph/overview", headers=auth)
             assert overview.status_code == 200, overview.text
             data = overview.json()
@@ -104,21 +436,127 @@ async def test_manufacturing_release_trace_and_dual_control(monkeypatch):
                 for a in t["assertions"]
                 if a["type"] == "relation_exists"
             ]
-            assert len(checks) == 12 and all(a["passed"] for a in checks)
+            assert len(checks) == 35 and all(a["passed"] for a in checks)
+            for code, count in [("OPS-010", 12), ("OPS-007", 0), ("unknown", 0)]:
+                report = await post(
+                    "/query/operator",
+                    operator="Incident.trace_impact",
+                    params={"incident_code": code},
+                    limit=200,
+                )
+                assert report["ok"], report
+                syncs = report["rows"]
+                assert len(syncs) == len({r["order_id"] for r in syncs}) == count
+                if count:
+                    assert len({r["customer_id"] for r in syncs}) == 11
+                    assert {
+                        (r["on_call"], r["service_name"], r["hostname"], r["topic"]) for r in syncs
+                    } == {("AW-265", "erp-worker", "node-02-1", "erp.updates")}
+            for region, count, balance in [("*", 18, "207275.51"), ("France", 2, "60499.22")]:
+                report = await post(
+                    "/query/operator",
+                    operator="Invoice.review_overdue",
+                    params={"region": region, "as_of_date": "2024-07-31"},
+                    limit=200,
+                )
+                assert report["ok"], report
+                bills = report["rows"]
+                if region == "*":
+                    overdue = {r["order_id"]: Decimal(str(r["balance_usd"])) for r in bills}
+                assert len(bills) == len({row["invoice_id"] for row in bills}) == count
+                assert all(
+                    row["finance_owner"] and row["sales_owner"] and float(row["balance_usd"]) > 0
+                    for row in bills
+                )
+                assert sum(Decimal(str(row["balance_usd"])) for row in bills) == Decimal(balance)
             params = {"case_code": "SIM-0524"}
-            result = await post(
-                "/query/operator", operator="QualityCase.trace_dealers", params=params, limit=200
-            )
-            rows = result["rows"]
+            rows = []
+            for offset in (0, 200, 400, 600):
+                result = await post(
+                    "/query/operator",
+                    operator="QualityCase.trace_exposure",
+                    params=params,
+                    limit=200,
+                    offset=offset,
+                )
+                assert result["ok"] and result["has_more"] == (offset < 600)
+                assert result["next_offset"] == (offset + 200 if offset < 600 else None)
+                rows.extend(result["rows"])
+            assert len(rows) == len({r["line_id"] for r in rows}) == 699
             assert len({r["owner"] for r in rows}) == 15
             assert len({r["customer_id"] for r in rows}) == 81
-            assert sum(r["lines"] for r in rows) == 699
+            assert sum(r["quantity"] for r in rows) == 2477
             assert {(r["buyer"], r["quality_owner"], r["supplier_name"]) for r in rows} == {
                 ("AW-250", "AW-211", "Varsity Sport Co.")
             }
-            assert all(r["models"] and r["order_ids"] for r in rows)
-            assert sum(r["orders"] for r in rows) == 82
-            assert sum(Decimal(str(r["amount_usd"])) for r in rows) == Decimal("1924864.14")
+            orders = {r["order_id"] for r in rows}
+            assert len(orders) == 82
+            assert sum(Decimal(str(r["line_value"])) for r in rows).quantize(
+                Decimal("0.01")
+            ) == Decimal("1924864.14")
+            overlap = orders & overdue.keys()
+            assert overlap == {51092, 51104, 51116, 51152}
+            assert sum(overdue[i] for i in overlap) == Decimal("37136.51")
+            # Write capability is a separate, manually proposed simulation. It is
+            # never attached to the recorded read-only Agent proposal.
+            lake = next(
+                i["payload_json"]["data_source_id"] for i in items if i["entity_kind"] == "operator"
+            )
+            simulation = await post(
+                "/actions",
+                ontology_slug="enterprise-domain",
+                name="OpenQualityReview",
+                display_name="模拟发起批次复核",
+                description="仅生成演练回执，不对外发送。需另一位审批人确认。",
+                binding_kind="simulation",
+                target_class_name="QualityCase",
+                data_source_id=lake,
+                requires_confirmation=True,
+                input_schema={
+                    "type": "object",
+                    "required": ["case_code"],
+                    "additionalProperties": False,
+                    "properties": {
+                        "case_code": {"type": "string", "enum": ["SIM-0524"], "title": "事件编号"}
+                    },
+                },
+                policy={
+                    "mode": "generic",
+                    "fact_checks": [
+                        {
+                            "label": "核查事件仍存在且对应采购行 706",
+                            "target_class": "QualityCase",
+                            "filters": {
+                                "case_code": "{{params.case_code}}",
+                                "purchase_line_id": 706,
+                            },
+                            "op": "count_eq",
+                            "value": 1,
+                        }
+                    ],
+                    "receipt_field": "receipt",
+                    "submit_roles": ["admin", "data_engineer", "consumer"],
+                    "review_roles": ["steward", "admin"],
+                    "conditions": [
+                        {
+                            "label": "仅限模拟核查事件",
+                            "scope": "params",
+                            "field": "case_code",
+                            "op": "eq",
+                            "value": "SIM-0524",
+                        }
+                    ],
+                },
+            )
+            manual = "/changesets/" + simulation["changeset_id"]
+            reviewed_item = await client.patch(
+                root + manual + "/items/" + simulation["id"],
+                json={"decision_status": "approved", "human_rationale": "Test simulation only"},
+            )
+            assert reviewed_item.is_success
+            dry = await post(manual + "/preview")
+            assert dry["ready"], dry["failures"]
+            await post(manual + "/publish", digest=dry["digest"], approve_all_pending=True)
             action = dict(action_name="OpenQualityReview", simulation_only=True)
             assert not (
                 await post("/exec/action", **action, params={"case_code": "other"}, submit=True)
@@ -145,7 +583,7 @@ async def test_manufacturing_release_trace_and_dual_control(monkeypatch):
             assert uid in (await client.get(root + "/audit")).text
             # A good total is insufficient when the graph's business path is wrong.
             cases = (await client.get(root + "/evaluations/scenarios")).json()
-            case = next(v for v in cases if v["name"] == "check_exposed_customers")
+            case = next(v for v in cases if v["name"] == "check_quality_exposure_customers")
             check = next(a for a in case["assertions"] if a["type"] == "relation_exists")
             check["target"] = "SalesOrder"
             route = "/evaluations/scenarios/" + case["id"]

@@ -323,8 +323,8 @@ export function ActionDefinitions({
             </div>
             <p className="action-v2-subtitle">
               {tr(
-                "受控写操作（如发起赔付、服务限流、工单派发）。无需手填复杂接口与 JSON——系统自动从已接入的 API / MCP 数据源发现可写接口，或交由 Coding Agent 自动挖掘，人只需在「变更评审」确认审批规则即可生效。",
-                "Governed write operations (payouts, traffic throttling, ticket dispatch). No manual endpoint or JSON entry needed—discover write endpoints automatically from connected API/MCP sources or let your Coding Agent mine full action specs, then approve in Review Workbench.",
+                "从已接入的 API 或 MCP 数据源发现可写接口，也可以让助手挖掘业务动作。在变更评审中核对执行条件和审批规则后发布。",
+                "Discover write operations from connected APIs or MCP tools, or ask an agent to propose actions. Review execution conditions and approval rules before publishing.",
               )}
             </p>
           </div>
@@ -378,8 +378,8 @@ export function ActionDefinitions({
                 </h2>
                 <p>
                   {tr(
-                    "已从接入的 REST / MCP 数据源自动识别接口路径、入参结构和回执对账路径。选择审批级别即可一键生成提案，无需手动填表。",
-                    "Endpoints, input schemas, and receipt lookup paths are extracted automatically from connected REST/MCP sources. Pick an approval preset to propose in one click.",
+                    "核对接口、参数和回执路径，选择审批级别后生成提案。",
+                    "Check the endpoint, inputs and receipt path, then select an approval policy and create a proposal.",
                   )}
                 </p>
               </div>
@@ -462,7 +462,7 @@ export function ActionDefinitions({
                         >
                           {proposingAssetId === cand.asset_id
                             ? tr("生成中…", "Proposing…")
-                            : tr("一键生成提案", "Propose in 1 Click")}
+                            : tr("生成提案", "Create proposal")}
                         </button>
                       </div>
                     )}
@@ -477,7 +477,7 @@ export function ActionDefinitions({
         {edit === undefined && loaded && actions.length === 0 && unpublishedCandidates.length === 0 && (
           <section className="action-v2-empty-card">
             <div className="action-v2-empty-head">
-              <h2>{tr("如何零表单接入业务动作？", "How to Onboard Business Actions Without Manual Forms")}</h2>
+              <h2>{tr("配置业务动作", "Configure business actions")}</h2>
               <p>
                 {tr(
                   "不需要人手写 URL、JSON Schema 和风控参数。只需接入业务接口源，系统与 Coding Agent 会自动提取动作定义，由业务负责人在评审台确认上线。",
@@ -501,7 +501,7 @@ export function ActionDefinitions({
               <div className="action-v2-step">
                 <span className="action-v2-step-num tabular">2</span>
                 <div>
-                  <strong>{tr("一键采纳或由 Agent 深挖", "1-Click Adopt or Agent Mine")}</strong>
+                  <strong>{tr("选择动作来源", "Select an action source")}</strong>
                   <p>
                     {tr(
                       "可写接口会自动出现在本页候选列表中供 1 键提审；若含复杂业务审批红线，直接复制提示词交由 Coding Agent 深度挖掘。",
@@ -554,7 +554,9 @@ export function ActionDefinitions({
               {actions.map((a) => {
                 const src = sources.find((s) => s.id === a.data_source_id);
                 const endpoint =
-                  a.binding_spec.tool_name
+                  a.binding_kind === "simulation"
+                    ? tr("模拟执行", "Simulation")
+                    : a.binding_spec.tool_name
                     ? `MCP · ${a.binding_spec.tool_name}`
                     : `${a.binding_spec.method || "POST"} ${a.binding_spec.path || ""}`;
                 const isDryRunOpen = dryRunActionId === a.id;
@@ -580,7 +582,7 @@ export function ActionDefinitions({
                           <span className="tag">
                             {a.policy.recipe
                               ? tr(`方案联动 · ${a.policy.recipe}`, `Recipe · ${a.policy.recipe}`)
-                              : tr("独立运维动作", "Standalone Action")}
+                              : tr("独立动作", "Standalone Action")}
                           </span>
                         </div>
                         {a.description && <p className="action-pub-desc">{a.description}</p>}
@@ -916,7 +918,7 @@ export function ActionDefinitions({
 
             {!edit && candidates.length > 0 && (
               <label className="wide">
-                {tr("从已扫描接口一键回填（推荐）", "Auto-fill from Discovered Endpoint (Recommended)")}
+                {tr("从已扫描接口导入", "Auto-fill from Discovered Endpoint (Recommended)")}
                 <select
                   defaultValue=""
                   onChange={(e) => {
@@ -944,7 +946,7 @@ export function ActionDefinitions({
                 required
                 value={formDraft.label}
                 onChange={(e) => setFormDraft((p) => ({ ...p, label: e.target.value }))}
-                placeholder={tr("例如：服务限流 / 发起赔付", "e.g. Throttle Service / Issue Payout")}
+                placeholder={tr("动作显示名称", "Action display name")}
               />
             </label>
             <label>
@@ -956,7 +958,7 @@ export function ActionDefinitions({
                 value={formDraft.name}
                 onChange={(e) => setFormDraft((p) => ({ ...p, name: e.target.value }))}
                 pattern="[A-Za-z_][A-Za-z0-9_]*"
-                placeholder="limit_app_traffic"
+                placeholder="update_record"
               />
             </label>
             <label>
@@ -984,7 +986,7 @@ export function ActionDefinitions({
                 required
                 value={formDraft.path}
                 onChange={(e) => setFormDraft((p) => ({ ...p, path: e.target.value }))}
-                placeholder="/traffic/throttle"
+                placeholder="/records/update"
               />
             </label>
             <label className="wide">
@@ -1008,7 +1010,7 @@ export function ActionDefinitions({
                   name="fields"
                   value={formDraft.fields}
                   onChange={(e) => setFormDraft((p) => ({ ...p, fields: e.target.value }))}
-                  placeholder="app_name, qps_limit"
+                  placeholder="record_id, status"
                 />
               </label>
             )}
@@ -1044,7 +1046,7 @@ export function ActionDefinitions({
               </summary>
               <div className="action-v2-advanced-grid">
                 <label className="wide">
-                  {tr("绑定计算方案（仅批量金额/决策类动作需要）", "Bind Execution Recipe (batch/payout actions only)")}
+                  {tr("绑定计算方案（仅批量金额/决策类动作需要）", "Bind a recipe for batch decisions or amounts")}
                   <select
                     name="recipe"
                     value={recipe}
@@ -1055,7 +1057,7 @@ export function ActionDefinitions({
                     }}
                   >
                     <option value="">
-                      {tr("不绑定（独立运维/业务动作）", "None (standalone action)")}
+                      {tr("不绑定（独立动作）", "None (standalone action)")}
                     </option>
                     {recipes.map((r) => (
                       <option value={r.name} key={r.id}>
@@ -1281,7 +1283,9 @@ export function ActionReview({
         {tr("目标系统", "Target System")}
         {"　"}
         {sources.find((s) => s.id === def.data_source_id)?.name || tr("未绑定", "Unbound")} ·{" "}
-        {def.binding_spec.path || def.binding_spec.tool_name}
+        {def.binding_kind === "simulation"
+          ? tr("模拟执行，不写入外部系统", "Simulation without external writes")
+          : def.binding_spec?.path || def.binding_spec?.tool_name || tr("未指定目标", "No target specified")}
       </p>
       <p>
         {tr("申请与执行", "Request & Execute")}

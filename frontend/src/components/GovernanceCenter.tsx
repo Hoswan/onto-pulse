@@ -111,7 +111,7 @@ export function GovernanceCenter({
   const [healthDrawerOpen, setHealthDrawerOpen] = useState(false);
   const [metrics, setMetrics] = useState<Array<Record<string, unknown>>>([]);
   const [experiences, setExperiences] = useState<ExecutionRecipe[]>([]);
-  const [views, setViews] = useState<OntologyViewInfo[]>([]);
+  const [views, setViews] = useState<OntologyViewInfo[]>();
   const [publishedClasses, setPublishedClasses] = useState<
     Array<{ name: string; display_name: string; domain_tag: string }>
   >([]);
@@ -216,7 +216,10 @@ export function GovernanceCenter({
 
   const inner = (
     <>
-        {section === "ontologies" && (
+        {section === "ontologies" && !views && (
+          <p role="status">{tr("正在加载视图…", "Loading views…")}</p>
+        )}
+        {section === "ontologies" && views && (
           <OntologiesSection openView={openView}
             namespaceSlug={namespaceSlug}
             admin={admin}

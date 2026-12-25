@@ -15,19 +15,15 @@ const display = (v: unknown): string =>
 const numeric = (v: unknown) => typeof v === "number" || (typeof v === "string" && /^-?\d+(\.\d+)?$/.test(v));
 const labelsZh: Record<string, string> = {
   id: "编号",
-  lot: "批次",
   amount: "金额",
   count: "数量",
   status: "状态",
   region: "区域",
   month: "月份",
   tier: "等级",
-  loss_cny: "货值（元）",
-  shipment_id: "运单编号",
-  client_id: "客户编号",
-  minutes_over: "超温分钟数",
 };
-const label = (key: string, lang: "zh" | "en" = "zh") => (lang === "en" ? key : labelsZh[key] || key);
+const label = (key: string, lang: "zh" | "en" = "zh") =>
+  lang === "zh" && Object.hasOwn(labelsZh, key) ? labelsZh[key] : key;
 const escapeXml = (s: string) =>
   s
     .replace(/[\x00-\x08\x0b\x0c\x0e-\x1f]/g, "")
@@ -103,8 +99,10 @@ export function ResultTable({
   rows,
   evidence = [],
   lineage,
+  varyingFirst = false,
 }: {
   rows: Row[];
+  varyingFirst?: boolean;
   evidence?: string[];
   lineage?: (row: Row) => string[];
 }) {
@@ -114,7 +112,13 @@ export function ResultTable({
   const [direction, setDirection] = useState(1);
   const [page, setPage] = useState(0);
   const [selected, select] = useState<Row>();
-  const cols = useMemo(() => [...new Set(rows.flatMap((r) => Object.keys(r)))], [rows]);
+  const cols = useMemo(() => {
+    const keys = [...new Set(rows.flatMap((r) => Object.keys(r)))];
+    if (!varyingFirst || rows.length < 2) return keys;
+    // Keep fields that distinguish records in sight when rows repeat the same context.
+    const changing = new Set(keys.filter((k) => rows.some((r) => display(r[k]) !== display(rows[0][k]))));
+    return keys.sort((a, b) => Number(changing.has(b)) - Number(changing.has(a)));
+  }, [rows, varyingFirst]);
   const filtered = useMemo(() => {
     const list = rows.filter((row) =>
       Object.values(row).some((v) => display(v).toLowerCase().includes(search.trim().toLowerCase())),

@@ -19,6 +19,10 @@ interface DeclarativeEndpointRow {
   items_path: string;
 }
 
+const emptyEndpoint = (): DeclarativeEndpointRow => ({
+  name: "", method: "GET", path: "", read_only: true, required_inputs: "", items_path: "",
+});
+
 function parseDsnUri(raw: string): {
   host?: string;
   port?: string;
@@ -227,16 +231,7 @@ export function AddSourceModal({ namespaceSlug, onClose, onCreated }: Props) {
   const [healthPath, setHealthPath] = useState("");
   const [curlSnippet, setCurlSnippet] = useState("");
   const [copiedAgentTip, setCopiedAgentTip] = useState(false);
-  const [endpointRows, setEndpointRows] = useState<DeclarativeEndpointRow[]>([
-    {
-      name: "search_logs",
-      method: "POST",
-      path: "/logs/search",
-      read_only: true,
-      required_inputs: "app_name, start_time",
-      items_path: "data.items",
-    },
-  ]);
+  const [endpointRows, setEndpointRows] = useState(() => [emptyEndpoint()]);
   const [endpointsJsonOverride, setEndpointsJsonOverride] = useState("");
   const [pageItems, setPageItems] = useState("");
   const [pageNext, setPageNext] = useState("");
@@ -253,25 +248,28 @@ export function AddSourceModal({ namespaceSlug, onClose, onCreated }: Props) {
   const warehouse = ["snowflake", "starrocks", "hive", "clickhouse"].includes(kind);
 
   const buildDeclarativeEndpoints = () => {
+    const required = tr("请填写至少一个端点的名称和路径。", "Provide a name and path for at least one endpoint.");
     if (endpointsJsonOverride.trim()) {
-      return JSON.parse(endpointsJsonOverride);
+      const parsed = JSON.parse(endpointsJsonOverride);
+      if (!Array.isArray(parsed) || !parsed.length) throw new Error(required);
+      return parsed;
     }
-    return endpointRows
-      .filter((r) => r.name.trim() && r.path.trim())
-      .map((r) => {
-        const reqFields = r.required_inputs
-          .split(",")
-          .map((s) => s.trim())
-          .filter(Boolean);
-        return {
-          name: r.name.trim(),
-          method: r.method,
-          path: r.path.trim().startsWith("/") ? r.path.trim() : `/${r.path.trim()}`,
-          read_only: r.read_only,
-          items_path: r.items_path.trim() || undefined,
-          query_contract: reqFields.length ? { required_inputs: reqFields } : undefined,
-        };
-      });
+    const rows = endpointRows.filter((r) => r.name.trim() || r.path.trim() || r.required_inputs.trim());
+    if (!rows.length || rows.some((r) => !r.name.trim() || !r.path.trim())) throw new Error(required);
+    return rows.map((r) => {
+      const reqFields = r.required_inputs
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean);
+      return {
+        name: r.name.trim(),
+        method: r.method,
+        path: r.path.trim().startsWith("/") ? r.path.trim() : `/${r.path.trim()}`,
+        read_only: r.read_only,
+        items_path: r.items_path.trim() || undefined,
+        query_contract: reqFields.length ? { required_inputs: reqFields } : undefined,
+      };
+    });
   };
 
   const buildConfig = (): Record<string, unknown> => {
@@ -441,7 +439,7 @@ export function AddSourceModal({ namespaceSlug, onClose, onCreated }: Props) {
               <input
                 className="input"
                 required
-                placeholder={tr("例如 erp-postgres", "e.g. erp-postgres")}
+                placeholder={tr("例如 main-db", "e.g. main-db")}
                 value={name}
                 onChange={(e) => setName(e.target.value)}
               />
@@ -450,7 +448,7 @@ export function AddSourceModal({ namespaceSlug, onClose, onCreated }: Props) {
               <label className="field-label">{tr("业务说明", "Description")}</label>
               <input
                 className="input"
-                placeholder={tr("例如 核心订单库", "e.g. Core order database")}
+                placeholder={tr("例如 业务数据库", "e.g. Business database")}
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
               />
@@ -544,8 +542,8 @@ export function AddSourceModal({ namespaceSlug, onClose, onCreated }: Props) {
                   className="input mono"
                   placeholder={
                     kind === "postgres"
-                      ? "postgresql://readonly:pass@db.internal:5432/oms_prod"
-                      : "mysql://readonly:pass@db.internal:3306/oms_prod"
+                      ? "postgresql://readonly:pass@db.internal:5432/database"
+                      : "mysql://readonly:pass@db.internal:3306/database"
                   }
                   value={dsnInput}
                   onChange={(e) => {
@@ -605,7 +603,7 @@ export function AddSourceModal({ namespaceSlug, onClose, onCreated }: Props) {
               </label>
               <input
                 className="input mono"
-                placeholder="/workspace/examples/adventure_works/lake"
+                placeholder="/workspace/lake"
                 value={pathVal}
                 onChange={(e) => setPathVal(e.target.value)}
               />
@@ -636,7 +634,7 @@ export function AddSourceModal({ namespaceSlug, onClose, onCreated }: Props) {
                     <label className="field-label">{tr("Git 仓库地址", "Git Repository URL")}</label>
                     <input
                       className="input mono"
-                      placeholder="https://gitlab.corp.com/team/oms-service.git"
+                      placeholder="https://git.example.com/team/repository.git"
                       value={gitUrl}
                       onChange={(e) => setGitUrl(e.target.value)}
                     />
@@ -670,7 +668,7 @@ export function AddSourceModal({ namespaceSlug, onClose, onCreated }: Props) {
                   <label className="field-label">{tr("代码目录路径", "Code Directory Path")}</label>
                   <input
                     className="input mono"
-                    placeholder="/workspace/examples/adventure_works/codebase"
+                    placeholder="/workspace/codebase"
                     value={pathVal}
                     onChange={(e) => setPathVal(e.target.value)}
                   />
@@ -714,7 +712,7 @@ export function AddSourceModal({ namespaceSlug, onClose, onCreated }: Props) {
                   <label className="field-label">{tr("文档目录路径", "Document Directory Path")}</label>
                   <input
                     className="input mono"
-                    placeholder="/workspace/examples/adventure_works/docs"
+                    placeholder="/workspace/docs"
                     value={pathVal}
                     onChange={(e) => setPathVal(e.target.value)}
                   />
@@ -750,7 +748,7 @@ export function AddSourceModal({ namespaceSlug, onClose, onCreated }: Props) {
                 <label className="field-label">{tr("服务基础地址 (Base URL)", "Base URL")}</label>
                 <input
                   className="input mono"
-                  placeholder="https://erp.internal/api"
+                  placeholder="https://api.example.com/api"
                   value={baseUrl}
                   onChange={(e) => setBaseUrl(e.target.value)}
                 />
@@ -795,7 +793,7 @@ export function AddSourceModal({ namespaceSlug, onClose, onCreated }: Props) {
                       <input
                         className="input mono"
                         style={{ flex: 1, fontSize: 12 }}
-                        placeholder={`curl -X POST https://api.internal/logs/search -d '{"app_name":"svc"}'`}
+                        placeholder={`curl -X POST https://api.example.com/records/search -d '{"id":"123"}'`}
                         value={curlSnippet}
                         onChange={(e) => setCurlSnippet(e.target.value)}
                       />
@@ -824,7 +822,7 @@ export function AddSourceModal({ namespaceSlug, onClose, onCreated }: Props) {
                             items_path: "",
                           };
                           setEndpointRows((prev) =>
-                            prev.length === 1 && prev[0].name === "search_logs" && prev[0].path === "/logs/search"
+                            prev.length === 1 && !prev[0].name && !prev[0].path && !prev[0].required_inputs
                               ? [newRow]
                               : [...prev, newRow],
                           );
@@ -855,7 +853,7 @@ export function AddSourceModal({ namespaceSlug, onClose, onCreated }: Props) {
                         onClick={() =>
                           setEndpointRows((prev) => [
                             ...prev,
-                            { name: "", method: "POST", path: "/", read_only: true, required_inputs: "", items_path: "" },
+                            emptyEndpoint(),
                           ])
                         }
                       >
@@ -879,7 +877,7 @@ export function AddSourceModal({ namespaceSlug, onClose, onCreated }: Props) {
                           onChange={(e) => {
                             const m = e.target.value as DeclarativeEndpointRow["method"];
                             setEndpointRows((prev) =>
-                              prev.map((r, i) => (i === idx ? { ...r, method: m, read_only: m === "GET" ? true : r.read_only } : r)),
+                              prev.map((r, i) => (i === idx ? { ...r, method: m, read_only: m === "GET" } : r)),
                             );
                           }}
                         >
@@ -891,7 +889,7 @@ export function AddSourceModal({ namespaceSlug, onClose, onCreated }: Props) {
                         <input
                           className="input mono"
                           style={{ height: 32, fontSize: 12 }}
-                          placeholder={tr("名称 e.g. search_logs", "Name")}
+                          placeholder={tr("工具名称", "Name")}
                           value={row.name}
                           onChange={(e) =>
                             setEndpointRows((prev) =>
@@ -902,7 +900,7 @@ export function AddSourceModal({ namespaceSlug, onClose, onCreated }: Props) {
                         <input
                           className="input mono"
                           style={{ height: 32, fontSize: 12 }}
-                          placeholder="/logs/search"
+                          placeholder="/records/search"
                           value={row.path}
                           onChange={(e) =>
                             setEndpointRows((prev) =>
@@ -973,7 +971,7 @@ export function AddSourceModal({ namespaceSlug, onClose, onCreated }: Props) {
                           className="textarea mono"
                           rows={7}
                           style={{ minHeight: 160 }}
-                          placeholder='[{"name":"search_logs","method":"POST","path":"/logs/search","read_only":true,"items_path":"data.items"}]'
+                          placeholder='[{"name":"list_records","method":"POST","path":"/records/search","read_only":true,"items_path":"data.items"}]'
                           value={endpointsJsonOverride}
                           onChange={(e) => setEndpointsJsonOverride(e.target.value)}
                         />
@@ -991,7 +989,7 @@ export function AddSourceModal({ namespaceSlug, onClose, onCreated }: Props) {
                   </label>
                   <input
                     className="input mono"
-                    placeholder="https://erp.internal/openapi.json"
+                    placeholder="https://api.example.com/openapi.json"
                     value={openapiUrl}
                     onChange={(e) => setOpenapiUrl(e.target.value)}
                   />
@@ -1017,7 +1015,7 @@ export function AddSourceModal({ namespaceSlug, onClose, onCreated }: Props) {
                 </label>
                 <input
                   className="input mono"
-                  placeholder="http://jira-mcp:8080/mcp"
+                  placeholder="https://mcp.example.com/mcp"
                   value={mcpEndpoint}
                   onChange={(e) => setMcpEndpoint(e.target.value)}
                 />
@@ -1077,8 +1075,8 @@ export function AddSourceModal({ namespaceSlug, onClose, onCreated }: Props) {
           <label>
             <input type="checkbox" checked={mine} onChange={(e) => setMine(e.target.checked)} />{" "}
             {tr(
-              "扫描后自动挖掘本体，交由我审阅",
-              "Auto-mine ontology after scan and submit for review",
+              "扫描后进入本体挖掘，运行端在线时自动开始",
+              "Open mining after the scan and start if a runtime is online",
             )}
           </label>
           <div style={{ display: "flex", gap: 8 }}>

@@ -5,6 +5,13 @@ from __future__ import annotations
 import hashlib
 from pathlib import Path
 
+from ontopulse.core.knowledge_guidance import (
+    PLAYBOOK_WRITING_GUIDE,
+    WIKI_EVALUATION_GUIDE,
+    WIKI_READER_GUIDE,
+    WIKI_WRITING_GUIDE,
+)
+
 SKILLS_CATALOG: dict[str, dict[str, str]] = {
     "onto-consume": {
         "mode": "consume",
@@ -21,7 +28,7 @@ Use the local `ontopulse` (alias `opulse`) CLI as the single governed source of 
 
 - **Object** (`query object`): Unified business object with properties, optional `query_contract`, stable `identifier_field`, and attached Concept Wiki (`schema wiki`).
 - **Relation** (`query relation`): Executable bidirectional graph edge between objects (foreign key, bridge table, or adjacent API).
-- **Read-Only Query Operator** (`query operator`): Parameterized live read capability bound to an object or domain (e.g. `ServiceApp.search_logs`, `ServiceApp.query_metrics`, `CodeRepository.search_code`). Always read-only, zero approval required.
+- **Read-Only Query Operator** (`query operator`): Parameterized live read capability bound to an object or domain identified by the current workspace catalog. Always read-only, zero approval required.
 - **Controlled Write Action** (`exec plan | run | status | reconcile`): Governed state-changing action with guardrails, risk-tiered approval, idempotency, and receipt reconciliation.
 - **Scenario Playbook** (`playbook list | search | show`): Whole-document procedural guide for open-ended investigations/workflows (never chunked or truncated).
 - **Concept Wiki** (`schema wiki <Target>`): Full business/technical reference attached to any Object, Relation, Operator, Metric, or Action—fetched on demand when short descriptions are not enough.
@@ -42,11 +49,11 @@ Use the local `ontopulse` (alias `opulse`) CLI as the single governed source of 
    - L2 full Concept Wiki (on demand when you see `wiki` pointers or need edge-case definitions/state machines): `ontopulse schema wiki <Object | Relation | Obj.op | Metric | Action>`
 3. **Read data strictly via `query` subcommands (always read-only, zero side effects)**:
    - Query business object instances (11 operators: `eq`, `ne`, `in`, `contains`, `starts_with`, `like`, `gt`, `gte`, `lt`, `lte`, `is_null`):
-     `ontopulse query object <Object> --id <val> --status:eq ACTIVE --limit 20 --compact`
+     `ontopulse query object <Object> --<field>:eq <value> --limit 20 --compact`
    - Traverse instance-level relations (forward or reverse):
      `ontopulse query relation <Object> <Relation> --id <v1,v2> [--direction auto|outgoing|incoming] [--target-filter key:op=val] --limit 50 --compact`
    - Call read-only query operators (logs, code search, monitoring metrics, MCP read tools):
-     `ontopulse query operator ServiceApp.search_logs --app_name order-svc --start 10:00:00Z --end 10:02:00Z --keyword timeout --compact`
+     `ontopulse query operator <Object.operator> --<input> <value> --compact`
    - Query a governed KPI directly:
      `ontopulse query metric <MetricName> --compact`
 4. **Respect Structured Error Codes (`error_code`, `detail`, `suggestion`)**:
@@ -92,25 +99,31 @@ Inspect `baseline.json`:
 ### Stage 2 (L2): Deep Semantic, Business-Logic & Operational Mining
 Read the actual codebase, runbooks/PRDs, and live source samples (`ontopulse source assets <id>`, `ontopulse source sample <id> ...`, `ontopulse source probe <id>`, and local repo files in `l2_guidance`) to mine everything L1 static analysis cannot infer:
 
+Probe documents with `ontopulse source sample <id> search_text --query "<term>" --json` and code with `ontopulse source sample <id> grep --query "<term>" --json`.
+
 1. **Domain Semantics & Bilingual Polish**:
    - Refine `display_name` and `description` on objects/properties/relations using real business terminology (avoid raw table names or noisy doc headings).
 2. **State Machines, Constraints & Validation Discrepancies (`rule` & `conflict`)**:
-   - Inspect state machines (e.g. `CaseStateMachine`, order/approval workflows), RBAC/SoD constraints, and router/UI validators.
+   - Inspect state machines and approval workflows, RBAC/SoD constraints, and router/UI validators.
    - Surface frontend-vs-backend validation mismatches or dead/zombie code drift as explicit `conflict` (`triage_bucket: "p0_conflict"`) or `rule` items with file/line evidence.
 3. **Governed KPI Metrics (`metric`)**:
-   - Author reusable business KPIs with validated `sql_expression`, explicit status exclusions, grain, and unit.
+   - Author reusable business KPIs with validated `sql_expression`, explicit status exclusions, grain, and unit. Use a complete read-only SELECT, alias the result column to the metric `name`, and include `bound_class_name`, `synonyms`, `unit`, `description`, and `sql_dialect` in the payload.
 4. **Read-Only Query Operators (`operator` — No Artificial "Observation" Classes)**:
-   - Model live parameterized read capabilities—log search (`ServiceApp.search_logs`), audit timelines (`Case.audit_timeline`), time-series metrics (`ServiceApp.query_metrics`), code search (`CodeRepository.search_code`)—as `entity_kind: "operator"` bound to a core object (`bound_class_name`).
-   - Always include `binding_kind` (`sql` | `rest_api` | `mcp_tool`), `binding_spec_json`, `input_schema_json`, `query_contract_json`, and working `sample_params` so Capability Probe verifies them live.
+   - Model live parameterized read capabilities found in the selected sources as `entity_kind: "operator"` bound to a core object (`bound_class_name`).
+   - Always include `binding_kind` (`sql` | `rest_api` | `mcp_tool`), `binding_spec_json`, `input_schema_json`, `query_contract_json`, and working `sample_params` so Capability Probe verifies them live. SQL operators use `data_source_id` and `binding_spec_json.sql_template` with unquoted `:param_name` placeholders. Declare inputs in JSON Schema and list them in `query_contract_json.required_inputs`; put example values in `query_contract_json.sample_params`.
 5. **Whole-Document Scenario Playbooks & Per-Concept Wikis (`playbook` & `wiki`)**:
-   - **Scenario Playbook (`entity_kind: "playbook"`)**: Keep procedural Runbooks/SOPs intact as complete untruncated `content_markdown` with `slug`, `title`, `summary`, `origin: "extracted"`, `when_to_use`, `triggers[]`, `steps[]`, `source_anchors[]`, and `bindings`.
-   - **Concept Wiki (`entity_kind: "wiki"`)**: Upgrade `synthesized` baseline Wikis into rich human- & Agent-readable `extracted` Wikis citing exact `source_anchors` whenever business docs exist; synthesize clean Wikis for uncovered elements. If an existing `human_pinned: true` Wiki contradicts a new document, emit a `conflict` item instead of overwriting.
+   - For both kinds, `bindings[].target_kind` supports only `object`, `relation`, `operator`, `metric` and `action`. Use the exact `target_name` and `binding_role` (`primary_wiki`, `reference_wiki` or `playbook_uses`). A rule is a separate proposal item. Explain it in the affected concept or procedure without binding a Wiki to the rule itself.
+   - **Scenario Playbook (`entity_kind: "playbook"`)**. Preserve whole Runbooks/SOPs as untruncated `content_markdown` with `origin: "extracted"`. For a distinct guide assembled from multiple sources use `origin: "synthesized"`. Include `slug`, `title`, `summary`, `when_to_use`, `triggers[]`, `steps[]`, `source_anchors[]` and `bindings`. Keep `steps[]` consistent with the full procedure.
+   - **Concept Wiki (`entity_kind: "wiki"`)**. Rewrite baseline drafts using the guidance below. Use `origin: "extracted"` only when a business document supports this concept. Keep schema, sample or code inferences `synthesized`. If an existing `human_pinned: true` Wiki contradicts a new document, emit a `conflict` item instead of overwriting.
 6. **Controlled Write Actions (`action` — Zero Manual Form Filling)**:
    - Inspect `l2_guidance.write_action_candidates` and any connected REST/OData write endpoints (`POST`/`PUT`/`PATCH`/`DELETE`) or mutating MCP tools.
    - Model them as `entity_kind: "action"` with `name`, `display_name`, `description`, `data_source_id`, `binding_kind` (`api_endpoint` | `mcp_tool`), `binding_spec`, `input_schema`, and safe `policy` (`mode: "generic"`, `conditions`, `fact_checks`, `submit_roles`, `review_roles`, `receipt_path`). Action proposals always enter P0 human review so business owners only approve or tune guardrails instead of filling forms.
 
+""" + WIKI_WRITING_GUIDE + "\n\n" + PLAYBOOK_WRITING_GUIDE + """
+
 ### Stage 3: Merge & Submit ONE Unified Changeset
 Merge Stage 1 baseline items + Stage 2 enrichments/additions into a single `proposal.json` with:
+- `"title"` (required, 1–256 characters) describing the business scope of the changeset,
 - `"ontology_slug"`: reuse existing domain `ontology_slug` (never invent a new one unless explicitly asked with `create_ontology: true`),
 - `"agent_name"`: your runtime name (e.g. `"claude-code"`, `"codex"`, `"antigravity"`),
 - `"mining_mode": "agent_l1_l2"`,
@@ -133,18 +146,23 @@ ontopulse proposal submit --file proposal.json --json
         "mode": "build",
         "content": """---
 name: onto-eval
-description: Run onto-pulse regression evaluations, semantic quality review, and multi-turn Agent trace rubric grading, diagnose failures, and submit minimal fix proposals into Review Workbench.
+description: Run independent Wiki comprehension tests, onto-pulse regression evaluations, semantic quality review, and multi-turn Agent trace rubric grading, diagnose failures, and submit minimal fix proposals into Review Workbench.
 ---
 
 # onto-pulse Evaluation & Regression Repair Skill (`onto-eval`)
 
 Use this skill to verify single-turn KPI/recipe accuracy, semantic readability across objects/relations/operators/views, and multi-turn Agent investigation quality.
 
-## Workflow
+""" + WIKI_EVALUATION_GUIDE + "\n\n" + WIKI_READER_GUIDE + """
+
+## Regression and repair workflow (skip in blind reader mode)
 
 1. **Run regression & semantic review**:
    - `ontopulse eval run --failed-only --json` (or append `--changeset-id ID`)
    - `ontopulse eval semantic-review --json`
+   - Check concept meaning with `ontopulse schema wiki <Target> --json`. Hide the example and try a different instance. Can the reader distinguish related concepts, identify the counting unit or scope, and tell which conclusions the links support?
+   - Check a relevant scenario via `ontopulse playbook search "<task>" --json` and `ontopulse playbook show <slug> --json`. Walk the entire procedure with a fresh input and an exception. Verify read-only checks, decision branches, approval boundaries and the handoff. Report untested steps explicitly. Never execute a write to test the guide.
+   - Check both against cited sources. Report the specific missing fact or blocked step and a supported correction. Flag case histories passed off as definitions or procedures. Preserve source Playbooks and human-pinned text.
 2. **Grade multi-turn investigation traces (for RCA/diagnostic workflows)**:
    - `ontopulse eval grade-trace --file trace_rubric.json --json`
    - Inspect `scores`, `hallucinations`, `honest_incomplete`, and `repair_streams` (`cli_design`, `data_surface`, `agent_usage`).

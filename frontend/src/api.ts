@@ -136,6 +136,11 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ bundle, overwrite_knowledge: overwriteKnowledge }),
     }),
+  scanSampleSources: (slug: string) =>
+    req<{ ok: boolean; status: "scanned" }>(
+      `/namespaces/${slug}/demo/bootstrap?sources_only=true`,
+      { method: "POST" },
+    ),
   bootstrapDemo: (slug: string) =>
     req<{ ok: boolean; changeset_id: string; status: string; mining_summary?: Record<string, unknown> }>(
       `/namespaces/${slug}/demo/bootstrap`,
@@ -505,11 +510,11 @@ export const api = {
     }),
 
   listViews: (slug: string) => req<OntologyViewInfo[]>(`/namespaces/${slug}/views`),
-  upsertView: (
+  createView: (
     slug: string,
     body: { slug: string; name: string; description: string; class_names: string[] },
   ) =>
-    req<OntologyViewInfo>(`/namespaces/${slug}/views`, {
+    req<OntologyViewInfo>(`/namespaces/${slug}/views?create_only=true`, {
       method: "POST",
       body: JSON.stringify(body),
     }),

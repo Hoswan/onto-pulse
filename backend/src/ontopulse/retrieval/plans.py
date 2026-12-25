@@ -20,7 +20,7 @@ from ontopulse.models.orm import (
     Ontology,
     OntologyClass,
 )
-from ontopulse.retrieval.intent import clarify, plan_match
+from ontopulse.retrieval.intent import clarify, match_recipes, scope_labels
 
 OPERATORS = {
     "group_sum",
@@ -274,10 +274,8 @@ async def answer_plan(
     params: Row | None = None,
     domain: Any = None,
 ) -> Row | None:
-    from ontopulse.retrieval.intent import outcome_intent
     from ontopulse.retrieval.resolver import execute_recipe
 
-    routing_question, bucket = outcome_intent(question)
     t = time.monotonic()
     recipes = await session.scalars(
         select(ExecutionRecipe).where(
@@ -286,11 +284,9 @@ async def answer_plan(
         )
     )
     try:
-        options = [
-            (*plan_match(r, routing_question, params), r)
-            for r in recipes
-            if not domain or r.ontology_id == domain
-        ]
+        options, bucket = match_recipes(
+            [r for r in recipes if not domain or r.ontology_id == domain], question, params
+        )
     except ValueError as exc:
         return clarify(str(exc))
     best = max((v[0] for v in options), default=0)
@@ -402,6 +398,7 @@ async def answer_plan(
         "details": result.get("details", []),
         "evidence": result.get("evidence", []) if not bucket else [],
         "scope": params or {},
+        "scope_labels": scope_labels(rec.parameters, params or {}),
         "watermarks": result.get("watermarks", []),
         "source_ids": result.get("source_ids", []),
         "unit": rec.steps_json[-1].get("unit", "") if rec.steps_json else "",

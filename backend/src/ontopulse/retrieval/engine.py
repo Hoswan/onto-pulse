@@ -426,7 +426,7 @@ async def agentic_retrieve(
     from ontopulse.models.orm import DataSource
 
     t0 = time.monotonic()
-    from ontopulse.retrieval.intent import clarify, domain_id, metric_match
+    from ontopulse.retrieval.intent import clarify, domain_id, metric_match, scope_labels
     from ontopulse.retrieval.plans import answer_plan
 
     oid = await domain_id(session, namespace_id, domain)
@@ -530,6 +530,7 @@ async def agentic_retrieve(
                 "metric_name": matched_metric.name,
                 "source_ids": exec_res.get("source_ids", []),
                 "scope": scope,
+                "scope_labels": scope_labels(matched_metric.parameters, scope),
                 "unit": matched_metric.unit,
                 "answer": f"指标 **{matched_metric.name}**{unit_suffix} 实时计算结果：{summary_val}",
                 "sql": exec_res["sanitized_sql"],

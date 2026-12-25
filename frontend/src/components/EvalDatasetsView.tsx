@@ -61,13 +61,13 @@ const ASSERT_LABELS: Record<string, [string, string]> = {
 
 const CSV_TEMPLATE =
   "name,suite,eval_kind,question,expected,assert_type,field,expected_tier,tags,expected_root_causes\n" +
-  'kpi_gmv_01,finance_kpi,qa_assertion,"当前有效净 GMV 是多少？",GMV,contains,,tier1_governed_metric,"P0,财务",\n' +
-  'gate_orders_01,release_gate,release_gate,"统计有效订单总数",true,has_data,,tier2_ontology_sql,"门禁",\n' +
-  'rca_timeout_01,sre_rca,trace_rubric,"告警 AL-01 的根因与受影响服务是什么？",,,,,,"P0,排障","missing_index,v2.14.0"\n';
+  'metric_01,metrics,qa_assertion,"<metric_question>",<expected_text>,contains,,tier1_governed_metric,"P0,regression",\n' +
+  'gate_01,release_gate,release_gate,"<query_with_results>",true,has_data,,tier2_ontology_sql,"release",\n' +
+  'trace_01,trace,trace_rubric,"<trace_question>",,,,,"P0,trace","<root_cause>"\n';
 
 const JSONL_TEMPLATE =
-  '{"name":"kpi_gmv_01","suite":"finance_kpi","eval_kind":"qa_assertion","question":"当前有效净 GMV 是多少？","expected":"GMV","expected_tier":"tier1_governed_metric","tags":["P0","财务"]}\n' +
-  '{"name":"rca_timeout_01","suite":"sre_rca","eval_kind":"trace_rubric","question":"告警 AL-01 的根因与受影响服务是什么？","tags":["P0","排障"],"rubric":{"expected_root_causes":["missing_index","v2.14.0"],"expected_scope":["order-settlement-svc"],"forbidden_leaks":["password"],"max_steps":12,"expect_honest_incomplete":true}}\n';
+  '{"name":"metric_01","suite":"metrics","eval_kind":"qa_assertion","question":"<metric_question>","expected":"<expected_text>","expected_tier":"tier1_governed_metric","tags":["P0","regression"]}\n' +
+  '{"name":"trace_01","suite":"trace","eval_kind":"trace_rubric","question":"<trace_question>","tags":["P0","trace"],"rubric":{"expected_root_causes":["<root_cause>"],"expected_scope":["<affected_object>"],"forbidden_leaks":["password"],"max_steps":12,"expect_honest_incomplete":true}}\n';
 
 function splitList(raw: string): string[] {
   return raw
@@ -410,7 +410,7 @@ export function EvalDatasetsView({
         name: `nonneg_${m.name}`,
         suite: "release_gate",
         eval_kind: "release_gate",
-        tags: ["门禁", "指标"],
+        tags: ["release", "指标"],
         question: m.synonyms[0] || `查询当前 ${m.name}`,
         scope: { mode: "live", params: {} },
         assertions: [{ type: "nonnegative", field: m.name, tolerance: 0 }],
@@ -419,7 +419,7 @@ export function EvalDatasetsView({
       await loadAll();
       onBanner(
         tr(
-          `已为指标「${m.name}」一键添加非负发布门禁。`,
+          `已为指标「${m.name}」添加非负校验规则。`,
           `Added non-negative release gate for "${m.name}".`,
         ),
       );
@@ -1282,7 +1282,7 @@ export function EvalDatasetsView({
                   }}
                 >
                   <span style={{ fontSize: 12, color: "var(--ink-secondary)" }}>
-                    {tr("一键生成指标非负门禁：", "1-click metric gate:")}
+                    {tr("添加非负校验", "Add non-negative check")}
                   </span>
                   {metrics.slice(0, 6).map((m) => (
                     <button
@@ -1304,8 +1304,8 @@ export function EvalDatasetsView({
                   <input
                     placeholder={
                       fKind === "trace_rubric"
-                        ? tr("例如：告警 AL-01 的根因和受影响上游服务是什么？", "e.g. What is the root cause and blast radius of alert AL-01?")
-                        : tr("例如：当前有效净 GMV 是多少？", "e.g. What is current net GMV?")
+                        ? tr("描述需要追溯的事件和影响范围", "Describe the event and the scope to investigate")
+                        : tr("输入待验证的业务问题", "Enter a business question to verify")
                     }
                     value={fQuestion}
                     onChange={(e) => setFQuestion(e.target.value)}
@@ -1317,7 +1317,7 @@ export function EvalDatasetsView({
                   <input
                     className="mono"
                     list="eval-suite-suggestions"
-                    placeholder="default / finance_kpi / sre_rca"
+                    placeholder="default / metrics / trace"
                     value={fSuite}
                     onChange={(e) => setFSuite(e.target.value)}
                   />
@@ -1334,7 +1334,7 @@ export function EvalDatasetsView({
                 <label>
                   {tr("标签（逗号分隔，可选）", "Tags (comma-separated, optional)")}
                   <input
-                    placeholder={tr("例如：P0, 财务, 回归", "e.g. P0, finance, regression")}
+                    placeholder={tr("例如：P0, 回归", "e.g. P0, regression")}
                     value={fTags}
                     onChange={(e) => setFTags(e.target.value)}
                   />
@@ -1416,7 +1416,7 @@ export function EvalDatasetsView({
                       <input
                         className="mono"
                         list="eval-metric-names"
-                        placeholder="net_gmv_cny / amount"
+                        placeholder="record_count / amount"
                         value={fField}
                         onChange={(e) => setFField(e.target.value)}
                       />
@@ -1475,7 +1475,7 @@ export function EvalDatasetsView({
                       {tr("期望根因关键词（逗号分隔）", "Expected Root Cause Keywords (comma-separated)")}
                       <input
                         className="mono"
-                        placeholder="missing_index, updated_at, v2.14.0"
+                        placeholder="<cause_1>, <cause_2>"
                         value={fRootCauses}
                         onChange={(e) => setFRootCauses(e.target.value)}
                       />
@@ -1484,7 +1484,7 @@ export function EvalDatasetsView({
                       {tr("期望定界 / 影响面对象（逗号分隔）", "Expected Scope / Blast Radius")}
                       <input
                         className="mono"
-                        placeholder="order-settlement-svc, payment-gateway-svc"
+                        placeholder="<object_1>, <object_2>"
                         value={fScopeKeys}
                         onChange={(e) => setFScopeKeys(e.target.value)}
                       />
@@ -1573,7 +1573,7 @@ export function EvalDatasetsView({
                 </h2>
                 <p style={{ fontSize: 12.5, color: "var(--ink-muted)", margin: "2px 0 0" }}>
                   {tr(
-                    "支持上传或粘贴 CSV（支持中英文表头）、JSONL 或 JSON 数组，一键入库。",
+                    "支持上传或粘贴 CSV（支持中英文表头）、JSONL 或 JSON 数组。",
                     "Upload or paste CSV (EN/ZH headers), JSONL, or JSON array.",
                   )}
                 </p>
@@ -1632,6 +1632,9 @@ export function EvalDatasetsView({
                 )}
               </div>
 
+              <p className="muted">
+                {tr("导入前，将模板中尖括号内的占位内容替换为当前空间的问题、预期结果和依据。", "Replace template placeholders in angle brackets with questions, expectations and evidence from this workspace.")}
+              </p>
               <div className="action-v2-form" style={{ padding: 12, boxShadow: "none" }}>
                 <label>
                   {tr("内容格式", "Format")}

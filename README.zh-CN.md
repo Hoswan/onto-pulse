@@ -10,9 +10,9 @@ onto-pulse 直连分散在数据库、湖仓文件、REST API、MCP 服务、代
 
 [快速开始](#快速开始) · [核心能力](#核心能力) · [系统架构](#系统架构) · [CLI 与 MCP](#cli-与-mcp) · [制造集团演练](#制造集团演练) · [文档中心](docs/zh-CN/README.md) · [开发与部署](#开发与部署)
 
-| 公司全景与共用对象 | 从质量事件追溯到订单和负责人 |
+| 按视图分组的本体全景 | 从质量事件追溯到订单和负责人 |
 | --- | --- |
-| [![公司全景](docs/images/company-map.png)](docs/images/company-map.png) | [![质量追溯](docs/images/quality-trace.png)](docs/images/quality-trace.png) |
+| [![工作空间全景](docs/images/company-map.png)](docs/images/company-map.png) | [![质量追溯](docs/images/quality-trace.png)](docs/images/quality-trace.png) |
 
 ---
 
@@ -116,12 +116,13 @@ onto-pulse 直连分散在数据库、湖仓文件、REST API、MCP 服务、代
 
 ## 制造集团演练
 
-**一批链条疑似有问题，哪些经销商需要核查，应该找谁？** 这个演练使用微软虚构企业 AdventureWorks 的公开样本。质量事件与审批流程为模拟设定。[查看数据来源、业务规则和重建步骤](examples/adventure_works/README.md)。
+**哪些订单需要质量部和财务部共同跟进？** 在 AdventureWorks 的样本中，4 笔订单同时进入质量核查和逾期应收清单，待复核余额合计 37,136.51 美元。交集可用于安排核查，无法据此认定缺陷或逾期原因。[查看调查记录](examples/adventure_works/mined/findings.md)
 
-1. 在空白工作台点击制造集团示例，系统会创建独立空间 `adventure-works`。无需自备数据、Agent 或模型密钥。
-2. 核对客户数、销售额和模拟动作，点击 **试算并核对发布结果**。核对 81 家客户和 1,924,864.14 美元的待核查销售额，确认后发布。
-3. 在 **本体图谱** 浏览组织、采购、生产、销售、质量五个业务视图。沿共用的员工、产品和订单查看 24 类对象及 31 条关系。点击 **沿零件追溯到客户** 查看 82 笔订单和 15 名销售代表。缺少批次绑定时只能圈定待核查范围。
-4. 在 **问答** 复算指标，在 **本体评测** 查看 2 个问答场景和 12 项关系检查。预演并提交批次复核后，由另一位审批人在 **我的待办** 确认。执行仅产生模拟回执，可在审计记录中追溯。
+1. 选择 **打开示例空间**。系统扫描微软 AdventureWorks 的裁剪数据和模拟经营记录，核对结构后导入通过 `onto-mine` 生成的[本体提案](examples/adventure_works/mined/proposal.json)。提案按标准流程预检和评审，打开示例无需调用模型。
+2. 查看草稿。结构扫描识别了 66 类对象、288 个字段和 113 条关系。Agent 结合 4 份 SQL 和 3 份手册划分领域，标注关系角色并提交了 9 个指标和 3 个只读查询。选择 **核对发布清单**，逐项确认待审内容，再 **试算并发布**。
+3. 打开 **本体图谱 → 全景图**。首屏按视图展示全部可见对象，默认隐藏连线。选中[销售订单](docs/images/object-selection.png)可看到它的 9 条直接关系。再次点击该对象或点击画布空白处收起连线。在 **知识库** 阅读[《销售订单》原文](examples/adventure_works/mined/sales-order.md)，了解确认收货和结清货款分别需要哪些凭证。回到图谱选择 **查找关系路径**，查看从收款经发运到售后工单的[跨视图路径](docs/images/relation-path.png)。路径说明对象类型之间如何关联，具体订单还需查询明细。
+4. 在 **本体图谱 → 只读查询** 选择查询，点击 **填入示例参数 → 运行查询**。[质量核查](docs/images/quality-trace.png)有 699 行明细，可继续加载。[应收复核](docs/images/receivables.png)有 18 张发票。[系统故障](docs/images/technical-impact.png)涉及 12 笔同步延迟订单。**本体评测** 可核对 9 项指标与 35 条关系断言。
+5. 如需独立挖掘，在左上角的工作空间菜单选择 **从示例数据新建空间**，在 **本体挖掘** 中配置运行端、选择来源并开始挖掘。此入口仅接入原始数据、代码和文档。[了解来源和验证方法](examples/adventure_works/README.md)
 
 ## 系统架构
 
@@ -166,8 +167,8 @@ flowchart LR
 | 统一初始化与自动同步 Skills | `ontopulse setup` | — |
 | 提取 L1 结构基线（供 `onto-mine` 使用） | `ontopulse mine baseline --out baseline.json` | — |
 | 直接提问 / 命中指标与方案 | `ontopulse resolve "<问题>"` | `onto_resolve` |
-| 查看业务视角（Views） | `ontopulse schema views` | `onto_schema_views` |
-| 发现对象、算子与指标目录 | `ontopulse schema discover [--view <slug>]` | `onto_schema_discover` |
+| 查看自定义视图 | `ontopulse schema views` | `onto_schema_discover` → `views` |
+| 发现对象、算子与指标目录 | `ontopulse schema discover [--domain <name>] [--view <slug>]` | `onto_schema_discover` |
 | 查看对象 / 算子 / 关系详情 | `ontopulse schema show <Object>` / `schema operator <Obj.op>` | `onto_schema_show` / `onto_schema_operator` |
 | 查阅概念 Wiki 全文 | `ontopulse schema wiki <name> [--kind <kind>]` | `onto_schema_wiki` |
 | 查询对象实例（支持 11 种过滤算子） | `ontopulse query object <Object> --field:op val` | `onto_query_object` |
@@ -183,13 +184,19 @@ flowchart LR
 
 ## CLI 复核制造集团演练
 
-发布后在同一服务复核质量追溯结果。
+在仓库根目录运行，按实际空间标识修改 `ws`。最后一条命令通过 CLI 读取每页结果，用 CSV 独立核查明细、责任人和跨场景交集。
 
 ```bash
-ontopulse --workspace adventure-works schema discover --view 05-quality --json
-ontopulse --workspace adventure-works resolve "待核查客户数是多少？" --compact
-ontopulse --workspace adventure-works query operator QualityCase.trace_dealers --case_code SIM-0524 --limit 200 --json
-ontopulse --workspace adventure-works eval run --json
+ws=adventure-works
+ontopulse --workspace "$ws" schema discover --json
+ontopulse --workspace "$ws" schema wiki SalesOrder --json
+ontopulse --workspace "$ws" resolve "质量核查客户数是多少？" --compact
+ontopulse --workspace "$ws" query operator QualityCase.trace_exposure --case_code SIM-0524 --limit 200 --json
+ontopulse --workspace "$ws" query operator Invoice.review_overdue --as_of_date 2024-07-31 --region France --json
+ontopulse --workspace "$ws" query operator Incident.trace_impact --incident_code OPS-010 --json
+ontopulse --workspace "$ws" eval run --failed-only --json
+ontopulse --workspace "$ws" eval semantic-review --json
+python3 examples/adventure_works/verify.py --workspace "$ws"
 ```
 
 ## 文档中心

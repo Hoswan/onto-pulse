@@ -6,6 +6,17 @@ interface Props {
   compact?: boolean;
 }
 
+/** Avoid repeating the document header without editing the stored Markdown. */
+export function articleText(title: string, summary: string, markdown: string) {
+  const source = markdown.replace(/\r\n/g, "\n").trimStart();
+  const heading = source.match(/^#\s+([^\n]+)\n/);
+  const body = heading?.[1].trim() === title.trim() ? source.slice(heading[0].length).trimStart() : source;
+  const intro = body.split(/\n\s*\n/, 1)[0];
+  // A plain-language abstract may omit the inline identifiers kept in the full text.
+  const plain = (s: string) => s.replace(/（`[\w.]+`）/g, "").replace(/\s+/g, " ").trim();
+  return { body, summary: plain(intro) === plain(summary) ? "" : summary };
+}
+
 function renderInline(text: string, keyPrefix: string): ReactNode[] {
   const tokens = text.split(/(\*\*[^*]+\*\*|`[^`]+`)/g);
   return tokens.map((tok, i) => {
@@ -49,10 +60,12 @@ export function MarkdownText({ content, className = "", compact = false }: Props
     }
 
     // Fenced code block
-    if (trimmed.startsWith("```")) {
+    const fence = trimmed.match(/^(`{3,}|~{3,})/)?.[1];
+    if (fence) {
+      const closing = new RegExp(`^${fence[0]}{${fence.length},}$`);
       const codeLines: string[] = [];
       i += 1;
-      while (i < lines.length && !lines[i].trim().startsWith("```")) {
+      while (i < lines.length && !closing.test(lines[i].trim())) {
         codeLines.push(lines[i]);
         i += 1;
       }
@@ -131,8 +144,8 @@ export function MarkdownText({ content, className = "", compact = false }: Props
     while (
       i < lines.length &&
       lines[i].trim() !== "" &&
-      !lines[i].trim().startsWith("```") &&
-      !lines[i].trim().startsWith("#") &&
+      !/^(`{3,}|~{3,})/.test(lines[i].trim()) &&
+      !/^#{1,4}\s+.+$/.test(lines[i].trim()) &&
       !lines[i].trim().startsWith(">") &&
       !/^(?:[-*•]|\d+\.)\s+/.test(lines[i].trim()) &&
       !/^[-*_]{3,}$/.test(lines[i].trim())

@@ -47,9 +47,7 @@ _SQL_PLACEHOLDER_RE = re.compile(
 )
 
 
-def operator_qualified_name(
-    op: OntologyQueryOperator, bound_cls: OntologyClass | None
-) -> str:
+def operator_qualified_name(op: OntologyQueryOperator, bound_cls: OntologyClass | None) -> str:
     """Return canonical `<Object>.<operator>` when bound to an object, else `<operator>`."""
     if bound_cls is not None:
         return f"{bound_cls.name}.{op.name}"
@@ -101,9 +99,7 @@ async def resolve_query_operator(
     if cls_ids:
         classes = list(
             (
-                await session.scalars(
-                    select(OntologyClass).where(OntologyClass.id.in_(cls_ids))
-                )
+                await session.scalars(select(OntologyClass).where(OntologyClass.id.in_(cls_ids)))
             ).all()
         )
         cls_map = {c.id: c for c in classes}
@@ -166,9 +162,7 @@ def _known_operator_params(op: OntologyQueryOperator) -> set[str]:
     return known
 
 
-def _build_operator_example(
-    op: OntologyQueryOperator, bound_cls: OntologyClass | None
-) -> str:
+def _build_operator_example(op: OntologyQueryOperator, bound_cls: OntologyClass | None) -> str:
     qname = operator_qualified_name(op, bound_cls)
     qc = dict(op.query_contract_json or {})
     flags: list[str] = []
@@ -534,7 +528,8 @@ async def execute_query_operator(
             session,
             namespace_id,
             rendered_sql,
-            max_rows=limit,
+            max_rows=limit + 1,
+            page_offset=offset,
             grant=grant,
         )
         if not sql_res.get("ok"):
@@ -545,7 +540,15 @@ async def execute_query_operator(
                 "error_code": sql_res.get("error_code") or ConnectorErrorCode.INTERNAL_ERROR.value,
                 "error": sql_res.get("error") or "SQL 算子执行失败",
             }
-        rows = sql_res.get("rows") or []
+        page = sql_res.get("rows") or []
+        rows = [
+            {
+                k: v
+                for k, v in row.items()
+                if k.lower() not in denied_cols and (not fields or k in fields)
+            }
+            for row in page[:limit]
+        ]
         return {
             "ok": True,
             "operator": qname,
@@ -553,8 +556,8 @@ async def execute_query_operator(
             "binding_kind": binding_kind,
             "rows": rows,
             "row_count": len(rows),
-            "has_more": False,
-            "next_offset": None,
+            "has_more": len(page) > limit,
+            "next_offset": offset + limit if len(page) > limit else None,
             "latency_ms": int((time.monotonic() - t0) * 1000),
         }
 

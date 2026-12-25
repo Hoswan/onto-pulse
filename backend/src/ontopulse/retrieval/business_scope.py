@@ -109,6 +109,10 @@ def overview_projection(
             ),
             description=c["description"] if ids is None else "",
             rules=[] if delegated else c["rules"],
+            operators=[
+                pick(op, "id name qualified_name display_name required_inputs")
+                for op in c.get("operators", [])
+            ],
         )
         for c in graph["classes"]
         if ids is None or c["id"] in ids

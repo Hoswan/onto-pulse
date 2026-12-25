@@ -1,0 +1,17 @@
+id,topic_id,app_service_id,consumer_group
+1,1,2,plm-sync
+2,2,4,cad-sync
+3,3,6,crm-sync
+4,4,8,campaigns-sync
+5,5,10,srm-sync
+6,6,12,lab-sync
+7,7,14,mes-sync
+8,8,16,aps-sync
+9,9,18,hr-sync
+10,10,20,erp-sync
+11,11,22,itsm-sync
+12,12,24,dms-sync
+13,13,26,qms-sync
+14,14,28,eam-sync
+15,15,30,wms-sync
+16,16,32,bi-sync

@@ -1,5 +1,4 @@
 export type ActiveView =
-  | "trace"
   | "inbox"
   | "actions"
   | "access"
@@ -20,7 +19,6 @@ export type ActiveView =
   | "settings";
 
 export const VALID_VIEWS = new Set<ActiveView>([
-  "trace",
   "inbox",
   "actions",
   "access",
@@ -51,6 +49,8 @@ export interface ParsedRoute {
 
 export function normalizeView(raw: string | null | undefined): ActiveView | null {
   if (!raw) return null;
+  // Old bookmarks now use the same graph and operator catalog as every workspace.
+  if (["receivables", "trace"].includes(raw.trim().toLowerCase())) return "live";
   const trimmed = raw.trim().toLowerCase() as ActiveView;
   if (trimmed === "serving") return "access";
   return VALID_VIEWS.has(trimmed) ? trimmed : null;

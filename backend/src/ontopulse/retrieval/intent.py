@@ -90,6 +90,17 @@ def parse(text: str, given: Row | None = None) -> tuple[str, Row]:
     return text.replace("，", "").strip().lstrip("的"), params
 
 
+def scope_labels(spec: Row | None, scope: Row) -> dict[str, str]:
+    """Expose only display names for bound parameters, never the full parameter spec."""
+    labels = {}
+    for key in scope:
+        rule = (spec or {}).get(key)
+        label = rule.get("label") if isinstance(rule, dict) else None
+        if isinstance(label, str) and label.strip():
+            labels[key] = label.strip()
+    return labels
+
+
 def dimensions(spec: Row, params: Row) -> dict[str, tuple[Row, Any]]:
     result = {}
     for key, info in spec.items():
@@ -176,10 +187,10 @@ def metric_match(
 
 def outcome_intent(text: str) -> tuple[str, str]:
     """Project execution facts over a matched recipe, never issue a new action token."""
-    quantity = r"(?:(?:还)?(?:有|剩)(?:下)?(?:多少(?:钱|元|票|单)?|哪些运单))?"
-    # The action can precede or follow the state, or be implicit in a recall question.
+    quantity = r"(?:(?:还)?(?:有|剩)(?:下)?多少(?:钱|元|票|单)?)?"
+    # A status can precede or follow the action, or qualify a monetary amount.
     # Replace just the display request. The complete business scope must still match.
-    if "赔" in text or "召回" in text:
+    if re.search(r"赔|金额|多少钱|多少元", text):
         payout = r"(?:应?赔(?:付|偿|款)?(?:金额)?)"
         for state, bucket in (
             (r"待核实|待核对|待对账", "uncertain"),
@@ -211,21 +222,55 @@ def plan_match(rec: Any, question: str, params: Row | None) -> tuple[int, Row]:
         return 2, args
 
     # Compare complete intent tokens, never route on a shared substring alone.
-    def tokens(t: str) -> str:
+    def tokens(t: str, listing: str) -> str:
         t = phrasing(t)
         t = re.sub(r"^(?:这次|本次|此次)", "", t)
         t = re.sub(r"(?:应该|需要|应当|要|应)?赔(?:偿|付|款)?", "赔", t)
         # Only remove explicit display requests. Keep negations, unbound filters and numerals.
         t = re.sub(r"[？?，,。、；;！!]", "", t)
         return re.sub(
-            r"(?:哪些运单|哪些单子|运单名单|运单明细|明细|名单|逐票|分别|每票|合计|总共|总金额|总额|金额|多少钱|多少|为什么|依据是什么|原因|的)+$",
+            rf"(?:{listing}明细|名单|逐票|分别|每票|合计|总共|总金额|总额|金额|多少钱|多少|为什么|依据是什么|原因|的)+$",
             "",
             t,
         )
 
-    if q and tokens(q) and any(tokens(q) == tokens(p) for p in patterns):
-        return 1, args
+    for pattern in patterns:
+        # Only omit an object list explicitly requested by this pattern.
+        noun = re.search(r"哪些([一-龥a-zA-Z_]{1,32})$", phrasing(pattern))
+        listing = ""
+        if noun:
+            item = re.escape(noun[1])
+            listing = rf"哪些{item}|{item}(?:名单|明细)|"
+        key = tokens(q, listing)
+        if key and key == tokens(pattern, listing):
+            return 1, args
     return 0, {}
+
+
+def match_recipes(
+    recipes: list[Any], question: str, params: Row | None
+) -> tuple[list[tuple[int, Row, Any]], str]:
+    """Explicit workspace definitions take precedence over action outcome paraphrases."""
+    options = [(*plan_match(r, question, params), r) for r in recipes]
+    if any(score for score, _, _ in options):
+        return options, ""
+    eligible = [r for r in recipes if any("赔" in p for p in r.question_patterns)]
+    if not eligible:
+        return options, ""
+    routed, bucket = outcome_intent(question)
+    if bucket:
+        matches = [(*plan_match(r, routed, params), r) for r in eligible]
+        if any(score for score, _, _ in matches):
+            return matches, bucket
+        # Keep incomplete scoped decisions closed, but let unrelated metrics resolve.
+        for recipe in eligible:
+            for pattern in recipe.question_patterns:
+                if "赔" not in pattern:
+                    continue
+                subject = re.split(r"(?:应该|需要|应当|要|应)?赔", phrasing(pattern), maxsplit=1)[0]
+                if subject and subject in phrasing(routed):
+                    return matches, bucket
+    return options, ""
 
 
 async def domain_id(session: Any, ns: Any, domain: str | None) -> Any:
